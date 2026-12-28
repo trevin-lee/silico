@@ -602,7 +602,7 @@ const ZOOM: Entry = entry(
 .with_icon(Icon::Zoom);
 const CLEAR_SELECTION: Entry = entry(
     Command::ClearSelection,
-    "Clear selection",
+    words::CLEAR_SELECTION,
     Group::Selection,
     &[ESCAPE],
     None,

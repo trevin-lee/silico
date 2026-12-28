@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use silico_core::command::meshes::{MeshElement, Meshes, MeshesRead};
 use silico_core::command::sketch::SketchRead;
-use silico_core::command::{ModelChoice, Problems, Revision, Running, SessionId, Sessions};
+use silico_core::command::{ModelChoice, Revision, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::naming::Name;
@@ -32,7 +32,7 @@ use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
 use silico_render::render::{Lines, Look, Strips};
 use silico_ui::sketch::bounds::model_box;
 use silico_ui::transition::Motion;
-use silico_ui::view_camera::{ViewAsk, ViewCamera, extent};
+use silico_ui::view_camera::{ViewAsk, ViewCamera, extent, nothing_to_fit};
 
 use crate::gpu::{
     self, Adapter, Drawn, Element, Fault, Frame, Gpu, Outlines, Picking, PixelRect, Tint, Tinted,
@@ -79,7 +79,7 @@ pub struct Face {
 struct Body {
     feature: FeatureId,
     bounds: Option<[[f64; 3]; 2]>,
-    drawn: Option<[[f64; 3]; 2]>,
+    drawn_box: Option<[[f64; 3]; 2]>,
     faces: Vec<Arc<Name>>,
     edges: Vec<Arc<Name>>,
     vertices: Vec<Arc<Name>>,
@@ -488,7 +488,6 @@ impl Viewport {
         self.advance(motion.now, false);
         let was = self.looking.camera().clone();
         let (fitted, drawn) = (self.fit_box(), self.drawn_boxes());
-        self.looking.sized(size[1], &drawn);
         self.looking.give_asked(fitted, &drawn, size, motion);
         if *self.looking.camera() != was {
             self.view_moved();
@@ -540,7 +539,7 @@ impl Viewport {
         });
         self.bodies
             .values()
-            .filter_map(|body| body.drawn)
+            .filter_map(|body| body.drawn_box)
             .chain(lines)
             .collect()
     }
@@ -1051,7 +1050,7 @@ impl Viewport {
                 body,
                 Body {
                     bounds: meshed.bounds,
-                    drawn: meshed
+                    drawn_box: meshed
                         .bounds
                         .or_else(|| meshed.mesh.as_deref().and_then(extent)),
                     feature: meshed.feature,
@@ -1283,14 +1282,6 @@ fn sketch_lines(read: &SketchRead) -> Option<SketchLines> {
     })
 }
 
-/// Whether `problems` say the model has nothing a named view could fit.
-fn nothing_to_fit(problems: &Problems) -> bool {
-    problems
-        .errors()
-        .iter()
-        .any(|error| error.parameter() == Some("view"))
-}
-
 /// The size a `meshes` read asks for: the frame's, scaled by one factor so its longer side
 /// is at most [`MAX_RENDER_SIDE`], the most a read takes, so the view's fit (the width over
 /// the height) fits the shape shown; each side at least 1. The egui app's `read_size`.
@@ -1323,9 +1314,11 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::gpu::Pick;
-    use crate::testing::{BLOCK, edit, opened, sessions};
+    use crate::testing::{BLOCK, edit, opened, sessions, sessions_on};
+    use silico_core::fake::FakeKernel;
+    use silico_core::kernel::Op;
     use silico_core::naming::{Maker, PrimitiveKind};
-    use silico_protocol::Projection;
+    use silico_protocol::{Projection, Reply, ShapeSummary};
     use silico_ui::navigate;
 
     const FACE: &str = "k7f2qx3m.box.Face1";
@@ -1347,7 +1340,7 @@ mod tests {
         Body {
             feature: FeatureId::new("k7f2qx3m").unwrap(),
             bounds: whole,
-            drawn: whole,
+            drawn_box: whole,
             faces: names(&[FACE]),
             edges: names(&[EDGE]),
             vertices: names(&[VERTEX]),
@@ -1663,6 +1656,34 @@ mod tests {
         assert!((view_height - height).abs() < 1e-9, "{view_height}");
     }
 
+    /// How high `camera`'s view is, in mm.
+    fn height(camera: &Camera) -> f64 {
+        let Projection::Orthographic { view_height } = camera.projection else {
+            panic!("{camera:?} isn't orthographic")
+        };
+        view_height
+    }
+
+    /// The least height of a view in a pane `rows` pixels high of what reaches `reach` mm from
+    /// its target: the renderer's, rows · reach / 2¹⁹, and a hundredth more.
+    fn least(rows: f64, reach: f64) -> f64 {
+        rows * reach / 524_288.0 * 1.01
+    }
+
+    /// `viewport` given a shown sketch, s0000001: a line between `ends`, fitted by `fit`.
+    fn shown(viewport: &mut Viewport, ends: [[f64; 3]; 2], fit: Option<[[f64; 3]; 2]>) {
+        let strip = ends.to_vec();
+        viewport.lines.insert(
+            FeatureId::new("s0000001").unwrap(),
+            SketchLines {
+                strips: Strips::new(vec![strip.clone()]).unwrap(),
+                points: vec![strip],
+                colour: [0; 4],
+                fit,
+            },
+        );
+    }
+
     fn orbited(viewport: &mut Viewport) -> bool {
         viewport.navigate(|camera| navigate::orbit(camera, 30.0, 10.0))
     }
@@ -1724,6 +1745,142 @@ mod tests {
             camera.projection,
             Projection::Orthographic { view_height: 22.0 }
         );
+    }
+
+    #[test]
+    fn a_documents_first_view_is_one_the_renderer_draws_with_a_sketch_far_off() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        // A line from the block's centre to 20,000 mm off: fitted to the block alone the view
+        // would be 22 mm high, and 1,000 rows need 38.5.
+        let centre = [20.0, 10.0, 5.0];
+        shown(&mut viewport, [centre, [20_020.0, 10.0, 5.0]], None);
+        read_once(&mut viewport, &sessions, &session, [2000, 1000]);
+        top_of_the_block(viewport.camera(), least(1000.0, 20_000.0));
+    }
+
+    #[test]
+    fn a_sketch_read_before_the_bodies_is_left_out_of_the_first_view_and_taken_by_fit() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        let fit = [[0.0, -60.0, 0.0], [0.0; 3]];
+        shown(&mut viewport, [[0.0; 3], [0.0, -30.0, 0.0]], Some(fit));
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        top_of_the_block(viewport.camera(), 22.0);
+        // With the sketch, 40 by 80 from the top, y from −60 to 20: 1.1 · 80 high, about −20.
+        viewport.ask(ViewAsk::Fit);
+        viewport.turn([200, 100], Motion::JUMP);
+        let camera = viewport.camera().unwrap();
+        assert!((camera.target[1] + 20.0).abs() < 1e-9, "{camera:?}");
+        assert!((height(camera) - 88.0).abs() < 1e-9, "{camera:?}");
+    }
+
+    #[test]
+    fn a_zoom_in_stops_at_the_least_the_block_allows_and_a_taller_pane_or_a_longer_block_raises_it()
+    {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        // Twenty octaves in, where twelve or so reach the least: from its centre the block
+        // reaches half its diagonal.
+        let half = 2100f64.sqrt() / 2.0;
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        top_of_the_block(viewport.camera(), least(100.0, half));
+        // Nor does a drag's step take it under.
+        let closer = Camera {
+            projection: Projection::Orthographic { view_height: 1e-4 },
+            ..viewport.camera().cloned().unwrap()
+        };
+        assert!(viewport.navigate(|_| Some(closer)));
+        top_of_the_block(viewport.camera(), least(100.0, half));
+        viewport.turn([200, 400], Motion::JUMP);
+        top_of_the_block(viewport.camera(), least(400.0, half));
+        // Made 400 long, its far corner is (380, 10, 5) from where the view looks.
+        edit(&sessions, &session, 400);
+        viewport.model_changed();
+        read_once(&mut viewport, &sessions, &session, [200, 400]);
+        top_of_the_block(viewport.camera(), least(400.0, 144_525f64.sqrt()));
+    }
+
+    #[test]
+    fn a_body_that_wasnt_measured_stops_a_zoom_in_by_its_meshs_extent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("block.silico");
+        std::fs::write(&path, BLOCK).unwrap();
+        let kernel = Arc::new(FakeKernel::new(1).unwrap());
+        kernel.answer_instead(|op| {
+            matches!(op, Op::Summarize { .. }).then(|| {
+                Reply::Summary(ShapeSummary {
+                    volume: 8000.0,
+                    area: 2800.0,
+                    center: [20.0, 10.0, 5.0],
+                    faces: 6,
+                    edges: 12,
+                    vertices: 8,
+                    bounds: None,
+                    valid: true,
+                })
+            })
+        });
+        let sessions = sessions_on(dir.path(), kernel);
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        viewport.turn([200, 100], Motion::JUMP);
+        // Nothing to fit, so it looks at the origin, which the block's far corner is its
+        // diagonal from.
+        assert_eq!(viewport.camera().unwrap().target, [0.0; 3]);
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        let high = height(viewport.camera().unwrap());
+        assert!((high - least(100.0, 2100f64.sqrt())).abs() < 1e-9, "{high}");
+    }
+
+    #[test]
+    fn a_shown_sketch_is_fitted_by_its_reads_whole_box_and_its_lines_raise_a_view_too_close() {
+        // A line from the origin 1,000 mm along x, and an arc over its far end, from (1010, 0)
+        // round by (1000, 10) to (990, 0), which isn't drawn yet.
+        let point = |id: &str, x: u32| {
+            format!(r#"{{"id": "{id}", "x": {x}, "y": 0, "construction": false}}"#)
+        };
+        let points = [
+            point("pa000001", 0),
+            point("pa000002", 1000),
+            point("pa000003", 1010),
+            point("pa000004", 990),
+        ]
+        .join(", ");
+        let sketch = format!(
+            r#",
+    {{"id": "s0000001", "type": "sketch", "v": 1, "name": "Far", "plane": "xy", "points": [{points}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [], "arcs": [{{"id": "aa000001", "center": "pa000002", "start": "pa000003", "end": "pa000004", "construction": false}}], "constraints": []}}
+  ]"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sketched.silico");
+        std::fs::write(&path, BLOCK.replace("\n  ]", &sketch)).unwrap();
+        let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        top_of_the_block(viewport.camera(), least(100.0, 2100f64.sqrt() / 2.0));
+        let id = FeatureId::new("s0000001").unwrap();
+        viewport.sketches_changed();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewport.lines.is_empty() {
+            assert!(Instant::now() < deadline, "the sketch was never read");
+            std::thread::sleep(Duration::from_millis(5));
+            let listed = std::slice::from_ref(&id);
+            viewport.paint(&sessions, Some(&session), [200, 100], listed, 1.0);
+        }
+        // The line's far end is (980, −10, −5) from where the view looks.
+        top_of_the_block(viewport.camera(), least(100.0, 960_525f64.sqrt()));
+        let [low, high] = viewport.lines[&id].fit.unwrap();
+        for (corner, at) in [(low, [0.0; 3]), (high, [1010.0, 10.0, 0.0])] {
+            assert!(
+                (0..3).all(|k| (corner[k] - at[k]).abs() < 1e-9),
+                "{corner:?} against {at:?}"
+            );
+        }
     }
 
     #[test]

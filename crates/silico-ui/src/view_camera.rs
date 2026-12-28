@@ -6,6 +6,7 @@
 //! renderer draws every one. What it's fitted to and what's drawn are the pane's own, given to
 //! each step as boxes.
 
+use silico_core::command::Problems;
 use silico_core::views::{self, NamedView};
 use silico_protocol::{Camera, Mesh, Projection};
 
@@ -144,8 +145,9 @@ impl ViewCamera {
         self.framing = framing;
     }
 
-    /// Looks through `camera`, as a control of the person's does: at once, ending any
-    /// transition under way.
+    /// Looks through `camera` as it's given, at once, ending any transition under way. It may be
+    /// under the least the bodies allow: a control's camera goes through
+    /// [`moved`](Self::moved), which raises it.
     pub fn set(&mut self, camera: Camera) {
         self.transition = None;
         self.camera = camera;
@@ -260,8 +262,8 @@ impl ViewCamera {
         self.asked.is_some()
     }
 
-    /// What was asked of the view, if anything, given now in a pane `size_px` pixels in size
-    /// ([`give`](Self::give)).
+    /// The pane `size_px` pixels in size ([`sized`](Self::sized)), and what was asked of the
+    /// view, if anything, given in it now ([`give`](Self::give)).
     pub fn give_asked(
         &mut self,
         fitted: Option<[[f64; 3]; 2]>,
@@ -269,6 +271,7 @@ impl ViewCamera {
         size_px: [u32; 2],
         motion: Motion,
     ) {
+        self.sized(size_px[1], drawn);
         match self.asked.take() {
             Some(Wanted::Ask(ask)) => self.give(ask, fitted, drawn, size_px, motion),
             Some(Wanted::Camera(camera)) => {
@@ -280,8 +283,9 @@ impl ViewCamera {
     }
 
     /// The view `ask` asks for of `fitted`, the box of what the pane shows (if it shows
-    /// anything), given now, in a pane `size_px` pixels in size, moved to as `motion` says: clear
-    /// of sketch mode's bands, in the view's projection. A named view and Look At of nothing, or
+    /// anything), given now, in a pane `size_px` pixels in size, whose height the view is
+    /// [`sized`](Self::sized) to first, moved to as `motion` says: clear of sketch mode's bands, in
+    /// the view's projection. A named view and Look At of nothing, or
     /// of a box that has no extent to fit, are a cube's ([`NO_BOX`]); a fit of either leaves the
     /// view as it is.
     pub fn give(
@@ -293,6 +297,7 @@ impl ViewCamera {
         motion: Motion,
     ) {
         let [width, height] = size_px;
+        self.sized(height, drawn);
         let inset = self.framing.inset;
         // The open sketch's geometry is fitted with what the pane shows.
         let fitted = views::joined(fitted.into_iter().chain(self.framing.sketch_box));
@@ -335,6 +340,15 @@ impl ViewCamera {
             self.camera = to;
         }
     }
+}
+
+/// Whether `problems`, a mesh read's of a named view, say the model has nothing for one to fit: no
+/// body, or none that was measured. The view was the app's own ask, so nothing is said of it.
+pub fn nothing_to_fit(problems: &Problems) -> bool {
+    problems
+        .errors()
+        .iter()
+        .any(|error| error.parameter() == Some("view"))
 }
 
 /// The box of a mesh's positions and edge points, if it has any: what's drawn of a body that

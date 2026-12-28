@@ -30,7 +30,7 @@ actions!(
         Quit,
         /// Fits the view to all it shows, looking as it looks.
         Fit,
-        /// The view a document opens at.
+        /// The document's named view, fitted to all it shows.
         HomeView,
         /// The view from the front.
         Front,

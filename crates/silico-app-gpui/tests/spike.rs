@@ -367,9 +367,9 @@ fn run() {
     vcx.simulate_click(home.center(), Modifiers::none());
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
-    let read_camera = camera(vcx, &shell);
+    let home_camera = camera(vcx, &shell);
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
-    for at in [&first, &read_camera] {
+    for at in [&first, &home_camera] {
         assert!(
             near(at.target, [0.0, 0.0, 7.0])
                 && near(at.eye, [0.0, 0.0, 7.0 + 4696f64.sqrt()])
@@ -395,10 +395,10 @@ fn run() {
     assert_eq!(
         zoomed.projection,
         Projection::Orthographic {
-            view_height: height(&read_camera) / 2.0
+            view_height: height(&home_camera) / 2.0
         }
     );
-    assert_eq!(zoomed.target, read_camera.target);
+    assert_eq!(zoomed.target, home_camera.target);
     // Off the centre, 100 points of scroll toward the pointer: the point under it, at the
     // target's depth (the top view looks down z), stays under it, and the view's height
     // goes by 2^(−100 / 200).
@@ -490,16 +490,16 @@ fn run() {
     // Home: the named view again, exactly as it was.
     vcx.simulate_click(home.center(), Modifiers::none());
     step(vcx, &shell);
-    assert_eq!(camera(vcx, &shell), read_camera);
+    assert_eq!(camera(vcx, &shell), home_camera);
 
-    // A right click opens the menu, over the view; its Clear Selection clears a selection.
+    // A right click opens the menu, over the view; its Clear selection clears a selection.
     vcx.simulate_mouse_down(centre, MouseButton::Right, Modifiers::none());
     vcx.simulate_mouse_up(centre, MouseButton::Right, Modifiers::none());
     step(vcx, &shell);
     assert!(read(vcx, &shell, |s, _| s.menu_open()));
     let clear = vcx
         .debug_bounds("viewport-menu-clear")
-        .expect("the menu's Clear Selection isn't drawn");
+        .expect("the menu's Clear selection isn't drawn");
     vcx.simulate_click(clear.center(), Modifiers::none());
     step(vcx, &shell);
     assert!(!read(vcx, &shell, |s, _| s.menu_open()));
@@ -521,7 +521,7 @@ fn run() {
     });
     step(vcx, &shell);
     let moved_to = camera(vcx, &shell);
-    assert_ne!(moved_to, read_camera);
+    assert_ne!(moved_to, home_camera);
     let id = read(vcx, &shell, |s, _| s.session().cloned()).unwrap();
     let edit = |vcx: &mut VisualTestContext, marked: never_waits::Marked, feature: &str| {
         let reads = read(vcx, &shell, |s, _| s.viewport().reads());

@@ -192,7 +192,6 @@ impl Measures {
             None => {}
             Some(Measured::One { body, name }) => {
                 let sought = Sought {
-                    model: ModelChoice::Published,
                     revision: of.model.1,
                     body,
                     name,

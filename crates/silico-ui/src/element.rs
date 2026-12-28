@@ -4,8 +4,10 @@
 //! from another for Look At.
 //!
 //! The read is asked and polled, never waited on, so neither app's UI thread waits (ARCHITECTURE.md,
-//! invariant 4). An answer read from another revision than the one asked of is dropped: the
-//! rebuild that published that model has its own ask.
+//! invariant 4). It's of the published model, the one on screen (docs/design/m4.1-command-api.md,
+//! decision 33): it waits for no rebuild, and is answered though the file has since been refused.
+//! An answer read from another revision than the one asked of is dropped: the rebuild that
+//! published that model has its own ask.
 
 use std::sync::Arc;
 
@@ -18,11 +20,10 @@ use silico_core::kernel::Clients;
 use silico_core::naming::Name;
 use silico_core::{Error, ErrorCode};
 
-/// What an element is read of: the model it was found in, its body there, and the name it's held
-/// by.
+/// What an element is read of: the revision of the model it was found in, its body there, and the
+/// name it's held by.
 #[derive(Debug, Clone)]
 pub struct Sought {
-    pub model: ModelChoice,
     pub revision: Revision,
     pub body: FeatureId,
     pub name: Arc<Name>,
@@ -48,7 +49,7 @@ pub enum Polled {
 }
 
 impl ElementRead {
-    /// `sought` read through `sessions` of `session`'s model.
+    /// `sought` read through `sessions` of `session`'s published model.
     pub fn start<P: Clients + 'static>(
         sessions: &Arc<Sessions<P>>,
         session: &SessionId,
@@ -144,7 +145,7 @@ fn page<P: Clients + 'static>(
 ) -> Running<Listed> {
     sessions.elements(
         session,
-        sought.model,
+        ModelChoice::Published,
         Some(sought.body.clone()),
         after,
         limit,
@@ -178,4 +179,78 @@ fn unlisted(name: &Name, body: &FeatureId) -> Problems {
     .with_element(name.to_string())
     .with_suggestion("select it again; if it's still not measured, report it")
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    use silico_core::cache::Cache;
+    use silico_core::fake::FakeKernel;
+    use silico_core::naming::{Maker, PrimitiveKind};
+
+    /// Two blocks apart on the fake kernel, whose every listing is a box's 6 faces, 12 edges, and
+    /// 8 vertices, in that order.
+    const BLOCKS: &str = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
+        {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1},
+        {"id": "a91cw0de", "type": "box", "v": 1, "name": "Other", "position": [10, 0, 0], "length": 4, "width": 2, "height": 1}
+    ]}"#;
+
+    /// What a read of the first block's element `name`, of `revision`, came to, five entries a
+    /// page: how many pages it asked for, and its answer, none if it was dropped.
+    fn read(name: &str, revision: u64) -> (u64, Option<Result<Entry, Problems>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blocks.silico");
+        std::fs::write(&path, BLOCKS).unwrap();
+        let kernel = Arc::new(FakeKernel::new(1).unwrap());
+        let sessions = Arc::new(Sessions::with_cache_opener(kernel, |dir| {
+            Cache::unsealed(dir)
+        }));
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let built = sessions.elements(&session, ModelChoice::Current, None, None, 1);
+        assert_eq!(built.wait().model.unwrap().revision.number(), 1);
+        let makers = |_: &FeatureId| Some(Maker::Itself(PrimitiveKind::Box));
+        let sought = Sought {
+            revision: Revision::from_number(revision).unwrap(),
+            body: FeatureId::new("k7f2qx3m").unwrap(),
+            name: Arc::new(Name::parse(name, &makers).unwrap()),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut read = ElementRead::paged(&sessions, &session, sought, 5);
+        loop {
+            let pages = read.pages();
+            match read.poll(&sessions, &session) {
+                Polled::Reading(reading) => read = reading,
+                Polled::Answered(answer) => return (pages, Some(*answer)),
+                Polled::Dropped => return (pages, None),
+            }
+            assert!(Instant::now() < deadline, "{name} was never answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_element_is_found_on_the_page_of_its_bodys_listing_that_holds_it() {
+        // The 1st and the 26th of 26 entries.
+        for (name, at) in [("k7f2qx3m.box.Face1", 1), ("k7f2qx3m.box.Vertex8", 6)] {
+            let (pages, answer) = read(name, 1);
+            let entry = answer.unwrap().unwrap();
+            assert_eq!((entry.name.to_string().as_str(), pages), (name, at));
+        }
+    }
+
+    #[test]
+    fn an_element_its_bodys_listing_doesnt_hold_is_said_once_every_page_is_read() {
+        let (pages, answer) = read("a91cw0de.box.Face1", 1);
+        let problems = answer.unwrap().unwrap_err();
+        assert_eq!(pages, 6);
+        assert_eq!(problems.errors()[0].code(), ErrorCode::Internal);
+        assert_eq!(problems.errors()[0].elements(), ["a91cw0de.box.Face1"]);
+    }
+
+    #[test]
+    fn an_answer_of_another_revision_is_dropped() {
+        assert_eq!(read("k7f2qx3m.box.Face1", 9), (1, None));
+    }
 }

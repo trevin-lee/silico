@@ -336,10 +336,38 @@ fn a_view_is_raised_to_the_least_the_bodies_drawn_allow_as_the_pane_or_they_chan
     // Out again, 200 points double it; and nothing drawn has no least.
     assert!(view.zoom(-200.0, [0.0, 0.0], 540.0, &[BLOCK]));
     raised(&view, 2.0 * least);
+    // With room to zoom in, a turn that's no number goes nowhere.
+    assert!(!view.zoom(f64::NAN, [0.0, 0.0], 540.0, &[BLOCK]));
+    raised(&view, 2.0 * least);
     assert!(view.zoom(400.0, [0.0, 0.0], 540.0, &[]));
     raised(&view, least / 2.0);
     assert!(!view.zoom(0.0, [0.0, 0.0], 540.0, &[BLOCK]));
-    assert!(!view.zoom(f64::NAN, [0.0, 0.0], 540.0, &[BLOCK]));
+}
+
+#[test]
+fn a_view_is_raised_for_the_pane_its_given_in_the_first_ones_too() {
+    // Fitted to the block, 29.7 mm, while something 1e6 mm out is drawn: the least in 540 rows is
+    // 540 · 1e6 / 2¹⁹ · 1.01 = 1,040.3 mm, in a camera's first view as in any.
+    let far = [[0.0; 3], [1e6, 0.0, 0.0]];
+    let mut view = ViewCamera::default();
+    view.give(
+        ViewAsk::Named(NamedView::Front),
+        Some(BLOCK),
+        &[far],
+        PANE,
+        Motion::JUMP,
+    );
+    assert_eq!(view.rows(), 540);
+    let Projection::Orthographic { view_height } = view.camera().projection else {
+        panic!("orthographic")
+    };
+    assert!((view_height - 1040.268).abs() < 0.1, "{view_height}");
+    // With nothing asked, a pane twice as high still raises it to twice that.
+    view.give_asked(None, &[far], [800, 1080], Motion::JUMP);
+    let Projection::Orthographic { view_height } = view.camera().projection else {
+        panic!("orthographic")
+    };
+    assert!((view_height - 2080.536).abs() < 0.2, "{view_height}");
 }
 
 #[test]

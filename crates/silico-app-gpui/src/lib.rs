@@ -316,6 +316,7 @@ impl<P: Clients + 'static> Shell<P> {
         self.timeline.stop();
         self.timeline = Timeline::default();
         self.facing.stop();
+        self.unsay_look_at();
         self.asked_revision = None;
         self.drag = None;
         self.menu = None;
@@ -482,7 +483,6 @@ impl<P: Clients + 'static> Shell<P> {
             if self.asked_revision.take().is_some() {
                 self.timeline.stop();
                 self.viewport.stop();
-                self.facing.stop();
             }
             return;
         };
@@ -661,12 +661,18 @@ impl<P: Clients + 'static> Shell<P> {
         }
     }
 
-    /// `ask`ed of the document's view: Fit, Home, or a named view, by its key or a menu. The
-    /// view eases there from the next frame on, or as its first read places it. Not while the
-    /// person is asked something, nor with no document shown.
+    /// Whether a view may be asked for: not while the person is asked something, nor with no
+    /// document shown.
+    fn may_look(&self) -> bool {
+        self.documents.asking().is_none() && self.shown.is_some()
+    }
+
+    /// `ask`ed of the document's view, if one may be: Fit, Home, or a named view, by its key or a
+    /// menu. The view eases there from the next frame on, or as its first read places it.
     pub fn look(&mut self, ask: ViewAsk, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.documents.asking().is_none() && self.shown.is_some() {
+        if self.may_look() {
+            self.unsay_look_at();
             self.viewport.ask(ask);
         }
         cx.notify();
@@ -682,19 +688,33 @@ impl<P: Clients + 'static> Shell<P> {
     ///
     /// SEAM: said as a toast once they're ported (the port's step 9).
     pub fn look_at(&mut self, cx: &mut Context<Self>) {
-        if self.documents.asking().is_some() || self.shown.is_none() {
+        if !self.may_look() {
             return;
         }
         let face = self.viewport.selected_face();
         match self.facing.toward(face.as_ref()) {
-            Ok(toward) => {
-                self.documents.say(None);
-                self.look(ViewAsk::face(toward), cx);
-            }
+            Ok(toward) => self.look(ViewAsk::face(toward), cx),
             Err(why) => {
                 self.documents.say(Some(why.to_owned()));
                 cx.notify();
             }
+        }
+    }
+
+    /// What Look At last said let go, if it's still what's said: it may no longer be so, of
+    /// another selection, another document, or a view since asked for.
+    fn unsay_look_at(&mut self) {
+        let said = [
+            words::LOOK_AT_NO_FACE,
+            words::LOOK_AT_UNMEASURED,
+            words::LOOK_AT_UNMEASURABLE,
+        ];
+        if self
+            .documents
+            .note()
+            .is_some_and(|note| said.contains(&note))
+        {
+            self.documents.say(None);
         }
     }
 
@@ -707,6 +727,7 @@ impl<P: Clients + 'static> Shell<P> {
     /// The menu's Clear selection.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
+        self.unsay_look_at();
         self.viewport.clear_selection();
         cx.notify();
     }
@@ -736,14 +757,21 @@ impl<P: Clients + 'static> Shell<P> {
         // The view first, so the frame drawn is of it as it is now.
         let motion = self.motion(cx);
         self.viewport.turn(size, motion);
+        let selected = self.viewport.selected().cloned();
         let again = self
             .viewport
             .paint(&self.sessions, read.as_ref(), size, &sketches, scale);
+        // Another thing selected, by a picking or a read just taken: the status bar, laid out
+        // before this paint, says it at the next frame.
+        let reselected = self.viewport.selected() != selected.as_ref();
+        if reselected {
+            self.unsay_look_at();
+        }
         if let Some(session) = &read {
             let face = self.viewport.selected_face();
             self.facing.follow(&self.sessions, session, face);
         }
-        if again || self.viewport.turning() {
+        if again || reselected || self.viewport.turning() {
             window.request_animation_frame();
         }
         let retry_at = self.viewport.retry_at();
@@ -854,34 +882,35 @@ impl<P: Clients + 'static> Shell<P> {
                     .cursor_pointer()
                     .child(label)
             };
-            let menu =
-                div()
-                    .id("viewport-menu")
-                    .role(Role::Menu)
-                    .aria_label("Viewport menu")
-                    .debug_selector(|| "viewport-menu".to_owned())
-                    .occlude()
-                    .min_w(px(200.0))
-                    .p(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(rgba(theme::BOTTOM_BAR_BG))
-                    .border_1()
-                    .border_color(rgba(theme::PANEL_BORDER))
-                    .text_size(px(12.0))
-                    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .child(item("viewport-menu-fit", words::FIT).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.look(ViewAsk::Fit, cx)),
-                    ))
-                    .child(
-                        item("viewport-menu-home", words::HOME_VIEW)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx))),
-                    )
-                    .child(item("viewport-menu-clear", "Clear selection").on_click(
+            let menu = div()
+                .id("viewport-menu")
+                .role(Role::Menu)
+                .aria_label("Viewport menu")
+                .debug_selector(|| "viewport-menu".to_owned())
+                .occlude()
+                .min_w(px(200.0))
+                .p(px(4.0))
+                .rounded(px(6.0))
+                .bg(rgba(theme::BOTTOM_BAR_BG))
+                .border_1()
+                .border_color(rgba(theme::PANEL_BORDER))
+                .text_size(px(12.0))
+                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }))
+                .child(item("viewport-menu-fit", words::FIT).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.look(ViewAsk::Fit, cx)),
+                ))
+                .child(
+                    item("viewport-menu-home", words::HOME_VIEW)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx))),
+                )
+                .child(
+                    item("viewport-menu-clear", words::CLEAR_SELECTION).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.clear_selection(cx)),
-                    ));
+                    ),
+                );
             overlays.push(deferred(anchored().position(at).child(menu)).into_any_element());
         }
         overlays

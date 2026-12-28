@@ -68,9 +68,14 @@ pub const LOOK_AT_NO_FACE: &str = "Look At: select a flat face first.";
 /// its `elements` read is out, or not asked yet.
 pub const LOOK_AT_UNMEASURED: &str = "Look At: the face selected isn't measured yet.";
 
-/// What Look At says of the one face selected when the core's measures of it failed: the
-/// selection's own measures say why.
+/// What Look At says of the one face selected when the core's measures of it failed: why is said
+/// by the selection's own measures in the egui app, and logged by the GPUI app, which shows none
+/// yet (docs/design/gpui-port.md, section 8, step 6).
 pub const LOOK_AT_UNMEASURABLE: &str = "Look At: the face selected couldn't be measured.";
+
+/// What lets go of everything selected, as the menus, the command search, and the selection's
+/// measures name it.
+pub const CLEAR_SELECTION: &str = "Clear selection";
 
 /// The projections in words, as the view label, the ViewCube's menu, and Display settings say
 /// them.

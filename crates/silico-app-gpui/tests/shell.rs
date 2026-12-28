@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, OwnedMenuItem, ParentElement as _, Render, ScrollDelta,
-    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    Action as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, OwnedMenuItem, ParentElement as _, Render,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    px, size,
 };
 use silico_app_gpui::gpu::{Element, frame_size};
 use silico_app_gpui::missing::Missing;
@@ -770,7 +771,12 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
                 ["part.silico", "two.silico"].map(|name| selected(vcx, name))
             };
             assert_eq!(chosen(vcx), [Some(true), Some(false)]);
+            // What Look At says of the one isn't said of the other.
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At:"));
             press(vcx, &shell, "document-s2");
+            assert!(!says(vcx, "Look At:"));
             assert_eq!(chosen(vcx), [Some(false), Some(true)]);
             assert_eq!(read(vcx, &shell, |s, _| s.kept_views()), 1);
             assert_eq!(
@@ -1190,6 +1196,39 @@ fn later(vcx: &mut VisualTestContext, ms: u64) {
     vcx.run_until_parked();
 }
 
+/// The frames the window asks for drawn, and no other, till it asks for none.
+fn rest(vcx: &mut VisualTestContext) {
+    let started = Instant::now();
+    vcx.run_until_parked();
+    while next_frames(vcx) > 0 {
+        assert!(started.elapsed() < PATIENCE, "the window never rested");
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+}
+
+#[test]
+fn a_view_asked_for_is_drawn_with_nothing_else_asking_for_a_frame() {
+    on_lavapipe(
+        "a_view_asked_for_is_drawn_with_nothing_else_asking_for_a_frame",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            rest(vcx);
+            let frames = read(vcx, &shell, |s, _| s.viewport().frames());
+            // The key alone: a `step` would ask for a frame for it.
+            command(vcx, "1");
+            rest(vcx);
+            looks(&camera(vcx, &shell), [0.0, -1.0, 0.0], Z, 29.7);
+            assert!(read(vcx, &shell, |s, _| s.viewport().frames()) > frames);
+            close(cx, shell);
+        },
+    );
+}
+
 #[test]
 fn the_views_keys_and_menus_fit_the_block_from_each_side() {
     on_lavapipe(
@@ -1273,30 +1312,32 @@ fn the_views_keys_and_menus_fit_the_block_from_each_side() {
             step(vcx, &shell);
             looks(&camera(vcx, &shell), Z, Y, 29.7);
 
-            // The menu bar's, by name.
+            // The menu bar's, each by its name and the action it asks for, the keys' own above.
             let menus = vcx.update(|_, cx| cx.get_menus()).unwrap();
             let view = menus.iter().find(|menu| menu.name == "View").unwrap();
-            let listed: Vec<&str> = view
+            let listed: Vec<(&str, &str)> = view
                 .items
                 .iter()
                 .filter_map(|item| match item {
-                    OwnedMenuItem::Action { name, .. } => Some(name.as_ref()),
+                    OwnedMenuItem::Action { name, action, .. } => {
+                        Some((name.as_ref(), action.name()))
+                    }
                     _ => None,
                 })
                 .collect();
             assert_eq!(
                 listed,
                 [
-                    "Fit",
-                    "Home view",
-                    "Front",
-                    "Back",
-                    "Left",
-                    "Right",
-                    "Top",
-                    "Bottom",
-                    "Isometric",
-                    "Look At",
+                    ("Fit", actions::Fit.name()),
+                    ("Home view", actions::HomeView.name()),
+                    ("Front", actions::Front.name()),
+                    ("Back", actions::Back.name()),
+                    ("Left", actions::Left.name()),
+                    ("Right", actions::Right.name()),
+                    ("Top", actions::Top.name()),
+                    ("Bottom", actions::Bottom.name()),
+                    ("Isometric", actions::Isometric.name()),
+                    ("Look At", actions::LookAt.name()),
                 ]
             );
             vcx.dispatch_action(actions::Left);
@@ -1433,16 +1474,25 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             step(vcx, &shell);
             assert!(says(vcx, "Look At: select a flat face first."));
             assert_eq!(camera(vcx, &shell), top);
+            // Another view asked for lets that go.
+            command(vcx, "5");
+            step(vcx, &shell);
+            assert!(!says(vcx, "Look At:"));
+            assert_eq!(camera(vcx, &shell), top);
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
 
             // A click on the faces' triangle, (0, 0), (40, 0), (0, 20) from the top, at (8, 10):
             // 12 mm left of the centre at 29.7 / 540 = 0.055 mm a point.
             let at = centre() - point(px(12.0 / 0.055), px(0.0));
             vcx.simulate_click(at, Modifiers::none());
-            until(vcx, &shell, "a face is selected", |s, _| {
-                s.viewport().selected().is_some()
-            });
+            rest(vcx);
             let picked = read(vcx, &shell, |s, _| s.viewport().selected().cloned()).unwrap();
             assert!(matches!(picked.element, Element::Face(_)), "{picked:?}");
+            // Its name said in place of what Look At did, with nothing else asking for a frame.
+            assert!(says(vcx, &picked.name));
+            assert!(!says(vcx, "Look At:"));
             // Till the core has measured it, it's said not to be; then the view turns.
             let started = Instant::now();
             loop {
@@ -1469,6 +1519,9 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             step(vcx, &shell);
             assert!(says(vcx, "Look At: select a flat face first."));
             looks(&camera(vcx, &shell), NORMAL, Z, 1.1 * 29.7);
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            step(vcx, &shell);
+            assert!(!says(vcx, "Look At:"));
             close(cx, shell);
         },
     );

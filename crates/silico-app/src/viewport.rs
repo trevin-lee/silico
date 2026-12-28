@@ -1039,13 +1039,7 @@ impl View {
             // couldn't be measured), the tab keeps its camera and reads with it. Never said,
             // even when the person moved the view while it was read: Home was the app's own
             // ask, not theirs.
-            Err(problems)
-                if named
-                    && problems
-                        .errors()
-                        .iter()
-                        .any(|error| error.parameter() == Some("view")) =>
-            {
+            Err(problems) if named && silico_ui::view_camera::nothing_to_fit(&problems) => {
                 self.looking.place(None);
             }
             Err(problems) => {

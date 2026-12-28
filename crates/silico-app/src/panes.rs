@@ -444,7 +444,8 @@ impl<P: Clients + 'static> Panes<'_, P> {
         }
         // The selection's views close with Clear selection (`selectionProps`' `clearSel`).
         let selecting = tab.selection().elements().next().is_some();
-        let clear = selecting.then_some((CLEAR_SELECTION, Command::ClearSelection));
+        let clear =
+            selecting.then_some((silico_ui::words::CLEAR_SELECTION, Command::ClearSelection));
         if properties::title(ui, None, "Properties", clear) {
             tab.selection_mut().clear();
         }
@@ -981,9 +982,6 @@ fn selected_elements(ui: &mut Ui, tab: &Tab) -> Option<Viewed> {
         }
     }
 }
-
-/// The selection views' close button's label and tooltip (`selectionProps`' `clearSel`).
-const CLEAR_SELECTION: &str = "Clear selection";
 
 /// What the property panel says of a measure not answered yet: words, never a dash, as the
 /// panel says the file on disk isn't compared yet.

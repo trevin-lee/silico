@@ -552,7 +552,7 @@ impl<P: Clients + 'static> Documents<P> {
     }
 
     /// What a command of the window's own (Look At) came to, `note`, said in place of what the
-    /// last came to; or nothing, once it's done what it was asked.
+    /// last came to; or nothing, once that's no longer so.
     pub fn say(&mut self, note: Option<String>) {
         self.note = note;
     }
