@@ -988,9 +988,9 @@ impl<'a> Read<'a> {
 
     /// How near `face`, about `axis`, comes to it, and how far from it: by its edges' ends and
     /// middles, and a ball's or a ring's own middle where it goes on past that both ways. Where
-    /// no edge about the axis is as near as any, something's cut through its narrow end, and the
-    /// edge that left may come nearer between those places: unless it's a cylinder, it's taken
-    /// to come all the way.
+    /// no edge about the axis is as near as any, its nearest place is between those, or
+    /// something's cut through its narrow end: then it's taken to come as near as its whole
+    /// surface does, a cone or a ball all the way.
     fn radii(&self, face: u32, axis: &Axis) -> [f64; 2] {
         let edges = [self.edges(face), self.seams(face)].concat();
         let offs = self.offs(&edges, axis);
@@ -999,11 +999,19 @@ impl<'a> Read<'a> {
         });
         let is_near = |(_, radius): ([f64; 3], f64)| nm(radius - near) <= MEETS;
         let mut circles = edges.iter().filter_map(|&edge| self.circle(edge, axis));
-        let is_straight = matches!(self.surface(face), Some(Surface::Cylinder { .. }));
-        let near = if is_straight || circles.any(is_near) {
+        let whole = match self.surface(face) {
+            Some(Surface::Cylinder { radius, .. }) => *radius,
+            Some(Surface::Torus {
+                major_radius,
+                minor_radius,
+                ..
+            }) => (major_radius - minor_radius).max(0.0),
+            _ => 0.0,
+        };
+        let near = if circles.any(is_near) {
             near
         } else {
-            0.0
+            near.min(whole)
         };
         let is_both_ways = |origin: [f64; 3]| {
             let middle = Axis { origin, ..*axis };

@@ -14,7 +14,7 @@ use super::bolted_parts::{
 };
 use silico_core::bolted::hole::{Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Reach, neighbours};
-use silico_core::bolted::stack::{Entry, Fault, Foot, HoleEnd, Side, Stack};
+use silico_core::bolted::stack::{Entry, Fault, Foot, HoleEnd, Over, Side, Stack};
 use silico_core::document::Length;
 use silico_kernel::{
     Primitive, Shape, fillet, make, make_faces, nearest_faces, prism, revolve, translate,
@@ -2040,6 +2040,41 @@ fn a_cone_that_narrows_closes_a_clamped_hole_however_it_ends() {
         // The nut would sit in the relief, if it went in.
         let found = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(13.0));
         assert_eq!(found.unwrap_err().faults, [closed], "{what}");
+    }
+}
+
+#[test]
+fn a_bead_round_a_relief_lets_in_what_its_throat_does() {
+    // 6.8 across to 10 down, then relieved 14 across, and 20 under that a bead round it that
+    // leaves 11: a nut as wide sits on the relief's floor, and one wider on the plate's far face.
+    let lid = lid();
+    let bead = make(&Primitive::Torus {
+        major_radius: 7.0,
+        minor_radius: 1.5,
+    });
+    let bead = translate(&bead.unwrap(), [20.0, 20.0, -40.0]).unwrap();
+    let relief = Part::rod([20.0, 20.0, -61.0], [20.0, 20.0, -20.0], 7.0).less(&bead.shape);
+    let base = Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0])
+        .bored(AT, 3.4, -21.0, -9.0)
+        .less(&relief.shape);
+    let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 3.4))];
+    let listed = walls.map(|wall| Entry::Walls(vec![wall]));
+    let floor = base.flat(2, -20.0);
+    let over = Over {
+        face: floor,
+        opening: mm(11.0),
+        below: mm(40.0),
+    };
+    for (across, face, inner, over) in [
+        (11.0, floor, 6.8, None),
+        (11.2, base.flat(2, -60.0), 14.0, Some(over)),
+    ] {
+        let stacks = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(across)).unwrap();
+        let Foot::Nut(nut) = &stacks[0].foot else {
+            panic!("{:?}", stacks[0].foot)
+        };
+        assert_eq!((nut.face, nut.inner), (face, mm(inner)), "{across}");
+        assert_eq!(nut.over, over, "{across}");
     }
 }
 
