@@ -1,8 +1,9 @@
 //! What's drawn over the viewport's view: the ViewCube, with Home view and its menu's ▾ beside it,
-//! at the top right; the triad and the view label at the bottom left; the nav bar's Orbit; and the
-//! menus a right click and the ▾ open. Each looks and says what the egui app's does
-//! (docs/design/m5-ui/), from what both share: where each part of the cube and the triad is
-//! (`silico_ui::view_cube`, `silico_ui::triad`), the values (`silico_ui::theme`), and the words.
+//! at the top right; the triad and the view label at the bottom left; the nav bar at the foot; and
+//! the menus a right click, the ▾, and the nav bar's Display settings open. Each looks and says
+//! what the egui app's does (docs/design/m5-ui/), from what both share: where each part of the cube
+//! and the triad is (`silico_ui::view_cube`, `silico_ui::triad`), the nav bar's tools
+//! (`silico_ui::navigation_bar`), the values (`silico_ui::theme`), and the words.
 //!
 //! The cube and the triad are painted ([`paint`]) by the camera the frame under them is drawn
 //! with, so neither is ever a frame behind the model. What a click on the cube takes, and the
@@ -17,17 +18,18 @@ use gpui::{
     FillRule, FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, MouseButton,
     MouseDownEvent, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render, Role,
     SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextAlign, TextRun,
-    Window, canvas, div, point, px, size, svg,
+    Toggled, Window, canvas, div, point, px, size, svg,
 };
 use gpui_core::{
-    DismissReason, MenuSelect, Popover, PopoverColors, PopupMenu, PopupMenuColors, PopupMenuItem,
-    Press,
+    DismissReason, MenuSelect, Popover, PopoverColors, PopoverSide, PopupMenu, PopupMenuColors,
+    PopupMenuItem, Press,
 };
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_protocol::Camera;
 use silico_ui::icons::{ICON_SIZE, Icon, IconSize};
 use silico_ui::navigate::ISOMETRIC;
+use silico_ui::navigation_bar::{TOOLS, Tool};
 use silico_ui::triad::{self, LABELLED_VIEWS};
 use silico_ui::view_camera::ViewAsk;
 use silico_ui::view_cube::{CubePart, Offset, SeenFace, ViewCube};
@@ -35,7 +37,7 @@ use silico_ui::words::{self, view_words};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::prelude::{FontRef, LocationRef, MetadataProvider as _, Size};
 
-use crate::actions::{self, Fit, HomeView};
+use crate::actions::{self, Fit, HomeView, LookAt};
 use crate::theme::{self, Rgba8, rgba};
 use crate::{Drag, Shell, UI_FONT};
 
@@ -50,8 +52,15 @@ pub(crate) const CUBE_COLUMN: f32 = theme::VIEW_CUBE_MARGIN
     + CUBE_BUTTON
     + 8.0;
 
-/// How far below its anchor gpui-core's popover opens.
+/// How far from what it hangs from gpui-core's popover opens: below a point, and, as the egui
+/// app's Display settings does, above its button.
 const POPOVER_GAP: f32 = 4.0;
+
+/// What Display settings' tooltip says under its name.
+///
+/// SEAM: the egui app's says "grid" too, whose switch comes with the ground grid (the port's
+/// step 3), its button on the bar with it.
+const DISPLAY_SETTINGS_DOES: &str = "Visual style, camera";
 
 /// The menus' items that aren't a named view's, which go by the view's own name.
 const FIT: &str = "fit";
@@ -59,19 +68,18 @@ const HOME: &str = "home";
 const CLEAR: &str = "clear";
 const ORTHOGRAPHIC: &str = "orthographic";
 const PERSPECTIVE: &str = "perspective";
+/// The one visual style there is, always the view's: choosing it only closes its menu.
+const SHADED: &str = "shaded";
 
-/// A menu open over the viewport, and where its top left corner goes, in the window's points.
+/// A menu open over the viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Menu {
-    pub(crate) of: MenuOf,
-    pub(crate) at: Point<Pixels>,
-}
-
-/// Whose menu it is: the canvas's, at a right click, or the ViewCube's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MenuOf {
-    Canvas,
-    Cube,
+pub(crate) enum Menu {
+    /// The canvas's, its top left corner at a right click, in the window's points.
+    Canvas(Point<Pixels>),
+    /// The ViewCube's, its top left corner there.
+    Cube(Point<Pixels>),
+    /// Display settings', over its button on the nav bar.
+    Display,
 }
 
 // ---- Painted: the cube and the triad ----
@@ -337,21 +345,33 @@ impl OutlinePen for Letters<'_> {
 
 // ---- Elements: what takes the mouse and the keyboard ----
 
-/// `icon` in the small size, `colour` at rest and strong while `group` is hovered.
-fn icon(icon: Icon, group: &'static str) -> impl IntoElement {
+/// `icon` in the small size, on a button that's `on` or not: strong on one that is, and while
+/// `group` is hovered.
+fn icon(icon: Icon, group: &'static str, on: bool) -> impl IntoElement {
+    let colour = if on {
+        theme::TEXT_STRONG
+    } else {
+        theme::TEXT_DEFAULT
+    };
     svg()
         .data(icon.svg(IconSize::Small).as_bytes())
         .flex_none()
         .size(px(ICON_SIZE))
-        .text_color(rgba(theme::TEXT_DEFAULT))
+        .text_color(rgba(colour))
         .group_hover(group, |style| style.text_color(rgba(theme::TEXT_STRONG)))
+}
+
+/// A press, by any button, that leaves the keyboard where it is: in the menu open already, or with
+/// what had it. (gpui-core's `Press::focus_on_press` is of the primary button's alone.)
+fn keyboard_kept(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    window.prevent_default();
 }
 
 /// One of the two buttons beside the ViewCube, `label` what a screen reader calls it.
 fn cube_button(id: &'static str, label: &'static str, shown: Icon) -> Press {
     Press::new(id)
         .accessibility_label(label)
-        .focus_on_press(false)
+        .on_any_mouse_down(keyboard_kept)
         .debug_selector(move || id.to_owned())
         .occlude()
         .group(id)
@@ -359,9 +379,30 @@ fn cube_button(id: &'static str, label: &'static str, shown: Icon) -> Press {
         .items_center()
         .justify_center()
         .size(px(CUBE_BUTTON))
-        .rounded(px(4.0))
+        .rounded(px(f32::from(theme::SMALL_CORNER_RADIUS)))
         .bg(rgba(theme::VIEW_CUBE_BUTTON_BG))
-        .child(icon(shown, id))
+        .child(icon(shown, id, false))
+}
+
+/// A button of the nav bar, `word` what it's called and its id, with its `icons`; one that's `on`
+/// filled, and any while it's hovered.
+fn nav_button(word: &'static str, icons: &[Icon], on: bool) -> Press {
+    Press::new(word)
+        .accessibility_label(word)
+        .on_any_mouse_down(keyboard_kept)
+        .debug_selector(move || format!("nav-{word}"))
+        .group(word)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(theme::APP_BAR_BUTTON_GAP))
+        .h(px(theme::NAVIGATION_BAR_BUTTON_HEIGHT))
+        .min_w(px(theme::NAVIGATION_BAR_BUTTON_WIDTH))
+        .px(px(theme::APP_BAR_BUTTON_PADDING))
+        .rounded(px(f32::from(theme::SMALL_CORNER_RADIUS)))
+        .when(on, |button| button.bg(rgba(theme::APP_BAR_BUTTON_ON_BG)))
+        .hover(|style| style.bg(rgba(theme::APP_BAR_BUTTON_HOVER_BG)))
+        .children(icons.iter().map(|&shown| icon(shown, word, on)))
 }
 
 /// Where the ▾ beside the ViewCube is, over the canvas at `bounds`: under Home view.
@@ -374,47 +415,79 @@ fn options_at(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
-/// A tooltip: what it's of, its key if it has one, and what it does, if that wants saying.
+/// A tooltip: what it's of, the caps of its key or its gesture if it has one, and what it does, if
+/// that wants saying.
 struct Tip {
     title: SharedString,
-    key: Option<SharedString>,
+    caps: Vec<String>,
     does: Option<&'static str>,
 }
 
 /// What shows a [`Tip`] for an element.
 fn tip(
     title: SharedString,
-    key: Option<SharedString>,
+    caps: Vec<String>,
     does: Option<&'static str>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
-        let (title, key) = (title.clone(), key.clone());
-        cx.new(|_| Tip { title, key, does }).into()
+        let (title, caps) = (title.clone(), caps.clone());
+        cx.new(|_| Tip { title, caps, does }).into()
     }
+}
+
+/// The caps of the key that runs `action`, for its tooltip; none for one with no key.
+fn caps_of(action: &dyn Action, cx: &App) -> Vec<String> {
+    actions::caps_of(action, &cx.key_bindings().borrow()).unwrap_or_default()
+}
+
+/// A key's cap, `words` on it, and over its border where they reach it: GPUI draws an element's
+/// border over what's in it, so the cap itself is behind them.
+fn key_cap(words: String) -> impl IntoElement {
+    let cap = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(f32::from(theme::KEY_CAP_CORNER_RADIUS)))
+        .border(px(theme::KEY_CAP_BORDER))
+        .border_b(px(theme::KEY_CAP_BORDER_BOTTOM))
+        .border_color(rgba(theme::KEY_CAP_STROKE))
+        .bg(rgba(theme::KEY_CAP_BG));
+    div()
+        .debug_selector(|| format!("cap-{words}"))
+        .relative()
+        .flex()
+        .justify_center()
+        .h(px(theme::KEY_CAP_HEIGHT))
+        .min_w(px(theme::KEY_CAP_MIN_WIDTH))
+        .px(px(theme::KEY_CAP_BORDER + theme::KEY_CAP_PADDING))
+        .pt(px(theme::KEY_CAP_BORDER))
+        .whitespace_nowrap()
+        .line_height(px(theme::KEY_CAP_LINE_HEIGHT))
+        .text_size(px(theme::KEY_CAP_TEXT_SIZE))
+        .text_color(rgba(theme::KEY_CAP_TEXT))
+        .child(cap)
+        .child(words)
 }
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let key = self.key.clone().map(|key| {
+        let caps = (!self.caps.is_empty()).then(|| {
             div()
-                .px(px(4.0))
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(rgba(theme::GRAY_350))
-                .text_size(px(10.0))
-                .text_color(rgba(theme::TEXT_SUBDUED))
-                .child(key)
+                .flex()
+                .gap(px(theme::KEY_CAP_GAP))
+                .children(self.caps.iter().cloned().map(key_cap))
         });
+        let [side, over] = theme::TOOLTIP_PADDING.map(|points| px(f32::from(points)));
         // GPUI puts it at the pointer: down from it and to its right, clear of what it's of.
         div().pl(px(10.0)).pt(px(18.0)).child(
             div()
                 .debug_selector(|| format!("tip-{}", self.title))
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(4.0))
+                .px(side)
+                .py(over)
+                .rounded(px(f32::from(theme::TOOLTIP_CORNER_RADIUS)))
                 .border_1()
                 .border_color(rgba(theme::PANEL_BORDER))
                 .bg(rgba(theme::FLOATING_BG))
+                .shadow(vec![theme::shadow(theme::TOOLTIP_SHADOW)])
                 .font_family(UI_FONT)
                 .font_weight(FontWeight::MEDIUM)
                 .line_height(px(16.0))
@@ -424,14 +497,15 @@ impl Render for Tip {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(theme::TOOLTIP_TITLE_GAP))
                         .child(self.title.clone())
-                        .children(key),
+                        .children(caps),
                 )
                 .when_some(self.does, |tip, does| {
                     tip.child(
                         div()
-                            .mt(px(2.0))
+                            .debug_selector(|| does.to_owned())
+                            .mt(px(theme::TOOLTIP_DESCRIPTION_GAP))
                             .text_size(px(theme::HEADER_SIZE))
                             .text_color(rgba(theme::TEXT_SUBDUED))
                             .child(does),
@@ -491,8 +565,28 @@ fn canvas_menu(cx: &App) -> PopupMenu {
         .item(PopupMenuItem::new(CLEAR, words::CLEAR_SELECTION))
 }
 
-/// The ViewCube's menu: Home view; the named views, by their keys' order; and the projection, the
-/// view's checked.
+/// `menu` with the projections in it, under *Camera*, the view's checked.
+fn projections(menu: PopupMenu, perspective: bool) -> PopupMenu {
+    menu.heading(words::CAMERA.to_uppercase())
+        .item(PopupMenuItem::new(ORTHOGRAPHIC, words::ORTHOGRAPHIC).checked(!perspective))
+        .item(PopupMenuItem::new(PERSPECTIVE, words::PERSPECTIVE).checked(perspective))
+}
+
+/// Display settings' menu: the visual style, the one the renderer draws; and the projection.
+///
+/// SEAM: the egui app's has the ground grid's switch last, which comes with the grid (the port's
+/// step 3).
+fn display_menu(perspective: bool) -> PopupMenu {
+    let style = PopupMenuItem::new(SHADED, words::SHADED_WITH_VISIBLE_EDGES).checked(true);
+    let menu = menu("display-menu")
+        .check_leading(true)
+        .heading(words::VISUAL_STYLE.to_uppercase())
+        .item(style)
+        .separator();
+    projections(menu, perspective)
+}
+
+/// The ViewCube's menu: Home view; the named views, by their keys' order; and the projection.
 fn cube_menu(perspective: bool, cx: &App) -> PopupMenu {
     let views = LABELLED_VIEWS.into_iter().map(|view| {
         let label = match view {
@@ -501,16 +595,14 @@ fn cube_menu(perspective: bool, cx: &App) -> PopupMenu {
         };
         item(view.name(), label, cx)
     });
-    menu("cube-menu")
+    let menu = menu("cube-menu")
         .check_leading(true)
         .item(item(HOME, words::HOME_VIEW, cx))
         .separator()
         .heading(words::VIEWS.to_uppercase())
         .items(views)
-        .separator()
-        .heading(words::CAMERA.to_uppercase())
-        .item(PopupMenuItem::new(ORTHOGRAPHIC, words::ORTHOGRAPHIC).checked(!perspective))
-        .item(PopupMenuItem::new(PERSPECTIVE, words::PERSPECTIVE).checked(perspective))
+        .separator();
+    projections(menu, perspective)
 }
 
 impl<P: Clients + 'static> Shell<P> {
@@ -562,24 +654,23 @@ impl<P: Clients + 'static> Shell<P> {
     /// does at a right click on the cube.
     fn view_cube(&self, cx: &mut Context<Self>) -> AnyElement {
         let home = cube_button("view-cube-home", words::HOME_VIEW, Icon::Home)
-            .tooltip(tip(words::HOME_VIEW.into(), key_of(HOME, cx), None))
+            .tooltip(tip(words::HOME_VIEW.into(), caps_of(&HomeView, cx), None))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)));
         let open = self.cube_menu_open();
         let options = cube_button("view-cube-options", words::CUBE_MENU, Icon::Down)
             .aria_expanded(open)
             .tooltip(tip(
                 words::CUBE_MENU.into(),
-                None,
+                Vec::new(),
                 Some(words::CUBE_MENU_DOES),
             ))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 let open = this.cube_menu_open();
-                this.menu = this.viewport_at.filter(|_| !open).map(|bounds| Menu {
-                    of: MenuOf::Cube,
-                    at: moved(
+                this.menu = this.viewport_at.filter(|_| !open).map(|bounds| {
+                    Menu::Cube(moved(
                         options_at(bounds).bottom_left(),
                         theme::VIEW_CUBE_MENU_FROM_BUTTON,
-                    ),
+                    ))
                 });
                 cx.notify();
             }));
@@ -632,7 +723,7 @@ impl<P: Clients + 'static> Shell<P> {
             .left(px(left))
             .top(px(top))
             .size(px(side))
-            .tooltip(tip(words, None, None))
+            .tooltip(tip(words, Vec::new(), None))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !(this.cube_turned && matches!(event, ClickEvent::Mouse(_))) {
                     this.look(ViewAsk::Named(view), cx);
@@ -643,7 +734,7 @@ impl<P: Clients + 'static> Shell<P> {
 
     /// Whether the ViewCube's menu is the one open.
     fn cube_menu_open(&self) -> bool {
-        self.menu.is_some_and(|menu| menu.of == MenuOf::Cube)
+        matches!(self.menu, Some(Menu::Cube(_)))
     }
 
     /// `element`, the ViewCube's square or a part of it, taking the mouse from what's under it: a
@@ -652,7 +743,7 @@ impl<P: Clients + 'static> Shell<P> {
     fn on_the_cube<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
         element
             .occlude()
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_any_mouse_down(keyboard_kept)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -667,59 +758,105 @@ impl<P: Clients + 'static> Shell<P> {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     if this.drag.is_none() {
-                        this.menu = Some(Menu {
-                            of: MenuOf::Cube,
-                            at: moved(event.position, theme::VIEW_CUBE_MENU_FROM_CLICK),
-                        });
+                        let at = moved(event.position, theme::VIEW_CUBE_MENU_FROM_CLICK);
+                        this.menu = Some(Menu::Cube(at));
                         cx.notify();
                     }
                 }),
             )
     }
 
-    /// The nav bar, across the pane's foot: the spike's Orbit alone.
+    /// The nav bar, at the pane's foot, about its middle: Orbit, Pan, and Zoom, each a primary
+    /// drag's tool while it's chosen; Fit and Look At, as their keys do them; and Display settings,
+    /// its menu over it. A press anywhere on it is its own, never the view's.
     ///
-    /// SEAM: the egui app's bar, with Pan, Zoom, Fit, Look At, and Display settings, is the next
-    /// part of the port's step 3.
+    /// SEAM: the egui app's ends with Grid, which comes with the ground grid (the port's step 3).
     fn nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let orbit = div()
-            .id("viewport-orbit")
-            .role(Role::Button)
-            .aria_label("Orbit")
-            .debug_selector(|| "viewport-orbit".to_owned())
-            .px(px(10.0))
-            .py(px(4.0))
-            .rounded(px(4.0))
-            .bg(rgba(if self.orbit_tool {
-                theme::SELECTION_BG
-            } else {
-                theme::WIDGET_BG
-            }))
-            .text_size(px(12.0))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_orbit(cx)))
-            .child("Orbit");
+        let fit = nav_button(words::FIT, &[Icon::Fit], false)
+            .tooltip(tip(words::FIT.into(), caps_of(&Fit, cx), None))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.look(ViewAsk::Fit, cx)));
+        let look_at = nav_button(words::LOOK_AT, &[Icon::LookAt], false)
+            .tooltip(tip(
+                words::LOOK_AT.into(),
+                caps_of(&LookAt, cx),
+                Some(words::LOOK_AT_ON_THE_BAR),
+            ))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.look_at(cx)));
+        let separator = div()
+            .flex_none()
+            .w(px(1.0))
+            .h(px(theme::NAVIGATION_BAR_SEPARATOR_HEIGHT))
+            .mx(px(theme::NAVIGATION_BAR_SEPARATOR_MARGIN))
+            .bg(rgba(theme::NAVIGATION_BAR_BORDER));
+        let bar = div()
+            .id("viewport-nav")
+            .role(Role::Toolbar)
+            .aria_label(words::NAVIGATION_BAR)
+            .debug_selector(|| "viewport-nav".to_owned())
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(theme::NAVIGATION_BAR_GAP))
+            .p(px(theme::NAVIGATION_BAR_PADDING))
+            .rounded(px(f32::from(theme::NORMAL_CORNER_RADIUS)))
+            .bg(rgba(theme::NAVIGATION_BAR_BG))
+            .border_1()
+            .border_color(rgba(theme::NAVIGATION_BAR_BORDER))
+            .shadow(vec![theme::shadow(theme::NAVIGATION_BAR_SHADOW)])
+            .children(TOOLS.map(|tool| self.nav_tool(tool, cx)))
+            .child(fit)
+            .child(look_at)
+            .child(separator)
+            .child(self.nav_display(cx));
         // The bar alone takes the mouse: its row, across the pane, leaves the rest to the view.
         div()
             .absolute()
-            .bottom(px(12.0))
+            .bottom(px(theme::NAVIGATION_BAR_MARGIN))
             .left_0()
             .right_0()
             .flex()
             .justify_center()
-            .child(
-                div()
-                    .id("viewport-nav")
-                    .debug_selector(|| "viewport-nav".to_owned())
-                    .occlude()
-                    .p(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(rgba(theme::BOTTOM_BAR_BG))
-                    .border_1()
-                    .border_color(rgba(theme::PANEL_BORDER))
-                    .child(orbit),
-            )
+            .child(bar)
             .into_any_element()
+    }
+
+    /// `tool`'s button on the nav bar: chosen by a click, in place of any other, and let go by
+    /// another.
+    fn nav_tool(&self, tool: Tool, cx: &mut Context<Self>) -> Press {
+        let on = self.tool() == Some(tool.navigation);
+        nav_button(tool.word, &[tool.icon], on)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .tooltip(tip(
+                tool.word.into(),
+                actions::gesture_caps(tool.gesture),
+                tool.does,
+            ))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.choose(tool.navigation, cx);
+            }))
+    }
+
+    /// Display settings' button on the nav bar: its menu opened by a click, and closed by another.
+    fn nav_display(&self, cx: &mut Context<Self>) -> Press {
+        let shell = cx.entity();
+        let placed = canvas(
+            move |bounds, _, cx| shell.update(cx, |shell, _| shell.display_at = bounds),
+            |_, (), _, _| (),
+        );
+        nav_button(words::DISPLAY_SETTINGS, &[Icon::Display, Icon::Down], false)
+            .aria_expanded(self.menu == Some(Menu::Display))
+            .tooltip(tip(
+                words::DISPLAY_SETTINGS.into(),
+                Vec::new(),
+                Some(DISPLAY_SETTINGS_DOES),
+            ))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                let open = this.menu == Some(Menu::Display);
+                this.menu = (!open).then_some(Menu::Display);
+                cx.notify();
+            }))
+            .relative()
+            .child(placed.absolute().inset_0())
     }
 
     /// The menu open over the viewport, if one is: closed by Escape, by a press outside it, and by
@@ -753,25 +890,31 @@ impl<P: Clients + 'static> Shell<P> {
         let Some(open) = self.menu else {
             return popover.open(false);
         };
-        let (label, menu) = match open.of {
-            MenuOf::Canvas => ("Viewport menu", canvas_menu(cx)),
-            MenuOf::Cube => {
-                let menu = cube_menu(self.viewport.perspective(), cx);
-                (words::CUBE_MENU, menu)
+        let perspective = self.viewport.perspective();
+        let from = |corner: Point<Pixels>| moved(corner, [0.0, -POPOVER_GAP]);
+        let (popover, label, menu) = match open {
+            Menu::Canvas(corner) => {
+                let popover = popover.anchor(from(corner));
+                (popover, "Viewport menu", canvas_menu(cx))
+            }
+            Menu::Cube(corner) => {
+                let popover = popover.anchor(from(corner));
+                (popover, words::CUBE_MENU, cube_menu(perspective, cx))
+            }
+            // Hung from its button, a press on which is its click's to close it by.
+            Menu::Display => {
+                let popover = popover.side(PopoverSide::Top).anchor(self.display_at);
+                (popover, words::DISPLAY_SETTINGS, display_menu(perspective))
             }
         };
-        popover
-            .open(true)
-            .accessibility_label(label)
-            .anchor(moved(open.at, [0.0, -POPOVER_GAP]))
-            .child(
-                // In a window too short for it, scrolled to what's highlighted; before that, to
-                // what's checked.
-                menu.keep_highlight_in_view(&self.menu_scroll)
-                    .on_select(cx.listener(|this, chosen: &MenuSelect, window, cx| {
-                        this.chosen(&chosen.id, window, cx);
-                    })),
-            )
+        popover.open(true).accessibility_label(label).child(
+            // In a window too short for it, scrolled to what's highlighted; before that, to
+            // what's checked.
+            menu.keep_highlight_in_view(&self.menu_scroll)
+                .on_select(cx.listener(|this, chosen: &MenuSelect, window, cx| {
+                    this.chosen(&chosen.id, window, cx);
+                })),
+        )
     }
 
     /// What the open menu's item `id` does, the menu closed.

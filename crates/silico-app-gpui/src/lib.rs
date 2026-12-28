@@ -4,9 +4,9 @@
 //! bar. The viewport is drawn by silico-render on a wgpu device of its own straight into a view
 //! GPUI shows beneath its content (a native view on macOS), picked on that device and resolved
 //! to names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
-//! events, from an element over the view, with the ViewCube, the triad, the view label, a nav
-//! bar's Orbit, and the menus over it ([`overlays`]); and turned to Fit, Home, the named views,
-//! and Look At by their keys, the menus, and the ViewCube, easing there ([`Shell::look`]). One
+//! events, from an element over the view, with the ViewCube, the triad, the view label, the nav
+//! bar, and the menus over it ([`overlays`]); and turned to Fit, Home, the named views, and Look
+//! At by their keys, the menus, the nav bar, and the ViewCube, easing there ([`Shell::look`]). One
 //! client of the command API, as the egui app, MCP, and the CLI are (ARCHITECTURE.md,
 //! invariant 3), never waiting on a command or the GPU on the UI thread (invariant 4).
 
@@ -48,7 +48,7 @@ use silico_ui::wake::IDLE_FRAME;
 
 use crate::documents::{Answer, Asking, Document, Documents, Panel, Suggested};
 use crate::look_at::LookAt;
-use crate::overlays::{CUBE_COLUMN, Menu, MenuOf};
+use crate::overlays::{CUBE_COLUMN, Menu};
 use crate::theme::rgba;
 
 pub use gpu::Adapter;
@@ -92,6 +92,9 @@ enum Drag {
     /// A primary press on the ViewCube not yet moved past it: a click on what's there if it's
     /// released so, and an orbit once it's moved past it.
     Cube { from: Point<Pixels> },
+    /// A primary press with the nav bar's tool chosen, moving the view as the tool does, from the
+    /// pointer's last place: nothing once the tool is let go.
+    Tool { last: Point<Pixels> },
     /// Orbiting, from the pointer's last place.
     Orbit { last: Point<Pixels> },
     /// Panning, from where it was pressed, at the pointer's last place.
@@ -147,8 +150,9 @@ pub struct Shell<P: Clients + 'static> {
     viewport_at: Option<Bounds<Pixels>>,
     scale: Option<f32>,
     drag: Option<Drag>,
-    /// Whether the nav bar's Orbit is on, a primary drag orbiting.
-    orbit_tool: bool,
+    /// The nav bar's tool chosen in each document that has one chosen, as each tab of the egui
+    /// app has its own: what a primary drag does there.
+    tools: BTreeMap<SessionId, Navigation>,
     /// Whether the secondary button is held, pressed anywhere in the window.
     right_held: bool,
     /// Whether the last press on the ViewCube turned the view, so its release is no click.
@@ -159,6 +163,9 @@ pub struct Shell<P: Clients + 'static> {
     /// The menu open over the viewport, and how far it's scrolled in a window too short for it.
     menu: Option<Menu>,
     menu_scroll: ScrollHandle,
+    /// Where the nav bar's Display settings was last laid out, which its menu opens over. A window
+    /// resized is laid out twice (`split`), so an open menu goes with it.
+    display_at: Bounds<Pixels>,
     #[cfg(target_os = "macos")]
     native: Option<Native>,
     /// Why the window's view couldn't be made, if it couldn't.
@@ -229,12 +236,13 @@ impl<P: Clients + 'static> Shell<P> {
             viewport_at: None,
             scale: start.scale,
             drag: None,
-            orbit_tool: false,
+            tools: BTreeMap::new(),
             right_held: false,
             cube_turned: false,
             cube_focus: cx.focus_handle(),
             menu: None,
             menu_scroll: ScrollHandle::new(),
+            display_at: Bounds::default(),
             #[cfg(target_os = "macos")]
             native: None,
             native_problem: None,
@@ -297,12 +305,13 @@ impl<P: Clients + 'static> Shell<P> {
         self.scale.unwrap_or_else(|| window.scale_factor())
     }
 
-    /// Whether the nav bar's Orbit is on.
-    pub fn orbiting(&self) -> bool {
-        self.orbit_tool
+    /// The nav bar's tool chosen in the document shown, if one is.
+    pub fn tool(&self) -> Option<Navigation> {
+        self.tools.get(self.shown.as_ref()?).copied()
     }
 
-    /// Whether a menu is open over the viewport: the canvas's, or the ViewCube's.
+    /// Whether a menu is open over the viewport: the canvas's, the ViewCube's, or Display
+    /// settings'.
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
     }
@@ -326,7 +335,9 @@ impl<P: Clients + 'static> Shell<P> {
             self.views.insert(id, view);
         }
         let open = self.documents.list();
-        self.views.retain(|id, _| open.iter().any(|d| d.id() == id));
+        let is_open = |id: &SessionId| open.iter().any(|d| d.id() == id);
+        self.views.retain(|id, _| is_open(id));
+        self.tools.retain(|id, _| is_open(id));
         self.shown = shown;
         self.timeline.stop();
         self.timeline = Timeline::default();
@@ -453,6 +464,8 @@ impl<P: Clients + 'static> Shell<P> {
         let asked = self.documents.asking().cloned();
         if asked != self.asked {
             if asked.is_some() {
+                // A question ends a drag that's held, as the egui app's do.
+                self.drag = None;
                 self.in_window(cx, |window| {
                     if !window.is_window_active() {
                         window.activate_window();
@@ -555,9 +568,9 @@ impl<P: Clients + 'static> Shell<P> {
         Some(frame_pixel(at, bounds.origin, self.scale(window)))
     }
 
-    /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
-    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu,
-    /// but for one while another button's drag goes on, which is nothing, as the egui app's is.
+    /// A press in the viewport: a primary press a click or, with a tool of the nav bar's chosen,
+    /// its drag; the middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its
+    /// menu, but for one while another button's drag goes on, which is nothing, as the egui app's is.
     /// Any ends a view's transition where it's drawn, so the press is on what's seen.
     fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         if event.button == MouseButton::Right && self.drag.is_some() {
@@ -568,15 +581,12 @@ impl<P: Clients + 'static> Shell<P> {
         self.viewport.pressed(now);
         let at = event.position;
         self.drag = match event.button {
-            MouseButton::Left if self.orbit_tool => Some(Drag::Orbit { last: at }),
+            MouseButton::Left if self.tool().is_some() => Some(Drag::Tool { last: at }),
             MouseButton::Left => Some(Drag::Press { at }),
             MouseButton::Middle if event.modifiers.shift => Some(Drag::Orbit { last: at }),
             MouseButton::Middle => Some(Drag::Pan { from: at, last: at }),
             MouseButton::Right => {
-                self.menu = self.shown.map(|_| Menu {
-                    of: MenuOf::Canvas,
-                    at,
-                });
+                self.menu = self.shown.map(|_| Menu::Canvas(at));
                 None
             }
             _ => None,
@@ -594,7 +604,7 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// The pointer moved anywhere in the window while a press in the viewport is held: the
-    /// drag's orbit or pan moved on.
+    /// drag moved on.
     fn dragged(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = self.drag else {
             return;
@@ -613,6 +623,12 @@ impl<P: Clients + 'static> Shell<P> {
                 self.cube_turned = true;
                 self.navigated(Navigation::Orbit, from, at);
                 Drag::Orbit { last: at }
+            }
+            Drag::Tool { last } => {
+                if let Some(tool) = self.tool() {
+                    self.navigated(tool, last, at);
+                }
+                Drag::Tool { last: at }
             }
             Drag::Orbit { last } => {
                 self.navigated(Navigation::Orbit, last, at);
@@ -714,7 +730,8 @@ impl<P: Clients + 'static> Shell<P> {
         self.look(ViewAsk::Named(self.viewport.view()), cx);
     }
 
-    /// The document's view made perspective, or orthographic: the ViewCube's menu's.
+    /// The document's view made perspective, or orthographic: the ViewCube's menu's, and Display
+    /// settings'.
     pub fn project(&mut self, perspective: bool, cx: &mut Context<Self>) {
         if self.may_look() {
             self.viewport.project(perspective);
@@ -749,10 +766,35 @@ impl<P: Clients + 'static> Shell<P> {
         }
     }
 
-    /// The nav bar's Orbit switched.
-    pub fn toggle_orbit(&mut self, cx: &mut Context<Self>) {
-        self.orbit_tool = !self.orbit_tool;
+    /// The nav bar's tool that navigates so chosen in the document shown, in place of any other;
+    /// or, chosen already, let go.
+    pub fn choose(&mut self, navigation: Navigation, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown else {
+            return;
+        };
+        if self.tools.insert(shown, navigation) == Some(navigation) {
+            self.tools.remove(&shown);
+        }
         cx.notify();
+    }
+
+    /// Escape: the menu open over the viewport closed, wherever the keyboard is (Tab may have
+    /// taken it out of the menu, whose own Escape is then not found); or with none, the nav bar's
+    /// tool chosen in the document shown let go, back to selecting. Whether it did either: not
+    /// while the person is asked something, which takes Escape first, as in the egui app.
+    pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.documents.asking().is_some() {
+            return false;
+        }
+        let closed = self.menu.take().is_some();
+        let taken = closed
+            || self
+                .shown
+                .is_some_and(|id| self.tools.remove(&id).is_some());
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     /// The menu's Clear selection.

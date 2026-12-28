@@ -185,13 +185,22 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
 - **Hover**: a move with no button held asks the next frame that has no click to pick under the
   pointer; what it finds is pre-selected (a face tinted white at 0.28, an edge outlined white,
   the egui app's look). Leaving the pane, or a new read of the model, clears it.
-- **Orbit**: Shift and the middle button (Fusion's), a drag on the ViewCube, or a primary drag
-  with the nav bar's Orbit on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's
-  scroll, toward the pointer. Each is the egui app's arithmetic, which both apps read from
+- **Orbit**: Shift and the middle button (Fusion's), or a drag on the ViewCube. **Pan**: the
+  middle button. **Zoom**: the wheel or a trackpad's scroll, toward the pointer. Each is a primary
+  drag too while the nav bar's tool for it is chosen, Zoom's about the view's centre, nearer as it
+  goes up. All are the egui app's arithmetic, which both apps read from
   `silico_ui::navigate`, and a camera that makes no frame at the pane's size is refused, the
   view staying as it was. A zoom in stops at the least view the bodies allow, the point under
   the pointer kept. A drag is followed across the whole window (`Window::on_mouse_event` from
   the viewport's paint) and ends wherever it's released.
+- **The nav bar's tool** is each document's own, as each tab of the egui app has its own: chosen
+  by its button in place of any other, and let go by the button again or by Escape. A menu or a
+  question that's open takes Escape first: the key is bound for any context, so GPUI gives it to
+  the shell before a menu's or a dialog's own, and the shell closes the menu itself, wherever the
+  keyboard is (Tab takes it out of an open menu, whose own Escape isn't found from outside it), and
+  passes the key on for a question, or where there's no menu to close and no tool to let go
+  (`Shell::escape`). Let go in the middle of a drag, the rest of that drag moves nothing and its
+  release is no click. A question ends a drag that's held, as the egui app's do.
 - **The views** (step 3): Fit, Home, the named views, and Look At, each worked out and eased to
   over the prototype's 200 ms by the state both apps share (`silico_ui::view_camera`), on GPUI's
   clock (`BackgroundExecutor::now`), the window asked for each frame till it's there and for none
@@ -201,9 +210,13 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   nothing tells it yet (section 9). A middle double-click that isn't dragged fits, as Fusion's and
   SolidWorks' do.
 - **Overlays** (`silico_app_gpui::overlays`): the ViewCube, top right, with Home view and its
-  menu's ▾ at its left; the triad and the view label, bottom left; the nav bar's Orbit, at the
-  foot, till the rest of the bar comes; and the menus, a right click's (Fit, Home view, Clear
-  selection) and the ViewCube's (Home view, the named views, and the projection). Each occludes
+  menu's ▾ at its left; the triad and the view label, bottom left; the nav bar, at the foot (Orbit,
+  Pan, and Zoom; Fit and Look At, as their keys do them; and Display settings); and the menus, a
+  right click's (Fit, Home view, Clear selection), the ViewCube's (Home view, the named views, and
+  the projection), and Display settings', over its button (the visual style, the one the renderer
+  draws, and the projection). The egui app's bar ends with a Grid button, and its Display settings
+  with the ground grid's switch, which its tooltip names too: this app draws no grid yet, so all
+  three come with the grid (step 3's last part) rather than do nothing till then. Each occludes
   the view, so a press, a move, or the wheel on one is its own and never picks, hovers, orbits, or
   zooms; but for the triad and the label, which leave the mouse to the view. The cube and the triad
   are painted after the viewport, by the camera it has just drawn, so they're never a frame behind
@@ -372,9 +385,13 @@ no fork.
   six camera tests that need no egui (`adversarial_navigate.rs`) moved beside the arithmetic they
   test. Its third part moved what's drawn over the viewport: what a camera sees of the ViewCube,
   and which square of it gives which view (`view_cube`); the triad's axes and the view label's
-  words (`triad`); their colours and sizes; and the icons (`icons`). Two sets haven't:
-  `sketch::geometry`'s are in the egui app's sketch tests, and an element found by its alias in
-  its `measures.rs`; both move before that app is removed (step 11).
+  words (`triad`); their colours and sizes; and the icons (`icons`). Its fourth part moved the
+  navigation bar: its tools, each its icon, its words, and its gesture (`navigation_bar`); what a
+  drag does with each (`ViewCamera::dragged`); the bar's look, a bar button's, a key cap's, and a
+  tooltip's (`theme`); and its words. Four sets of tests haven't moved:
+  `sketch::geometry`'s are in the egui app's sketch tests, an element found by its alias in
+  its `measures.rs`, the shared look's values against the prototype's in its `theme.rs`, and the
+  nav bar's words in its `tests/app.rs`; all move before that app is removed (step 11).
 - **`silico-render`**: both apps draw through its frame API. It holds no camera controls: the
   spike put them here (`navigate`: orbit, pan, and zoom), and step 3's first part moved them to
   `silico-ui` with the rest of the egui app's `navigate` and its view transitions, so the
@@ -468,7 +485,12 @@ Enter, each view worked by hand, and the keyboard kept when the part that has it
 menu by the pointer and by the keys, the projection among
 its items; with the block brought under the cube, its buttons, and its menu, nothing over it
 hovered, picked, zoomed, or orbited but by a drag on the cube; the view label, which waits for a
-transition to end; a block's
+transition to end; the navigation bar's buttons where the prototype's sizes put them by hand, their
+tooltips' key caps, and their labels in order; a primary drag with each of its tools, its camera
+by hand, one document's tool not another's; Escape, a menu's and a question's first and then the
+tool's, in the middle of a drag too; Display settings' menu over its button, by the pointer and the
+keys; and, with the block brought under the bar, nothing on it, its padding and its separator
+among it, reaching the block; a block's
 faces made one a frame when the upload budget is one face
 (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made, as many
 frames as the block has faces, with no frame asked for by the test; and a move that an element
@@ -483,7 +505,9 @@ kernel.
 lavapipe, with no window, and reads the picture back: each face's fill and border, how far its
 label's ink reaches on it as the font's outlines have it, the edges, the axis stubs, and the
 triad's lines and letters, by hand from the prototype's numbers; and the shell itself, halfway from
-one view to another, its cube and its triad turned as far.
+one view to another, its cube and its triad turned as far, and with one of the navigation bar's
+tools chosen and another hovered, the bar's colours the prototype's and its shadow a Gaussian's by
+hand.
 `tests/binary.rs` runs the executable alone, with no workers beside it: exit 2, naming each one
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
@@ -576,7 +600,14 @@ gpui-core has `SplitView` and `Pane` (two or three panes in a row), `Collapsible
   `RovingFocus`. To be built in Silico the same way (step 5), on GPUI's `uniform_list` (virtual,
   for a long browser) with `RovingFocus` for the keys, and provisional too.
 - **A tooltip with a key** and what the thing does: gpui-core's `Tooltip` is a line of text, so
-  Silico's is its own (`overlays::Tip`).
+  Silico's is its own (`overlays::Tip`). Its key's caps are too: gpui-core's `Kbd` centres its
+  words and clips them to the cap, where the prototype's are a border lower and drawn over it.
+- **A press that leaves the keyboard where it is**: `Press::focus_on_press` is of the primary
+  button's alone, so the buttons that open a menu, or are pressed under one, stop every button's.
+- **What a button opens.** GPUI 0.3.0 has no builder for a node's `has_popup`, so a button that
+  opens a menu (Display settings, the ViewCube's ▾) says only whether it's open.
+- **CSS's shadows.** `BoxShadow::blur_radius` is the deviation of GPUI's Gaussian, where CSS's is
+  twice that, so the app halves the prototype's (`theme::shadow`).
 - **Virtual lists** exist: `gpui-dnd`'s `virtual_list.rs`, `gpui-tables`, and GPUI's
   `uniform_list` and `list`.
 - **Tabs of documents** (the app bar's tabs): `Tabs` exists in gpui-core for a tab strip; the
@@ -599,7 +630,8 @@ app keeps working throughout.
    and the canvas's menu, hint, and arrows. In parts, each a PR a person can read: the arithmetic
    moved (section 5); Fit, Home, the named views, Look At, and the eased jumps; the ViewCube, the
    triad, and the view label; then the rest of the navigation bar (Pan, Zoom, Fit, Look At, and
-   Display settings); then the selection's and the canvas's.
+   Display settings); then the selection's and the canvas's, the ground grid with its two switches
+   (the bar's Grid and Display settings', section 3) among them.
 4. **The timeline**: its edits (insert, move, remove), its menus and keys, its marks, hover
    linking with the canvas. Before the first edit: the meshes, the shown sketches, and the
    timeline read of the published model (section 4).

@@ -37,6 +37,7 @@ use silico_core::fake::never_waits;
 use silico_core::pool::KernelPool;
 use silico_core::views::NamedView;
 use silico_protocol::{Camera, Projection};
+use silico_ui::navigate::Navigation;
 
 /// How long any one wait here may take: the kernel's rebuild and the meshes on a loaded
 /// runner, and lavapipe's frames.
@@ -464,12 +465,10 @@ fn run() {
     );
 
     // The nav bar's Orbit: a primary drag orbits.
-    let orbit = vcx
-        .debug_bounds("viewport-orbit")
-        .expect("Orbit isn't drawn");
+    let orbit = vcx.debug_bounds("nav-Orbit").expect("Orbit isn't drawn");
     vcx.simulate_click(orbit.center(), Modifiers::none());
     step(vcx, &shell);
-    assert!(read(vcx, &shell, |s, _| s.orbiting()));
+    assert_eq!(read(vcx, &shell, |s, _| s.tool()), Some(Navigation::Orbit));
     let before = camera(vcx, &shell);
     vcx.simulate_mouse_down(centre, MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
@@ -484,7 +483,7 @@ fn run() {
     );
     vcx.simulate_click(orbit.center(), Modifiers::none());
     step(vcx, &shell);
-    assert!(!read(vcx, &shell, |s, _| s.orbiting()));
+    assert_eq!(read(vcx, &shell, |s, _| s.tool()), None);
     // None of the scroll, the drags, or the clicks on the nav bar picked anything.
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
