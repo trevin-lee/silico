@@ -10,7 +10,8 @@
 //! the document is right to build. Then an honest refusal of each kind, whose shapes really
 //! are apart, or cover each other: the same words, true of them too, and the advice they
 //! need first. The two of the ten documents that build wrong are held to their volumes, and
-//! the two that lost their bore in silence are refused: no face of the result is the bore's.
+//! the two that lost their bore in silence are refused, or right if OCCT ever is: no face of
+//! the result is the bore's.
 
 use super::advice::{LEVEL, advice};
 use super::close::assert_close;

@@ -11,10 +11,10 @@ use super::sweeps;
 
 use std::sync::Arc;
 
-use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::{Error, ErrorCode};
 use silico_protocol::{
     BooleanOp, BuiltData, ElementCounts, ElementFate, History, InputHistory, Op, Reply, Topology,
 };
@@ -329,6 +329,68 @@ fn no_face_of_the_tool(op: &Op) -> Option<Reply> {
     }))
 }
 
+/// A fillet of the cube's Edge1 on `base`, `ffffffff`.
+fn fillet_on(base: &str) -> String {
+    format!(
+        r#"{{"id": "ffffffff", "type": "fillet", "v": 1, "name": "F", "base": "{base}", "edges": ["bbbbbbbb.box.Edge1"], "radius": 0.1}}"#
+    )
+}
+
+#[test]
+fn a_pocket_that_leaves_no_face_of_its_own_is_refused_and_its_fillet_never_asked_for() {
+    // As an M2 cut below, by the rule for a sketch's cuts: a pocket down from the cube's top.
+    let kernel = FakeKernel::new(2).unwrap();
+    kernel.answer_instead(no_face_of_the_tool);
+    let engine = Recompute::new(kernel).with_sketches(FakeSketches::new());
+    let cube = box_at("bbbbbbbb", [0.0, 0.0, -10.0], 10.0, 10.0, 10.0);
+    let sketch = rectangle("ssssssss", "xy", [4.0, 4.0], 2.0, 2.0);
+    let pocket = pocket("qqqqqqqq", "bbbbbbbb", "ssssssss", TEN);
+    let fillet = fillet_on("qqqqqqqq");
+    let document: [&str; 4] = [&cube, &sketch, &pocket, &fillet];
+    // Without the fillet first, so the pocket's verdict is known when the fillet is planned.
+    published(&engine, &document[..3]);
+    let asked = engine.kernel().asked();
+    let model = published(&engine, &document);
+    let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("qqqqqqqq")) else {
+        panic!("{:?}", model.outcome(&id("qqqqqqqq")));
+    };
+    assert_eq!(
+        error.message(),
+        "pocket qqqqqqqq takes 0.003 mm³ from its base bbbbbbbb, and none of the result's faces is the pocket's"
+    );
+    let blocked = FeatureOutcome::Blocked { on: id("qqqqqqqq") };
+    assert_eq!(model.outcome(&id("ffffffff")), Some(&blocked));
+    assert_eq!(engine.kernel().asked(), asked);
+}
+
+#[test]
+fn a_cut_that_leaves_no_face_of_its_tool_but_couldnt_be_measured_is_built_and_so_is_its_fillet() {
+    // What it took isn't known, so there's nothing to say of it: as any M2 boolean unmeasured.
+    let kernel = FakeKernel::new(2).unwrap();
+    kernel.answer_instead(no_face_of_the_tool);
+    kernel.refuse(|op| match op {
+        Op::Summarize { shape } if FakeKernel::describe(shape)?.starts_with("box(999.997") => Some(
+            Error::new(ErrorCode::KernelFailed, "the cut couldn't be measured"),
+        ),
+        _ => None,
+    });
+    let engine = Recompute::new(kernel).with_sketches(FakeSketches::new());
+    let cube = box_at("bbbbbbbb", [0.0; 3], 10.0, 10.0, 10.0);
+    let tool = box_at("tttttttt", [4.0, 4.0, -1.0], 2.0, 2.0, 12.0);
+    let cut = cut("kkkkkkkk", "bbbbbbbb", "tttttttt");
+    let fillet = fillet_on("kkkkkkkk");
+    let model = published(&engine, &[&cube, &tool, &cut, &fillet]);
+    for feature in ["kkkkkkkk", "ffffffff"] {
+        let outcome = model.outcome(&id(feature));
+        let built = matches!(outcome, Some(FeatureOutcome::Built { .. }));
+        assert!(built, "{feature}: {outcome:?}");
+    }
+    let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&id("kkkkkkkk")) else {
+        unreachable!();
+    };
+    assert_eq!(built.summary(), None);
+}
+
 #[test]
 fn a_cut_that_leaves_no_face_of_its_tool_is_refused_the_same_fresh_warm_and_from_the_cache() {
     // The scheduler and the model agree on it: once the cut's measured, a fillet on it is
@@ -337,7 +399,7 @@ fn a_cut_that_leaves_no_face_of_its_tool_is_refused_the_same_fresh_warm_and_from
         &*box_at("bbbbbbbb", [0.0; 3], 10.0, 10.0, 10.0),
         &*box_at("tttttttt", [4.0, 4.0, -1.0], 2.0, 2.0, 12.0),
         &*cut("kkkkkkkk", "bbbbbbbb", "tttttttt"),
-        r#"{"id": "ffffffff", "type": "fillet", "v": 1, "name": "F", "base": "kkkkkkkk", "edges": ["bbbbbbbb.box.Edge1"], "radius": 0.1}"#,
+        &*fillet_on("kkkkkkkk"),
     ];
     let temp = tempfile::Builder::new()
         .prefix("silico-no-face-left-")

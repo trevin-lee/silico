@@ -10453,9 +10453,9 @@ fn checked(
 /// one leaves a wall, and the wall is its tool's: so one with none took nothing real, or OCCT
 /// got it wrong (docs/ports/booleans.md, *Where Silico differs on purpose*). Read from the
 /// history, never the names, which give a pocket's flat ends to its sketch; and "none" is none
-/// at all, as a right cut's can all be its base's too. A pattern, a mirror, and a hole aren't
-/// asked: a right copy's walls can all lie inside its neighbours'
-/// (docs/design/m6.0-patterns.md, section 4.3).
+/// at all, as a right cut's can all be its base's too. A pattern, a mirror, and a hole, each a
+/// step of copies, aren't asked: a right copy's walls can all lie inside its neighbours'
+/// (docs/design/m6.0-patterns.md, section 4.3), and their warnings say what changed nothing.
 fn left_no_face<'a>(check: &'a Check, built: &Built) -> Option<(&'static str, &'a FeatureId)> {
     let (word, base) = match check {
         Check::Boolean {
@@ -14749,8 +14749,38 @@ mod checked_tests {
         assert_eq!((cuts.len(), others.len()), (6, 9));
         for (cut, word) in &cuts {
             // The tool's one face gone from the result: told, by its word and its base.
-            let told = left_no_face(cut, &made_of(&[kept(1), gone()]));
-            assert_eq!(told, Some((*word, &base)));
+            let bare = made_of(&[kept(1), gone()]);
+            assert_eq!(left_no_face(cut, &bare), Some((*word, &base)));
+            // And refused so, its volume half its base's 1 mm³, in its own words.
+            let (mut planned, outcome, inputs) = self::cut(true);
+            planned.check = Some(cut.clone());
+            let FeatureOutcome::Built { key, built } = outcome else {
+                panic!("{outcome:?}");
+            };
+            let mut measured = Built::clone(&built);
+            measured.history = bare.history;
+            let built = Arc::new(measured);
+            let outcome = FeatureOutcome::Built { key, built };
+            let none = BTreeMap::new();
+            let decided = checked(&planned, outcome, &inputs, &BTreeMap::new(), &none);
+            let FeatureOutcome::Failed(error) = decided else {
+                panic!("{word}: {decided:?}");
+            };
+            assert_eq!(error.code(), ErrorCode::KernelFailed);
+            assert_eq!(error.feature(), Some("kkkkkkkk"));
+            assert_eq!(
+                error.message(),
+                format!(
+                    "{word} kkkkkkkk takes 0.5 mm³ from its base bbbbbbbb, and none of the result's faces is the {word}'s"
+                )
+            );
+            let advice = error.suggestion().unwrap();
+            assert!(
+                advice.starts_with(&format!(
+                    "if the {word} should take nothing, remove or suppress it. Two nearly level"
+                )),
+                "{advice}"
+            );
             // There, as it was or a piece of it; or there as the base's own face too, as a
             // right cut level with its base leaves it: not.
             for face in [kept(2), modified(2), kept(1), modified(1)] {
