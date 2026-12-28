@@ -181,18 +181,19 @@ fn extended(
 /// another of its curves, as SolidWorks' Extend Entities extends it (docs/design/m5.0-app.md,
 /// open item 12c); none if it meets none. A line goes on along its line, an arc around its
 /// circle short of its other end. What counts is what trim cuts at (`sketch_edit::trim`,
-/// decision 6): every other curve, construction too, at a crossing of the two carriers on
-/// the other curve, a tangent contact within 1e-7 mm, or an end of the other curve within
-/// 1e-7 mm of the carrier, where its stored point is the answer, so the extended end lands
-/// on it exactly. Past the end means farther than 1e-7 mm from it (and, for an arc, from its
-/// other end), and within the sketch's reach. A curve the extension runs along to the point
-/// (within 1e-7 mm of it halfway there) isn't met there: a collinear neighbour, or a round
-/// the curve runs into nearly tangent. Nor is a curve built on the moving end's point, which
-/// the edit moves with it: one that starts or ends there, or a round about it. The nearest
-/// wins, a line's by distance, an arc's by angle; at the same distance, the least ID. Found
-/// from the stored coordinates in closed form, with the libm shim's math, as trim finds its
-/// cuts. Refused as [`extend`] refuses a member that isn't a line or an arc, and an arc
-/// whose ends are at one angle from its centre, which has no circle to go around.
+/// decision 6), as drawn (an end held where two curves touch doesn't take the contact's
+/// place, as it does in a trim: #863): every other curve, construction too, at a crossing of
+/// the two carriers on the other curve, a tangent contact within 1e-7 mm, or an end of the
+/// other curve within 1e-7 mm of the carrier, where its stored point is the answer, so the
+/// extended end lands on it exactly. Past the end means farther than 1e-7 mm from it (and,
+/// for an arc, from its other end), and within the sketch's reach. A curve the extension runs
+/// along to the point (within 1e-7 mm of it halfway there) isn't met there: a collinear
+/// neighbour, or a round the curve runs into nearly tangent. Nor is a curve built on the moving
+/// end's point, which the edit moves with it: one that starts or ends there, or a round about
+/// it. The nearest wins, a line's by distance, an arc's by angle; at the same distance, the
+/// least ID. Found from the stored coordinates in closed form, with the libm shim's math, as
+/// trim finds its cuts. Refused as [`extend`] refuses a member that isn't a line or an arc, and
+/// an arc whose ends are at one angle from its centre, which has no circle to go around.
 pub fn next_crossing(
     sketch: &Sketch,
     curve: &ElementId,
