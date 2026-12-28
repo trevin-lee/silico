@@ -5,7 +5,7 @@
 use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Edges, Reach, clamped, from_axis, neighbours};
 use silico_core::bolted::stack::{
-    Clamped, Cut, Entry, Fault, Foot, Holes, Reading, Stack, Tapped, stacks,
+    Clamped, Cut, Entry, Fault, Foot, HoleEnd, Holes, Reading, Stack, Tapped, stacks,
 };
 use silico_core::document::Length;
 use silico_kernel::{
@@ -336,16 +336,24 @@ pub fn tapped_reach(parts: &[&Part], tapped: &Tapped, all: &[&Hole]) -> Reach {
     edges.reach(&measured).unwrap()
 }
 
-/// How far a tapped hole's thread is whole, and the face past the edge that ends it there, the
-/// kernel measuring the way to each.
-pub fn whole_to(parts: &[&Part], tapped: &Tapped) -> (Length, Option<u32>) {
+/// What a tapped hole asks of the kernel.
+fn measured(parts: &[&Part], tapped: &Tapped) -> Vec<f64> {
     let shape = &parts[tapped.hole.wall.body].shape;
     let far = |pair: [u32; 2]| {
         let [arc, cut] = pair.map(ElementRef::edge);
         distance(shape, arc, None, cut).unwrap().distance
     };
-    let measured: Vec<f64> = tapped.asks().into_iter().map(far).collect();
-    tapped.whole_to(&measured).unwrap()
+    tapped.asks().into_iter().map(far).collect()
+}
+
+/// How far a tapped hole's thread is whole, and the face past the edge that ends it there.
+pub fn whole_to(parts: &[&Part], tapped: &Tapped) -> (Length, Option<u32>) {
+    tapped.whole_to(&measured(parts, tapped)).unwrap()
+}
+
+/// How it ends.
+pub fn end_of(parts: &[&Part], tapped: &Tapped) -> HoleEnd {
+    tapped.end(&measured(parts, tapped)).unwrap()
 }
 
 /// How much of a screw's thread is in the tapped hole of `stack`, which nothing cuts.

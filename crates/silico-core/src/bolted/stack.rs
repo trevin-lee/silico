@@ -33,9 +33,9 @@ pub enum Entry {
     /// A wall for each hole, so a hole listed by two of its walls is a mistake
     /// ([`Fault::Twice`], [`Fault::Farther`]).
     Walls(Vec<Wall>),
-    /// Every wall a feature made, each hole taken once, however many pieces its wall is in, and
-    /// a tapped hole once, however many lengths a port or a gap parts it into: by the first
-    /// given, or, of a tapped hole's lengths, the first along the screw.
+    /// Every wall a feature made, each hole taken once, however many pieces its wall is in, by
+    /// the first given; and of a tapped hole's lengths in line with each other, whatever is
+    /// between them, the first along the screw.
     Feature(Vec<Wall>),
 }
 
@@ -149,14 +149,22 @@ pub struct Tapped {
     /// The wall's other edges: those of an uneven end, or of what's cut through it. The thread
     /// is whole only as far as the nearest ([`Tapped::whole_to`]).
     pub cuts: Vec<Cut>,
-    /// How deep the whole hole is, through every length of it that a port or a gap parts it
-    /// into: how far a rod as wide as its wall goes down it before it meets its plate's body.
-    /// It's a rod's, and not yet a screw's, whose thread is wider than the wall past where the
-    /// wall ends. Never deeper than that, though it may be short: where a hole narrows, as at a
-    /// drill's point, it's where that starts, and where how far something in the way is isn't
-    /// worked out, it's where the hole's last face starts, or 0. None where nothing's known to
-    /// stop the rod, as where the hole goes on out of its plate.
-    pub deep: Option<Length>,
+    /// The edges that end its wall: those that close it, if any does, or all that it opens by
+    /// ([`Tapped::end`]).
+    pub far: Vec<Cut>,
+    /// Whether they close it.
+    pub closed: bool,
+}
+
+/// How a tapped hole ends, which is where its wall does: nothing past that is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoleEnd {
+    /// It narrows there, past a part of its wall's edge at least, as at a flat bottom or a
+    /// drill's point: nothing as wide as the wall goes farther than `at`, the nearest place.
+    Closed { at: Length },
+    /// It opens into the face `into` at `at`, where that first takes the wall. How far a screw
+    /// may go on from there isn't known.
+    Open { at: Length, into: u32 },
 }
 
 /// An edge that ends a wall, or is cut in it.
@@ -179,19 +187,39 @@ impl Tapped {
 
     /// How far the thread is whole all round: to the wall's end, or to the nearest of
     /// [`cuts`](Tapped::cuts) and the face past it, `measured` being the least distance between
-    /// each of [`asks`](Tapped::asks) in turn. The least from a whole circle about a cylinder
-    /// to a point of it is a length along it. None if they aren't each measured.
+    /// each of [`asks`](Tapped::asks) in turn. None if they aren't each measured. Past there,
+    /// and short of where the hole is [closed](HoleEnd::Closed), whether a screw fits isn't
+    /// known.
     pub fn whole_to(&self, measured: &[f64]) -> Option<(Length, Option<u32>)> {
+        let cuts = self.places(measured)?.into_iter();
+        let cuts = cuts.map(|(at, cut)| (at, Some(cut.past)));
+        self.to.map(|to| (to, None)).into_iter().chain(cuts).min()
+    }
+
+    /// How the hole ends, `measured` as [`whole_to`](Tapped::whole_to) has it.
+    pub fn end(&self, measured: &[f64]) -> Option<HoleEnd> {
+        let mut places = self.places(measured)?;
+        places.retain(|(_, cut)| self.far.contains(cut));
+        let cut = places.into_iter().map(|(at, cut)| (at, cut.past)).min();
+        // Those of a whole circle aren't measured.
+        let (at, into) = cut.or_else(|| Some((self.to?, self.far.first()?.past)))?;
+        Some(if self.closed {
+            HoleEnd::Closed { at }
+        } else {
+            HoleEnd::Open { at, into }
+        })
+    }
+
+    /// Where each of [`cuts`](Tapped::cuts) is, by its distance from each arc the wall starts
+    /// at. The least from a whole circle about a cylinder to a point of it is a length along it.
+    fn places(&self, measured: &[f64]) -> Option<Vec<(Length, Cut)>> {
         let asked = self.starts.edges.len() * self.cuts.len();
         if measured.len() != asked || measured.iter().any(|far| !far.is_finite()) {
             return None;
         }
-        let from = self.from.nm();
+        let at = |far: f64| Length::from_nm(self.from.nm().saturating_add(nm(far)));
         let cuts = self.cuts.iter().cycle().zip(measured);
-        let cuts = cuts.map(|(cut, &far)| (from.saturating_add(nm(far)), Some(cut.past)));
-        let end = self.to.map(|to| (to.nm(), None));
-        let (to, past) = end.into_iter().chain(cuts).min()?;
-        Some((Length::from_nm(to), past))
+        Some(cuts.map(|(&cut, &far)| (at(far), cut)).collect())
     }
 }
 
@@ -250,9 +278,9 @@ pub enum Fault {
     NoHole(Wall),
     /// Two names of one wall, in one plate, the first listed first.
     Twice([Wall; 2]),
-    /// The second is another length of the tapped hole the first names, past a port or a gap
-    /// that parts it, or beside it where a port leaves the two level, so that hole is listed
-    /// twice.
+    /// The second is another length of a tapped wall, in line with the one the first names and
+    /// farther from the head, or beside it where a port leaves the two level. A screw is held by
+    /// the first alone, whatever is between them.
     Farther([Wall; 2]),
     /// The plate `among` has no hole on a parallel axis near enough for one straight screw
     /// through both: `nearest` is the nearest, and none if none there is parallel.
@@ -454,35 +482,20 @@ fn one_hole<'b, 'r>(
     if !plate.tapped {
         return Err(Fault::Split(at.iter().map(|bore| bore.hole.wall).collect()));
     }
-    // Lengths of one tapped hole, if the nearest to the head goes on into the rest.
-    let ahead = |bore: &Bore<'_>| dot(sub(bore.middle, first.middle), first.axis.direction);
-    let down = if ahead(one) < 0.0 {
-        first.axis.direction.map(|c| -c)
-    } else {
-        first.axis.direction
-    };
-    // By where each starts, as they're gone through, and then by number.
+    // Lengths of one tapped wall: the screw is held by the one it comes to first.
+    let ahead = dot(sub(one.middle, first.middle), first.axis.direction);
+    let down = first.axis.direction.map(|c| if ahead < 0.0 { -c } else { c });
+    // By where each starts, and then by number.
     let mut along = at.to_vec();
     along.sort_by_key(|bore| {
         let face = bore.hole.wall.face;
         (nm(bore.read.starts(face, &one.axis, down)), face)
     });
-    let [near, others @ ..] = &along[..] else {
-        return Ok(None);
-    };
-    let (lengths, _) = near.farther(down);
-    let body = near.hole.wall.body;
-    let is_farther = |other: &&&Bore<'_>| {
-        let mut lengths = lengths.iter();
-        lengths.any(|&face| other.is(Wall { body, face }))
-    };
-    let shared = others.iter().find(|other| !is_farther(other));
-    match (shared, others.first()) {
-        (Some(other), _) => Err(Fault::Shared([near.hole.wall, other.hole.wall])),
-        (None, Some(other)) if !plate.by_feature => {
+    match along[..] {
+        [near, other, ..] if !plate.by_feature => {
             Err(Fault::Farther([near.hole.wall, other.hole.wall]))
         }
-        _ => Ok(Some(*near)),
+        _ => Ok(along.first().copied()),
     }
 }
 
@@ -894,12 +907,12 @@ fn thread(
     let is_end = |edge: &u32| {
         starts.edges.contains(edge) || ends.is_some_and(|rim| rim.edges.contains(edge))
     };
-    let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
-    let cuts = cuts.map(|&edge| Cut {
+    let cut = |&edge: &u32| Cut {
         edge,
         past: read.piece_past(edge, wall).unwrap_or(wall),
-    });
-    let (_, closed) = bore.farther(down);
+    };
+    let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
+    let (far, closed) = bore.end(down);
     let [parts, _] = up.parts(start, at);
     Ok(Tapped {
         hole: bore.hole.clone(),
@@ -907,8 +920,9 @@ fn thread(
         parts,
         from: from(starts.center),
         to: ends.map(|rim| from(rim.center)),
-        cuts: cuts.collect(),
-        deep: closed.map(from),
+        cuts: cuts.map(cut).collect(),
+        far: far.iter().map(cut).collect(),
+        closed,
         starts,
     })
 }

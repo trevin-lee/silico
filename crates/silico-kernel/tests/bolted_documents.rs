@@ -11,7 +11,7 @@ use super::rebuilt::{built, id};
 
 use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
 use silico_core::bolted::reach::{Edges, neighbours};
-use silico_core::bolted::stack::{Entry, Foot, Holes, Stack, stacks};
+use silico_core::bolted::stack::{Entry, Foot, HoleEnd, Holes, Stack, stacks};
 use silico_core::document::Length;
 use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::Surface;
@@ -106,7 +106,7 @@ fn a_cover_grows_and_the_tapped_holes_under_it_stay() {
                 panic!("{:?}", screw.foot)
             };
             assert_eq!((tapped.from, tapped.to), (mm(0.0), Some(mm(16.0))));
-            assert_eq!(tapped.deep, Some(mm(16.0)));
+            assert_eq!(tapped.end(&[]), Some(HoleEnd::Closed { at: mm(16.0) }));
             // Each is 15 from its end of the base, and 20 from its sides.
             let beside = neighbours(&tapped.hole, holes.iter().copied());
             let edges = Edges::of(&bodies, tapped, &beside).unwrap();
