@@ -97,18 +97,19 @@ fn run() {
         adapter: Adapter::Software,
         scale: None,
     };
-    let (_, vcx) = cx.add_window_view(move |window, cx| {
+    // A window of a laptop's size, not the test platform's 1920 × 1080, so lavapipe draws a
+    // fraction of the pixels; opened at it, as the app's window is.
+    let opened = cx.open_window(size(px(1344.0), px(634.0)), move |window, cx| {
         let shell = cx.new(|cx| Shell::new(Arc::clone(&edits), start, cx));
         *keep.borrow_mut() = Some(shell.clone());
         gpui_core::Root::new(shell, window, cx)
     });
+    let vcx = VisualTestContext::from_window(opened.into(), &cx).into_mut();
+    vcx.run_until_parked();
     let shell = made.borrow().clone().unwrap();
     // The window's thread, which GPUI's test platform runs the app on, never waits on a
     // command: each wait called on it from here is counted (M5.0's section 3).
     let marked = never_waits::marked();
-    // A window of a laptop's size, not the test platform's 1920 × 1080, so lavapipe draws a
-    // fraction of the pixels.
-    vcx.simulate_resize(size(px(1344.0), px(634.0)));
     // A screen reader connected, so each frame builds the accessibility tree.
     vcx.simulate_accessibility_activation();
 
@@ -359,21 +360,24 @@ fn run() {
     assert_eq!(camera(vcx, &shell), first);
 
     // A click on Home, which lies over the view, is Home's alone: nothing is picked. The view it
-    // gives is the document's first, which the core worked out from the same bodies (the sketches
-    // shown lie in them), but for a last bit.
+    // gives is the document's first again. Both by hand from the plate, 60 × 30 mm, and its boss,
+    // 14 mm high in all: onto (0, 0, 7) from √(60² + 30² + 14²) = √4696 above it, and 1.1 times
+    // the 60 across times 540 / 800, 44.55 mm high (each to what OCCT measures the bodies to).
     let home = vcx.debug_bounds("viewport-home").expect("Home isn't drawn");
     vcx.simulate_click(home.center(), Modifiers::none());
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
     let read_camera = camera(vcx, &shell);
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
-    assert!(
-        near(read_camera.eye, first.eye)
-            && near(read_camera.target, first.target)
-            && read_camera.up == first.up
-            && (height(&read_camera) - height(&first)).abs() < 1e-6,
-        "{read_camera:?} against {first:?}"
-    );
+    for at in [&first, &read_camera] {
+        assert!(
+            near(at.target, [0.0, 0.0, 7.0])
+                && near(at.eye, [0.0, 0.0, 7.0 + 4696f64.sqrt()])
+                && at.up == [0.0, 1.0, 0.0]
+                && (height(at) - 44.55).abs() < 1e-6,
+            "{at:?}"
+        );
+    }
 
     // 200 points of scroll at the view's centre halve its height (2^(−200 / 200)), the point
     // under the pointer, the target, kept.

@@ -261,7 +261,10 @@ no fork.
   in the square before the face under the centre, as the egui app's click) is the element's name
   from the read that drew the frame, the selection drawn back as a tinted face or an outlined
   edge, the hover as a lighter one. A stale answer (a body replaced since) asks again. A document's
-  first read places its camera, and no read after it moves it: from then on it's the person's
+  first read places its camera at the pane's named view of the bodies it read, fitted to the pane
+  as it is when the answer comes: the read's own camera is of the pane as it was when it was asked,
+  which a window resized meanwhile, or its side panes laid out at their kept widths, no longer is
+  (the egui app takes the read's). No read after it moves it: from then on it's the person's
   (section 3), kept with whatever is under way of it while another document is shown. A model with
   nothing for a named view to fit (an empty part) opens in the isometric view of a 100 mm cube about
   the origin, with nothing said, as the egui app shows it. Both were otherwise till step 3's views:
@@ -407,9 +410,9 @@ and checks:
   and 100 off the centre keep the point under the pointer under it; Shift and the middle button
   dragged 180 points turn the view's up from +y to +x (half a degree a point, a quarter turn
   about z); the middle button alone pans (40, 20) points' worth along the view's right and up;
-  the nav bar's Orbit makes a primary drag orbit another quarter turn; Home gives the first
-  read's view (worked out here from the same boxes, to a millionth of a millimetre), and the same
-  camera each time it's pressed;
+  the nav bar's Orbit makes a primary drag orbit another quarter turn; the first view and
+  Home's are both the plate's from the top by hand (to a millionth of a millimetre), and Home gives
+  the same camera each time it's pressed;
 - a right click opens the menu over the view, and its Clear selection clears the selection;
 - the fillet removed through the core: the model read again, the moved camera kept, and the
   back edge still selected by its name though its number changed; the boss removed, its top's
@@ -443,13 +446,13 @@ kernel.
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
 where the window closes itself (`SILICO_MISSING_CLOSES=1`) and the lane checks that it opened.
-The viewport's rules that need no device are its unit tests, on a
-device that never starts: a picking taken only from the frame that asked, and let go after eight
-paints with nothing on the GPU, none counted while it's busy; the picking square and its centre;
-the tints' order; the bodies a read drops; a read for a pane of no pixels; a document's first read
-placing its view and no later one moving it, a view asked for before it given after it, a part with
-nothing to fit, a view kept mid-transition while another document is shown, and a fit taking the
-shown sketches; and what a frame given to the device became
+The viewport's rules that need no device are its unit tests, on a device that never starts: a
+picking taken only from the frame that asked, and let go after eight paints with nothing on the
+GPU, none counted while it's busy; the picking square and its centre; the tints' order; the
+bodies a read drops; a read for a pane of no pixels; a document's first read placing its view,
+fitted to the pane as it is when it answers, and no later one moving it, a view asked for before
+it given after it, a part with nothing to fit, a view kept mid-transition while another document
+is shown, and a fit taking the shown sketches; and what a frame given to the device became
 (`Viewport::after_draw`): one deferred while the GPU is busy keeps its click to ask at the next,
 one drawn takes it and awaits its picking.
 

@@ -104,7 +104,8 @@ fn window_of<'a, P: Clients + 'static>(
     let made: Rc<RefCell<Option<Entity<Shell<P>>>>> = Rc::default();
     let keep = Rc::clone(&made);
     let sessions = Arc::clone(sessions);
-    let (_, vcx) = cx.add_window_view(move |window, cx| {
+    // Opened at its size, as the app's window is, not resized once its first reads are out.
+    let opened = cx.open_window(size(px(1344.0), px(634.0)), move |window, cx| {
         let shell = cx.new(|cx| Shell::new(sessions, start, cx));
         actions::install(&shell, window, cx);
         *keep.borrow_mut() = Some(shell.clone());
@@ -115,8 +116,9 @@ fn window_of<'a, P: Clients + 'static>(
             gpui_core::Root::new(shell, window, cx)
         }
     });
+    let vcx = VisualTestContext::from_window(opened.into(), cx).into_mut();
+    vcx.run_until_parked();
     let shell = made.borrow().clone().unwrap();
-    vcx.simulate_resize(size(px(1344.0), px(634.0)));
     (vcx, shell)
 }
 

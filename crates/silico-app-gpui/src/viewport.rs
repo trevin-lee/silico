@@ -1029,12 +1029,13 @@ impl Viewport {
         ));
     }
 
-    /// A mesh read of the model at revision `model` taken: the view placed at its camera, if it's
-    /// the document's first; each body's mesh to upload and its names; and the selection found
-    /// again by its name.
+    /// A mesh read of the model at revision `model` taken: each body's mesh to upload and its
+    /// names; the view placed, if it's the document's first ([`first_view`](Self::first_view));
+    /// and the selection found again by its name.
     fn took(&mut self, read: MeshesRead, model: Option<Revision>) {
         self.reads += 1;
         self.model = model;
+        let first = !self.looking.placed();
         self.looking.place(Some(read.camera.camera()));
         let mut bodies = BTreeMap::new();
         for meshed in read.bodies {
@@ -1067,6 +1068,9 @@ impl Viewport {
         }
         self.waiting.retain(|body, _| bodies.contains_key(body));
         self.bodies = bodies;
+        if first {
+            self.first_view();
+        }
         self.clamp();
         self.read_problem = None;
         // The selection by its name, never its number, which the new meshes may give
@@ -1085,6 +1089,22 @@ impl Viewport {
         self.hovered = None;
         self.hover_moved = self.hover_at.is_some();
         self.dirty = true;
+    }
+
+    /// The document's first view: the pane's named view of the bodies just read, fitted to the
+    /// pane as it is. The read's own camera is of the pane as it was when it was asked (a window
+    /// resized since, or its side panes laid out at their kept widths, would show it cut off or
+    /// small), and to the nanometre; it's left only in a pane with no pixels to fit to. The
+    /// shown sketches, whose reads may or may not have come by now, aren't in it.
+    fn first_view(&mut self) {
+        if self.size.contains(&0) {
+            return;
+        }
+        let fitted = joined(self.bodies.values().filter_map(|body| body.bounds));
+        let drawn = self.drawn_boxes();
+        let named = ViewAsk::Named(self.view);
+        self.looking
+            .give(named, fitted, &drawn, self.size, Motion::JUMP);
     }
 
     /// A picking answered: what it found (an edge within the reach before the face under
@@ -1682,6 +1702,31 @@ mod tests {
     }
 
     #[test]
+    fn a_documents_first_view_fits_the_pane_as_it_is_when_its_read_answers() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        // Asked in a pane twice as wide as high, where the top of the block, 40 by 20, is 1.1 ·
+        // 20 mm high, and answered in one twice as high as wide: 40 across is 80 up, 1.1 · 80.
+        let (_starting, mut viewport) = starting();
+        viewport.size = [200, 100];
+        viewport.read_meshes(&sessions, &session);
+        read_once(&mut viewport, &sessions, &session, [100, 200]);
+        top_of_the_block(viewport.camera(), 88.0);
+        // Answered in one with no pixels: the core's camera for the size it was asked at, its
+        // eye √(40² + 20² + 10²) = 45.82575694... above the block's centre, to the nanometre.
+        let (_starting, mut viewport) = starting();
+        viewport.size = [200, 100];
+        viewport.read_meshes(&sessions, &session);
+        read_once(&mut viewport, &sessions, &session, [0, 100]);
+        let camera = viewport.camera().unwrap();
+        assert_eq!(camera.eye, [20.0, 10.0, 50.825757]);
+        assert_eq!(
+            camera.projection,
+            Projection::Orthographic { view_height: 22.0 }
+        );
+    }
+
+    #[test]
     fn a_view_asked_for_before_the_first_read_is_given_once_that_read_has_placed_the_view() {
         let refusing = Arc::new(AtomicBool::new(false));
         let (_dir, sessions, session) = opened(&refusing);
@@ -1691,7 +1736,7 @@ mod tests {
         assert_eq!(viewport.camera(), None);
         assert!(!viewport.turning());
         read_once(&mut viewport, &sessions, &session, [200, 100]);
-        // The read's own first, the top; then the right, asked for, once the pane has pixels to
+        // The pane's own first, the top; then the right, asked for, once the pane has pixels to
         // fit it to.
         top_of_the_block(viewport.camera(), 22.0);
         assert!(viewport.turning());
