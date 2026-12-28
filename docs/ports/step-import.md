@@ -318,7 +318,7 @@ Built as I1: `silico-kernel/cpp/step_read.h` reads the file and gives facts, `sr
 
 ### Every use is accounted for
 
-**What the reader promises. Every solid the file states is in, counted, or named. And every place that refers to one either brought a solid in or is named.** (A place is an item a shape lists, or a use that puts a part or a shape somewhere. What only a drawing or a style makes puts nothing anywhere, and nor does a relationship that ties a shape to what isn't one.)
+**What the reader promises. Every solid the file states is in, counted, or named. And every place that refers to one OCCT knows either brought a solid in or is named,** but for the four in *Places it says nothing of*, below. (A place is an item that a part's shape lists, or one tied to it or mapped into it; or a use that puts a part or a shape somewhere. What only a drawing or a style makes puts nothing anywhere, and nor does a relationship that ties a shape to what isn't one. The places of what's counted among the triangles, or of a solid OCCT doesn't know, are bare: that one is counted, or named, itself.)
 
 **The rule for a use** (in the code, `src/bin/step/uses.rs`): a use is what a file says of where a shape goes, and none is passed by, or stood at a default, in silence. Each is one of these, or the file is refused:
 
@@ -387,6 +387,13 @@ No kind falls between the third row and the fifth: of the 706 kinds OCCT has a n
 - A solid that a part's shape is tied to by a relationship and that no shape lists, a drawing's or a plain representation's. The relationship is taken to put nothing anywhere, since that's how a drawing is tied to its part. The solid comes in where its own part has it, and is named if none does.
 - What isn't a use. A `SHAPE_DEFINITION_REPRESENTATION` says what a part's shape is. With one lost, a solid of that shape is named, or its part's use refuses the file, unless another part has the shape too.
 
+**Places it says nothing of.** Each is a second place of a solid that came in by a first, in a file that STEP allows and no exporter is known to write. None of the 8,949 is one.
+
+- **Of a shape that has the solid by a relationship, and doesn't list it,** where an item puts that shape in an assembly and OCCT doesn't make a copy by it: an item of several kinds at once (`( GEOMETRIC_REPRESENTATION_ITEM() MAPPED_ITEM(…) REPRESENTATION_ITEM('') )`), one that maps a drawing of the shape, or one that maps an assembly whose parts are put in it by uses. The relationship refers to both of its shapes, and neither to it, so the walk up from the solid doesn't come to the first. With a use of the part beside the item, it's named or refused.
+- **Of a part whose shape is `( DEFINITIONAL_REPRESENTATION() REPRESENTATION(…) SHAPE_REPRESENTATION() )`:** a shape by its kinds, and none to OCCT.
+- **Of a part whose shape is tied to a second, and that to a third, which lists the solid.** OCCT goes one relationship from a part's shape.
+- **Of an item that's a use of a shape with nothing in it, and refers to the solid by another of its kinds** (`( MAPPED_ITEM(…) REPRESENTATION_ITEM('') STYLED_ITEM(…) )`, which AP242 forbids).
+
 **Good files it refuses or names, though loudly.** None of the 8,951 is one:
 
 - a unit that's so many of another that is itself so many of an SI unit, as a foot of 12 inches is: OCCT gives up on it, so the lengths have no unit;
@@ -396,6 +403,7 @@ No kind falls between the third row and the fifth: of the 706 kinds OCCT has a n
 - AP242's `MULTI_LEVEL_REFERENCE_DESIGNATOR`, which says which of an assembly's a use further down is, as `SPECIFIED_HIGHER_USAGE_OCCURRENCE` does: OCCT doesn't know it, so it's named as a use left out;
 - one whose shape lists a solid's closed shell, or an item of it (a style's), beside the solid: that's named, and the solid comes in;
 - one that writes a flat kind among several with the solid's kind it's under (`( BOOLEAN_RESULT(…) BOOLEAN_RESULT_2D() … )`): it's named as a solid;
+- one with a relationship with a transformation between two drawings of solids: it's named, though it puts nothing anywhere;
 - one with a solid whose outer shell is AP242's `TESSELLATED_CLOSED_SHELL`, which OCCT has no name for: it's refused;
 - a mechanism's joint that's driven (`ACTUATED_KINEMATIC_PAIR` and its transformation in one statement of eight kinds, which OCCT knows as a joint): the scan takes it for a use, by `ITEM_DEFINED_TRANSFORMATION` among its kinds, and the reader has no account of it, so the file is refused.
 

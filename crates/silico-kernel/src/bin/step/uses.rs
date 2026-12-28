@@ -14,8 +14,9 @@
 //!   OCCT passes it by, or it isn't written as its kind is, so that what it says isn't known.
 //!
 //! None is passed by, or stood at a default, in silence. **And every place that refers to a solid
-//! brought one in or is named,** a use or what a shape lists: what refers to a solid OCCT knows,
-//! however far, and is of no kind OCCT goes through is found by a walk up from the solids
+//! OCCT knows brought one in or is named,** a use or what a shape lists, but for four that no
+//! exporter is known to write (docs/ports/step-import.md, *Places it says nothing of*): what
+//! refers to one, however far, and OCCT doesn't go through is found by a walk up from the solids
 //! ([`Stated::over`]), and named where a shape lists it or a use is of it.
 //!
 //! **And every solid a file states comes in, is counted among the triangles, or is named**, be it
