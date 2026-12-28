@@ -1796,20 +1796,15 @@ fn with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_it
                 None
             );
             assert!(!says(vcx, "Look At:"));
-            // The ViewCube is as a document's view starts, onto its top front right corner: a
-            // click on that, at its middle, does nothing, nor does its menu.
-            assert!(node(vcx, "Label", "Orthographic · Iso").is_some());
-            assert!(node(vcx, "Button", "Top front right").is_some());
-            vcx.simulate_click(spot(CUBE), Modifiers::none());
-            press(vcx, &shell, "view-cube-options");
-            press(vcx, &shell, "menu-item-perspective");
-            assert_eq!(
-                read(vcx, &shell, |s, _| (
-                    s.viewport().camera().cloned(),
-                    s.viewport().perspective()
-                )),
-                (None, false)
-            );
+            // Nor is there anything over the pane to press that would do nothing: no ViewCube, no
+            // view label, no nav bar, and at a right click no menu.
+            for over in ["view-cube", "view-cube-home", "view-label", "viewport-nav"] {
+                assert_eq!(drawn(vcx, over), None, "{over}");
+            }
+            vcx.simulate_mouse_down(centre(), MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(centre(), MouseButton::Right, Modifiers::none());
+            step(vcx, &shell);
+            assert!(!read(vcx, &shell, |s, _| s.menu_open()));
 
             // A new part, with nothing in it: nothing is said of the view it has none of its own
             // to fit, and Home is the top of a 100 mm cube about the origin: 110 mm high.
@@ -1938,6 +1933,16 @@ fn a_click_on_the_cubes_face_edge_or_corner_gives_its_view_and_so_does_a_key() {
             );
             assert_eq!(focused(vcx).as_deref(), Some("Top right"));
             is_drawn_at(vcx, "view-cube-top_right", [980.0, 86.0, 12.0, 12.0]);
+            // From the front it's out of sight: the keyboard is the cube's, and Tab goes on from
+            // there, to the front face, or back to the arrow.
+            command(vcx, "1");
+            rest(vcx, &shell);
+            assert!(node(vcx, "Button", "Top right").is_none());
+            assert_eq!(focused(vcx).as_deref(), Some("Orbit the view"));
+            vcx.simulate_keystrokes("shift-tab");
+            assert_eq!(focused(vcx).as_deref(), Some("View cube options"));
+            vcx.simulate_keystrokes("tab");
+            assert_eq!(focused(vcx).as_deref(), Some("Front"));
             close(cx, shell);
         },
     );
@@ -2052,7 +2057,28 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
             assert!((0..3).all(|k| (turned.up[k] - [-r, r, 0.0][k]).abs() < 1e-9));
             assert_eq!(turned.target, panned.target);
             assert_eq!(turned.projection, panned.projection);
+            // A right press meanwhile is no click, on the cube or on the view, and ends nothing.
+            for (button, from) in [
+                (MouseButton::Left, from),
+                (MouseButton::Middle, spot([400.0, 380.0])),
+            ] {
+                vcx.simulate_mouse_down(from, button, Modifiers::none());
+                for at in [spot(CUBE), spot([400.0, 380.0])] {
+                    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+                    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+                    assert!(!read(vcx, &shell, |s, _| s.menu_open()));
+                }
+                let before = camera(vcx, &shell);
+                let to = from + point(px(40.0), px(0.0));
+                vcx.simulate_mouse_move(to, button, Modifiers::none());
+                assert_ne!(camera(vcx, &shell), before, "{button:?}");
+                vcx.simulate_mouse_move(from, button, Modifiers::none());
+                vcx.simulate_mouse_up(from, button, Modifiers::none());
+                rest(vcx, &shell);
+            }
+            assert!(!picked(vcx));
             // Let go, it's over.
+            let turned = camera(vcx, &shell);
             hover(vcx, by(-120.0));
             step(vcx, &shell);
             assert_eq!(camera(vcx, &shell), turned);
@@ -2064,7 +2090,7 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
             vcx.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
             rest(vcx, &shell);
             let back = camera(vcx, &shell);
-            assert_eq!(back.target, panned.target);
+            assert_eq!(back.target, turned.target);
             assert!((0..3).all(|k| (back.up[k] - turned.up[k]).abs() < 1e-9));
             // Enter on it is a click all the same, whatever the last press did; and so is a press
             // moved no more than a click may be.
@@ -2119,9 +2145,31 @@ fn the_cubes_menu_gives_its_views_and_the_projection_by_the_pointer_and_the_keyb
                 "Perspective",
             ];
             assert_eq!(labels_in(vcx, "Menu"), items);
+            let expanded = |vcx: &mut VisualTestContext| {
+                let arrow = node(vcx, "Button", "View cube options").unwrap();
+                arrow["aria"]["expanded"].as_bool()
+            };
+            assert_eq!(expanded(vcx), Some(true));
             press(vcx, &shell, "view-cube-options");
             assert!(!open(vcx));
             assert_eq!(place(vcx), None);
+            assert_eq!(expanded(vcx), Some(false));
+            // Closed by Escape with the pointer still on the arrow; by a press on another pane;
+            // and by one on the cube, before it's a click or a drag.
+            press(vcx, &shell, "view-cube-options");
+            assert!(open(vcx));
+            vcx.simulate_keystrokes("escape");
+            assert!(!open(vcx));
+            press(vcx, &shell, "view-cube-options");
+            assert!(open(vcx));
+            vcx.simulate_click(spot([100.0, 300.0]), Modifiers::none());
+            assert!(!open(vcx));
+            press(vcx, &shell, "view-cube-options");
+            assert!(open(vcx));
+            vcx.simulate_mouse_down(spot(CUBE), MouseButton::Left, Modifiers::none());
+            assert!(!open(vcx));
+            vcx.simulate_mouse_up(spot(CUBE), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
 
             let (d, e) = (1.0 / 3f64.sqrt(), 1.0 / 6f64.sqrt());
             let views = [
@@ -2221,6 +2269,36 @@ fn the_cubes_menu_gives_its_views_and_the_projection_by_the_pointer_and_the_keyb
             );
             vcx.simulate_click(spot([300.0, 500.0]), Modifiers::none());
             assert!(!open(vcx));
+
+            // The canvas's open, a press on the arrow closes it, and its click opens the cube's.
+            right(vcx, [300.0, 200.0]);
+            let arrow = vcx.debug_bounds("view-cube-options").unwrap().center();
+            vcx.simulate_mouse_down(arrow, MouseButton::Left, Modifiers::none());
+            assert!(!open(vcx));
+            vcx.simulate_mouse_up(arrow, MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            assert!(node(vcx, "Group", "View cube options").is_some());
+            vcx.simulate_keystrokes("escape");
+
+            // In the shortest window, 336 high, the menu is longer than the room for it: the arrow
+            // keys keep what they're on in sight, its first item and then its last.
+            vcx.simulate_resize(size(px(1344.0), px(336.0)));
+            rest(vcx, &shell);
+            press(vcx, &shell, "view-cube-options");
+            let in_sight = |vcx: &mut VisualTestContext, item: &'static str| {
+                step(vcx, &shell);
+                step(vcx, &shell);
+                let [_, top, _, height] = drawn(vcx, item).unwrap();
+                let [_, menu_top, _, menu_height] = drawn(vcx, "gpui-core-popover").unwrap();
+                assert!(menu_top + menu_height <= 336.0);
+                top >= menu_top && top + height <= menu_top + menu_height
+            };
+            vcx.simulate_keystrokes("down");
+            assert!(in_sight(vcx, "menu-item-home"));
+            assert!(!in_sight(vcx, "menu-item-perspective"));
+            vcx.simulate_keystrokes("down down down down down down down down down");
+            assert!(in_sight(vcx, "menu-item-perspective"));
+            assert!(!in_sight(vcx, "menu-item-home"));
             close(cx, shell);
         },
     );
@@ -2262,8 +2340,18 @@ fn what_is_over_the_view_says_what_it_is_and_the_label_names_the_view_once_its_t
             step(vcx, &shell);
             for _ in 0..2 {
                 later(vcx, 60);
-                assert_ne!(camera(vcx, &shell), top);
+                let turning = camera(vcx, &shell);
+                assert_ne!(turning, top);
                 labelled(vcx, "Orthographic · Top");
+                // The cube's parts turn with it, laid out at the next frame: turned a from the
+                // top toward the front, the front face's middle is 26.286 cos a under the cube's,
+                // cos a how far up the eye is.
+                step(vcx, &shell);
+                assert_eq!(camera(vcx, &shell), turning);
+                let toward: [f64; 3] = std::array::from_fn(|k| turning.eye[k] - turning.target[k]);
+                let up = toward[2] / toward.iter().map(|c| c * c).sum::<f64>().sqrt();
+                let middle = 92.0 + 26.286 * up as f32;
+                is_drawn_at(vcx, "view-cube-front", [972.2, middle - 13.8, 27.6, 27.6]);
             }
             later(vcx, 101);
             rest(vcx, &shell);

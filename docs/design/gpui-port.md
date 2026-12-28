@@ -208,10 +208,17 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   zooms; but for the triad and the label, which leave the mouse to the view. The cube and the triad
   are painted after the viewport, by the camera it has just drawn, so they're never a frame behind
   the model; the squares a click on the cube takes, and the label, are laid out before that, so a
-  view that moved asks for a frame more. GPUI draws text upright alone, so a face's label is its
-  glyphs' own outlines (`skrifa`), laid on the face. The menus are gpui-core's `PopupMenu` in its
-  `Popover`, in the app's colours, moved in by the arrow keys and closed by Escape. What the
-  egui app's have and these don't: an icon on the ViewCube menu's Home view, and keys drawn as caps.
+  view that moved asks for a frame more. A part of the cube that has the keyboard and turns out of
+  sight leaves it to the cube, so Tab goes on from there; whatever else goes with the keyboard
+  leaves it to the nearest thing round it (`actions::install`). None of them is drawn with no
+  document shown, when none could do anything (the start page comes there at step 9). The menus are
+  gpui-core's `PopupMenu` in its `Popover`, in the app's colours, moved in by the arrow keys and
+  closed by Escape, each key in them read from the keymap. They open as the right button is pressed,
+  as gpui-core's own and macOS's do, where the egui app's open as it's let go: a right drag, which
+  does nothing in either app, opens one here, so `a_right_drag_is_no_click_…` moves with that half
+  of it changed; a right press while another button drags is nothing in both. What the egui app's
+  have and these don't yet: icons, keys drawn as caps, and, in the canvas's (step 3's last part),
+  Select Other, Create Sketch, Clear selection off with nothing selected, and an element's own menu.
 - **Keys** stay GPUI's: the view never has focus. F6 fits, Home is the named view, Ctrl+1 to
   Ctrl+7 (Cmd on macOS) the front, back, left, right, top, bottom, and isometric, and Ctrl+8 Look
   At, the egui app's keys, each an action the View menu lists too; none does anything while the
@@ -456,7 +463,8 @@ fake kernel is told to give, and in words with no face selected, or one not meas
 held), the words gone with the answer in the frames the window asks for alone; the keys doing
 nothing with no document or while the person is asked something; an empty part's view; the
 ViewCube's faces, edges, and corners clicked where each is seen by hand, and pressed by Tab and
-Enter, each view worked by hand; its menu by the pointer and by the keys, the projection among
+Enter, each view worked by hand, and the keyboard kept when the part that has it turns away; its
+menu by the pointer and by the keys, the projection among
 its items; with the block brought under the cube, its buttons, and its menu, nothing over it
 hovered, picked, zoomed, or orbited but by a drag on the cube; the view label, which waits for a
 transition to end; a block's
@@ -473,7 +481,8 @@ kernel.
 `tests/overlays.rs` (Linux's alone) has GPUI's own renderer paint the ViewCube and the triad on
 lavapipe, with no window, and reads the picture back: each face's fill and border, how far its
 label's ink reaches on it as the font's outlines have it, the edges, the axis stubs, and the
-triad's lines and letters, by hand from the prototype's numbers.
+triad's lines and letters, by hand from the prototype's numbers; and the shell itself, halfway from
+one view to another, its cube and its triad turned as far.
 `tests/binary.rs` runs the executable alone, with no workers beside it: exit 2, naming each one
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
@@ -539,7 +548,7 @@ expectations kept and its driving rewritten:
 | `click()`, `hover()`, key events | `simulate_click`, `simulate_mouse_move`, `simulate_keystrokes` |
 | `step`, `run_steps`, `step_until` | `until` (frames stepped a few ms apart) |
 | `never_waits::marked()` (a wait on the UI thread fails the test) | the same marker, set on GPUI's foreground thread |
-| `LavapipeRenderer` (egui's frame on lavapipe) | the viewport's own device on lavapipe; GPUI's frame isn't rasterized in tests |
+| `LavapipeRenderer` (egui's frame on lavapipe) | the viewport's own device on lavapipe; GPUI's frame by its headless renderer there (`tests/overlays.rs`) |
 | snapshot of the accessibility tree | `debug_a11y_tree_json` |
 
 The UI-neutral tests (the sketch tools, selection, box select, the arrows, the words) move with
@@ -565,6 +574,8 @@ gpui-core has `SplitView` and `Pane` (two or three panes in a row), `Collapsible
 - **A tree view** for the browser. The nearest are `Collapsible`, `Accordion`, and
   `RovingFocus`. To be built in Silico the same way (step 5), on GPUI's `uniform_list` (virtual,
   for a long browser) with `RovingFocus` for the keys, and provisional too.
+- **A tooltip with a key** and what the thing does: gpui-core's `Tooltip` is a line of text, so
+  Silico's is its own (`overlays::Tip`).
 - **Virtual lists** exist: `gpui-dnd`'s `virtual_list.rs`, `gpui-tables`, and GPUI's
   `uniform_list` and `list`.
 - **Tabs of documents** (the app bar's tabs): `Tabs` exists in gpui-core for a tab strip; the
@@ -622,6 +633,8 @@ here:
 - **The system's Reduce Motion.** GPUI keeps the setting (`App::reduce_motion`) but 0.3.0 reads it
   from no platform, so a view eases whatever the system says; the egui app has no such setting
   either. `silico-surface` could read AppKit's (`accessibilityDisplayShouldReduceMotion`).
+- **Text turned or slanted.** GPUI draws text upright alone, so the words on the ViewCube's faces
+  are their glyphs' own outlines, painted as paths (`skrifa`, the version GPUI brings).
 - **One-axis scrolling** is still broken upstream; gpui-core's `Scroller` stands in where a pane
   scrolls one way (the browser, the properties).
 

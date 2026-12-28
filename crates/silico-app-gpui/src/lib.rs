@@ -32,10 +32,10 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DispatchPhase, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DispatchPhase, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, px,
 };
 use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
@@ -151,8 +151,12 @@ pub struct Shell<P: Clients + 'static> {
     orbit_tool: bool,
     /// Whether the last press on the ViewCube turned the view, so its release is no click.
     cube_turned: bool,
-    /// The menu open over the viewport.
+    /// The ViewCube's square, which has the keyboard once the part of it that had it has turned
+    /// out of sight: no stop of Tab's own.
+    cube_focus: FocusHandle,
+    /// The menu open over the viewport, and how far it's scrolled in a window too short for it.
     menu: Option<Menu>,
+    menu_scroll: ScrollHandle,
     #[cfg(target_os = "macos")]
     native: Option<Native>,
     /// Why the window's view couldn't be made, if it couldn't.
@@ -225,7 +229,9 @@ impl<P: Clients + 'static> Shell<P> {
             drag: None,
             orbit_tool: false,
             cube_turned: false,
+            cube_focus: cx.focus_handle(),
             menu: None,
+            menu_scroll: ScrollHandle::new(),
             #[cfg(target_os = "macos")]
             native: None,
             native_problem: None,
@@ -547,9 +553,13 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
-    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu.
+    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu,
+    /// but for one while another button's drag goes on, which is nothing, as the egui app's is.
     /// Any ends a view's transition where it's drawn, so the press is on what's seen.
     fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Right && self.drag.is_some() {
+            return;
+        }
         self.menu = None;
         let now = self.motion(cx).now;
         self.viewport.pressed(now);
@@ -560,7 +570,7 @@ impl<P: Clients + 'static> Shell<P> {
             MouseButton::Middle if event.modifiers.shift => Some(Drag::Orbit { last: at }),
             MouseButton::Middle => Some(Drag::Pan { from: at, last: at }),
             MouseButton::Right => {
-                self.menu = Some(Menu {
+                self.menu = self.shown.map(|_| Menu {
                     of: MenuOf::Canvas,
                     at,
                 });
@@ -631,8 +641,11 @@ impl<P: Clients + 'static> Shell<P> {
 
     /// A button released anywhere in the window: a press that didn't move a click, its
     /// pixel picked at the next frame; and a middle double-click that didn't, a Fit (Fusion's
-    /// and SolidWorks').
+    /// and SolidWorks'). The secondary's ends nothing: its press began no drag.
     fn released(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Right {
+            return;
+        }
         let at = event.position;
         match self.drag.take() {
             Some(Drag::Press { .. }) => {

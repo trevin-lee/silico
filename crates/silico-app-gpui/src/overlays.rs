@@ -8,15 +8,16 @@
 //! with, so neither is ever a frame behind the model. What a click on the cube takes, and the
 //! label, are elements, laid out before that: a view that moved as it was painted asks for a
 //! frame more (`Shell::paint_viewport`). Each element here takes the mouse from the view under
-//! it; the triad and the label leave it to the view.
+//! it; the triad and the label leave it to the view. With no document shown there's no view, so
+//! none of it is drawn.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, FillOptions, FillRule,
-    FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, MouseButton, MouseDownEvent,
-    ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render, Role, SharedString,
-    StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextAlign, TextRun, Window,
-    canvas, div, point, px, size, svg,
+    Action, AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, FillOptions,
+    FillRule, FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, MouseButton,
+    MouseDownEvent, ParentElement as _, PathBuilder, PathStyle, Pixels, Point, Render, Role,
+    SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _, TextAlign, TextRun,
+    Window, canvas, div, point, px, size, svg,
 };
 use gpui_core::{
     DismissReason, MenuSelect, Popover, PopoverColors, PopupMenu, PopupMenuColors, PopupMenuItem,
@@ -34,6 +35,7 @@ use silico_ui::words::{self, view_words};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::prelude::{FontRef, LocationRef, MetadataProvider as _, Size};
 
+use crate::actions::{self, Fit, HomeView};
 use crate::theme::{self, Rgba8, rgba};
 use crate::{Drag, Shell, UI_FONT};
 
@@ -375,25 +377,25 @@ fn options_at(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 /// A tooltip: what it's of, its key if it has one, and what it does, if that wants saying.
 struct Tip {
     title: SharedString,
-    key: Option<&'static str>,
+    key: Option<SharedString>,
     does: Option<&'static str>,
 }
 
 /// What shows a [`Tip`] for an element.
 fn tip(
     title: SharedString,
-    key: Option<&'static str>,
+    key: Option<SharedString>,
     does: Option<&'static str>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
-        let title = title.clone();
+        let (title, key) = (title.clone(), key.clone());
         cx.new(|_| Tip { title, key, does }).into()
     }
 }
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let key = self.key.map(|key| {
+        let key = self.key.clone().map(|key| {
             div()
                 .px(px(4.0))
                 .rounded(px(3.0))
@@ -457,32 +459,50 @@ fn menu(id: &'static str) -> PopupMenu {
         })
 }
 
+/// The key `action` runs by, as it's shown ([`actions::key_of`]).
+fn key_of(action: &dyn Action, cx: &App) -> Option<SharedString> {
+    let key = actions::key_of(action, &cx.key_bindings().borrow());
+    key.map(SharedString::from)
+}
+
+/// A menu's item, with the key its `action` runs by.
+fn item(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    action: &dyn Action,
+    cx: &App,
+) -> PopupMenuItem {
+    let item = PopupMenuItem::new(id, label);
+    match key_of(action, cx) {
+        Some(key) => item.shortcut(key),
+        None => item,
+    }
+}
+
 /// The canvas's menu.
-fn canvas_menu() -> PopupMenu {
+fn canvas_menu(cx: &App) -> PopupMenu {
     menu("canvas-menu")
-        .item(PopupMenuItem::new(FIT, words::FIT).shortcut("F6"))
-        .item(PopupMenuItem::new(HOME, words::HOME_VIEW).shortcut("Home"))
+        .item(item(FIT, words::FIT, &Fit, cx))
+        .item(item(HOME, words::HOME_VIEW, &HomeView, cx))
         .item(PopupMenuItem::new(CLEAR, words::CLEAR_SELECTION))
 }
 
 /// The ViewCube's menu: Home view; the named views, by their keys' order; and the projection, the
 /// view's checked.
-fn cube_menu(perspective: bool) -> PopupMenu {
-    let views = (1..).zip(LABELLED_VIEWS).map(|(key, view)| {
+fn cube_menu(perspective: bool, cx: &App) -> PopupMenu {
+    let views = LABELLED_VIEWS.into_iter().map(|view| {
         let label = match view {
             ISOMETRIC => words::ISOMETRIC.to_owned(),
             view => view_words(view),
         };
-        let keys = if cfg!(target_os = "macos") {
-            format!("⌘{key}")
-        } else {
-            format!("Ctrl+{key}")
-        };
-        PopupMenuItem::new(view.name(), label).shortcut(keys)
+        match actions::action_of(view) {
+            Some(action) => item(view.name(), label, &*action, cx),
+            None => PopupMenuItem::new(view.name(), label),
+        }
     });
     menu("cube-menu")
         .check_leading(true)
-        .item(PopupMenuItem::new(HOME, words::HOME_VIEW).shortcut("Home"))
+        .item(item(HOME, words::HOME_VIEW, &HomeView, cx))
         .separator()
         .heading(words::VIEWS.to_uppercase())
         .items(views)
@@ -493,8 +513,12 @@ fn cube_menu(perspective: bool) -> PopupMenu {
 }
 
 impl<P: Clients + 'static> Shell<P> {
-    /// What's drawn over the view, in the order it's painted.
+    /// What's drawn over the view, in the order it's painted: nothing with no document shown,
+    /// when none of it could do anything.
     pub(crate) fn overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.shown.is_none() {
+            return Vec::new();
+        }
         let shell = cx.entity();
         let painted = canvas(
             |_, _, _| (),
@@ -537,16 +561,18 @@ impl<P: Clients + 'static> Shell<P> {
     /// does at a right click on the cube.
     fn view_cube(&self, cx: &mut Context<Self>) -> AnyElement {
         let home = cube_button("view-cube-home", words::HOME_VIEW, Icon::Home)
-            .tooltip(tip(words::HOME_VIEW.into(), Some("Home"), None))
+            .tooltip(tip(words::HOME_VIEW.into(), key_of(&HomeView, cx), None))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)));
+        let open = self.cube_menu_open();
         let options = cube_button("view-cube-options", words::CUBE_MENU, Icon::Down)
+            .aria_expanded(open)
             .tooltip(tip(
                 words::CUBE_MENU.into(),
                 None,
                 Some(words::CUBE_MENU_DOES),
             ))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                let open = this.menu.is_some_and(|menu| menu.of == MenuOf::Cube);
+                let open = this.cube_menu_open();
                 this.menu = this.viewport_at.filter(|_| !open).map(|bounds| Menu {
                     of: MenuOf::Cube,
                     at: moved(
@@ -562,6 +588,7 @@ impl<P: Clients + 'static> Shell<P> {
             .role(Role::Canvas)
             .aria_label(words::ORBIT_THE_VIEW)
             .debug_selector(|| "view-cube".to_owned())
+            .track_focus(&self.cube_focus)
             .relative()
             .size(px(theme::VIEW_CUBE_SIDE));
         let square = Self::on_the_cube(square, cx).children(
@@ -614,11 +641,18 @@ impl<P: Clients + 'static> Shell<P> {
             .into_any_element()
     }
 
+    /// Whether the ViewCube's menu is the one open.
+    fn cube_menu_open(&self) -> bool {
+        self.menu.is_some_and(|menu| menu.of == MenuOf::Cube)
+    }
+
     /// `element`, the ViewCube's square or a part of it, taking the mouse from what's under it: a
-    /// primary press on it may turn the view, and a right click opens the cube's menu.
+    /// primary press on it may turn the view, and a right click, but for one while it's dragged,
+    /// opens the cube's menu. No press moves the keyboard: with the menu open already, it's in it.
     fn on_the_cube<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
         element
             .occlude()
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -631,14 +665,14 @@ impl<P: Clients + 'static> Shell<P> {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    // The keyboard stays where it is: in the menu, if it's open already.
-                    window.prevent_default();
-                    this.menu = Some(Menu {
-                        of: MenuOf::Cube,
-                        at: moved(event.position, theme::VIEW_CUBE_MENU_FROM_CLICK),
-                    });
-                    cx.notify();
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if this.drag.is_none() {
+                        this.menu = Some(Menu {
+                            of: MenuOf::Cube,
+                            at: moved(event.position, theme::VIEW_CUBE_MENU_FROM_CLICK),
+                        });
+                        cx.notify();
+                    }
                 }),
             )
     }
@@ -701,14 +735,16 @@ impl<P: Clients + 'static> Shell<P> {
                 foreground: rgba(theme::TEXT_DEFAULT).into(),
                 border: rgba(theme::PANEL_BORDER).into(),
             })
+            .track_scroll(&self.menu_scroll)
             // 200 with its border, a point each side.
             .min_w(px(198.0))
             .p(px(4.0))
             .on_dismiss(cx.listener(|this, reason: &DismissReason, window, cx| {
-                // A press on the ▾ is its click's to close the menu by, or it would open it again.
-                let on_options = this
-                    .viewport_at
-                    .is_some_and(|bounds| options_at(bounds).contains(&window.mouse_position()));
+                // A press on the ▾ is its click's to close its menu by, or it would open it again.
+                let on_options = this.cube_menu_open()
+                    && this.viewport_at.is_some_and(|bounds| {
+                        options_at(bounds).contains(&window.mouse_position())
+                    });
                 if *reason != DismissReason::ClickOutside || !on_options {
                     this.menu = None;
                     cx.notify();
@@ -718,17 +754,21 @@ impl<P: Clients + 'static> Shell<P> {
             return popover.open(false);
         };
         let (label, menu) = match open.of {
-            MenuOf::Canvas => ("Viewport menu", canvas_menu()),
-            MenuOf::Cube => (words::CUBE_MENU, cube_menu(self.viewport.perspective())),
+            MenuOf::Canvas => ("Viewport menu", canvas_menu(cx)),
+            MenuOf::Cube => {
+                let menu = cube_menu(self.viewport.perspective(), cx);
+                (words::CUBE_MENU, menu)
+            }
         };
         popover
             .open(true)
             .accessibility_label(label)
             .anchor(moved(open.at, [0.0, -POPOVER_GAP]))
             .child(
-                menu.on_select(cx.listener(|this, chosen: &MenuSelect, _, cx| {
-                    this.chosen(&chosen.id, cx);
-                })),
+                menu.keep_highlight_in_view(&self.menu_scroll)
+                    .on_select(cx.listener(|this, chosen: &MenuSelect, _, cx| {
+                        this.chosen(&chosen.id, cx);
+                    })),
             )
     }
 

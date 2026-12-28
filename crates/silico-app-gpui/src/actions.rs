@@ -2,7 +2,10 @@
 //! each an action the menu bar and the keys run through the same code: on the shell itself,
 //! wherever the keyboard is, since the window has one.
 
-use gpui::{App, Context, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
+use gpui::{
+    Action, App, Context, Entity, KeyBinding, Keymap, Keystroke, Menu, MenuItem, WeakEntity,
+    Window, actions,
+};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_ui::navigate::ISOMETRIC;
@@ -62,10 +65,9 @@ macro_rules! keys {
     };
 }
 
-/// The keys, the menu bar, and what each action does to `shell`. The keys are the egui app's:
-/// Cmd on macOS, Ctrl elsewhere. And `window`, asked to close, asks the shell first.
-pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, cx: &mut App) {
-    cx.bind_keys([
+/// The app's keys, the egui app's: Cmd on macOS, Ctrl elsewhere.
+fn keys() -> [KeyBinding; 16] {
+    [
         KeyBinding::new(keys!("n"), New, None),
         KeyBinding::new(keys!("o"), Open, None),
         KeyBinding::new(keys!("s"), Save, None),
@@ -82,7 +84,70 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
         KeyBinding::new(keys!("6"), Bottom, None),
         KeyBinding::new(keys!("7"), Isometric, None),
         KeyBinding::new(keys!("8"), LookAt, None),
-    ]);
+    ]
+}
+
+/// The action that asks for the named `view`, for one that has an action.
+pub(crate) fn action_of(view: NamedView) -> Option<Box<dyn Action>> {
+    Some(match view {
+        NamedView::Front => Front.boxed_clone(),
+        NamedView::Back => Back.boxed_clone(),
+        NamedView::Left => Left.boxed_clone(),
+        NamedView::Right => Right.boxed_clone(),
+        NamedView::Top => Top.boxed_clone(),
+        NamedView::Bottom => Bottom.boxed_clone(),
+        ISOMETRIC => Isometric.boxed_clone(),
+        _ => return None,
+    })
+}
+
+/// The key bound to `action` in `keymap`, as a menu or a tooltip shows it; none for one bound to
+/// none.
+pub(crate) fn key_of(action: &dyn Action, keymap: &Keymap) -> Option<String> {
+    let binding = keymap.bindings_for_action(action).next_back()?;
+    let [key] = binding.keystrokes() else {
+        return None;
+    };
+    Some(shown(key.inner()))
+}
+
+/// `key` as the egui app shows it: `Ctrl+Shift+S`, and on macOS `⌘⇧S`.
+fn shown(key: &Keystroke) -> String {
+    let held = key.modifiers;
+    let modifiers = [
+        (held.control, "Ctrl+", "⌃"),
+        (held.platform, "Super+", "⌘"),
+        (held.alt, "Alt+", "⌥"),
+        (held.shift, "Shift+", "⇧"),
+    ];
+    let mut shown = String::new();
+    for (_, elsewhere, mac) in modifiers.into_iter().filter(|(held, ..)| *held) {
+        shown.push_str(if cfg!(target_os = "macos") {
+            mac
+        } else {
+            elsewhere
+        });
+    }
+    let mut name = key.key.chars();
+    shown.extend(name.next().into_iter().flat_map(char::to_uppercase));
+    shown.push_str(name.as_str());
+    shown
+}
+
+/// The keys, the menu bar, and what each action does to `shell`. And `window`, asked to close,
+/// asks the shell first; and when what has the keyboard goes from it (a part of the ViewCube
+/// turned out of sight, say), the nearest thing round it that's still there takes the keyboard,
+/// so Tab goes on from there: with nothing focused, GPUI gives a key to no view.
+pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &mut Window, cx: &mut App) {
+    cx.bind_keys(keys());
+    shell.update(cx, |_, cx| {
+        cx.on_focus_lost(window, |_, window, cx| {
+            if let Some(nearest) = window.focus_lost_restore_target(cx) {
+                window.focus(&nearest, cx);
+            }
+        })
+        .detach();
+    });
     cx.set_menus([
         Menu::new("Silico").items([MenuItem::action("Quit Silico", Quit)]),
         Menu::new("File").items([
@@ -139,7 +204,7 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
 }
 
 /// Action `A` asks the view for the named `view`.
-fn named<P: Clients + 'static, A: gpui::Action>(
+fn named<P: Clients + 'static, A: Action>(
     shell: &WeakEntity<Shell<P>>,
     cx: &mut App,
     view: NamedView,
@@ -150,7 +215,7 @@ fn named<P: Clients + 'static, A: gpui::Action>(
 }
 
 /// Action `A` does `f` to the shell, for its view.
-fn on_view<P: Clients + 'static, A: gpui::Action>(
+fn on_view<P: Clients + 'static, A: Action>(
     shell: &WeakEntity<Shell<P>>,
     cx: &mut App,
     f: impl Fn(&A, &mut Shell<P>, &mut Context<Shell<P>>) + 'static,
@@ -163,7 +228,7 @@ fn on_view<P: Clients + 'static, A: gpui::Action>(
 
 /// Action `A` does `f` to the shell's documents, unless the person is being asked something
 /// ([`Shell::command`]).
-fn on<P: Clients + 'static, A: gpui::Action>(
+fn on<P: Clients + 'static, A: Action>(
     shell: &WeakEntity<Shell<P>>,
     cx: &mut App,
     f: impl Fn(&A, &mut crate::documents::Documents<P>) + 'static,
@@ -174,4 +239,47 @@ fn on<P: Clients + 'static, A: gpui::Action>(
             shell.command(cx, |documents| f(action, documents));
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_shown_as_it_is_bound_in_the_platforms_way() {
+        let keymap = Keymap::new(keys().into());
+        let key = |action: &dyn Action| key_of(action, &keymap);
+        let (held, save_as) = if cfg!(target_os = "macos") {
+            ("⌘", "⌘⇧S")
+        } else {
+            ("Ctrl+", "Ctrl+Shift+S")
+        };
+        assert_eq!(key(&Fit).as_deref(), Some("F6"));
+        assert_eq!(key(&HomeView).as_deref(), Some("Home"));
+        assert_eq!(key(&SaveAs).as_deref(), Some(save_as));
+        assert_eq!(key(&Revert), None);
+        // The named views', the egui app's.
+        for (view, digit) in [
+            (NamedView::Front, 1),
+            (NamedView::Back, 2),
+            (NamedView::Left, 3),
+            (NamedView::Right, 4),
+            (NamedView::Top, 5),
+            (NamedView::Bottom, 6),
+            (NamedView::TopFrontRight, 7),
+        ] {
+            let action = action_of(view).unwrap();
+            assert_eq!(key(&*action), Some(format!("{held}{digit}")), "{view:?}");
+        }
+        assert!(action_of(NamedView::TopFront).is_none());
+        // The last bound to it is the one shown.
+        let mut again = Keymap::new(keys().into());
+        again.add_bindings([KeyBinding::new("alt-f7", Fit, None)]);
+        let shown = if cfg!(target_os = "macos") {
+            "⌥F7"
+        } else {
+            "Alt+F7"
+        };
+        assert_eq!(key_of(&Fit, &again).as_deref(), Some(shown));
+    }
 }

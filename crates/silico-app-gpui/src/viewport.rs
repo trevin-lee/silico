@@ -28,7 +28,7 @@ use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::naming::Name;
 use silico_core::views::{NamedView, joined};
-use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
+use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh, Projection};
 use silico_render::render::{Lines, Look, Strips};
 use silico_ui::sketch::bounds::model_box;
 use silico_ui::transition::Motion;
@@ -449,9 +449,14 @@ impl Viewport {
         [self.seen().clone(), self.labelled().clone()]
     }
 
-    /// Whether the document's view is perspective.
+    /// Whether the document's view is perspective; before its first read, whether the one drawn
+    /// is, which the view label names.
     pub fn perspective(&self) -> bool {
-        self.looking.perspective()
+        if self.looking.placed() {
+            self.looking.perspective()
+        } else {
+            matches!(self.seen().projection, Projection::Perspective { .. })
+        }
     }
 
     /// The document's view made perspective, or orthographic, at once
@@ -1365,7 +1370,7 @@ mod tests {
     use silico_core::fake::FakeKernel;
     use silico_core::kernel::Op;
     use silico_core::naming::{Maker, PrimitiveKind};
-    use silico_protocol::{Projection, Reply, ShapeSummary};
+    use silico_protocol::{Reply, ShapeSummary};
     use silico_ui::navigate;
 
     const FACE: &str = "k7f2qx3m.box.Face1";
@@ -2089,8 +2094,8 @@ mod tests {
         let right = viewport.camera().cloned().unwrap();
         assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
         assert_eq!((viewport.seen(), viewport.labelled()), (&right, &right));
-        // In perspective and back, each drawn again.
-        for perspective in [true, false] {
+        // In perspective, back, and in it again, each drawn again.
+        for perspective in [true, false, true] {
             viewport.dirty = false;
             viewport.project(perspective);
             assert!(viewport.dirty);
@@ -2101,11 +2106,13 @@ mod tests {
                 perspective
             );
         }
-        // Another document shown, not read yet: the empty pane's camera, the last one's.
+        // Another document shown, not read yet: the empty pane's camera, the last one's, its
+        // projection with it, which nothing changes till that read.
         let left = viewport.camera().cloned().unwrap();
         viewport.switch(None);
+        viewport.project(false);
         assert_eq!((viewport.seen(), viewport.labelled()), (&left, &left));
-        assert!(!viewport.perspective());
+        assert!(viewport.perspective());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! What's painted over the viewport, the ViewCube and the triad, read back from a picture GPUI's
 //! own renderer makes of it on lavapipe, with no window: Linux's alone, as the text system the
-//! app's other tests write in is.
+//! app's other tests write in is. The shell itself is drawn once, its view turning; the rest is
+//! drawn on a canvas of the test's own.
 //!
-//! The canvas is 400 × 300 points, 40 in from the picture's left and 30 from its top, two pixels
+//! That canvas is 400 × 300 points, 40 in from the picture's left and 30 from its top, two pixels
 //! to a point. By hand, from the prototype's numbers: the cube's middle is 16 + 92 / 2 in from the
 //! canvas's right and top, at (378, 92), and a half side seen square on is 92 / 3.5 = 26.286
 //! points; the triad's origin is 44 in from the canvas's left and bottom, at (84, 286).
@@ -10,20 +11,30 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, FontWeight, HeadlessAppContext, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, canvas, div, px, rgb, size,
+    AnyWindowHandle, AppContext as _, Context, FontWeight, HeadlessAppContext, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, canvas, div, px, rgb, size,
 };
-use silico_app_gpui::{UI_FONT, overlays};
+use silico_app_gpui::{Adapter, Shell, Start, UI_FONT, actions, overlays};
+use silico_core::views::NamedView;
 use silico_protocol::{Camera, Projection};
+use silico_ui::view_camera::ViewAsk;
+
+mod common;
+use common::fake::{BLOCK, sessions};
 
 /// Where the picture's process writes it.
 const PICTURE: &str = "SILICO_OVERLAYS_PICTURE";
 
-/// The picture's size, in points, and its pixels to a point.
+/// The size of the canvas's picture, and of the shell's, in points, and a picture's pixels to a
+/// point.
 const SIZE: [usize; 2] = [440, 330];
+const SHELL: [usize; 2] = [1344, 634];
 const SCALE: usize = 2;
 
 /// The cube's middle, and the triad's origin.
@@ -55,15 +66,18 @@ impl Render for Canvas {
     }
 }
 
-/// A picture's pixels, each its red, green, blue, and alpha.
-struct Picture(Vec<u8>);
+/// A picture: its size, in points, and its pixels, each its red, green, blue, and alpha.
+struct Picture {
+    size: [usize; 2],
+    pixels: Vec<u8>,
+}
 
 impl Picture {
     /// The colour of the pixel at (`x`, `y`), in points.
     fn at(&self, x: f32, y: f32) -> [u8; 3] {
         let [column, row] = [x, y].map(|c| (c * SCALE as f32) as usize);
-        let first = 4 * (row * SIZE[0] * SCALE + column);
-        [self.0[first], self.0[first + 1], self.0[first + 2]]
+        let first = 4 * (row * self.size[0] * SCALE + column);
+        [0, 1, 2].map(|channel| self.pixels[first + channel])
     }
 
     /// The least and the most of the places `place` gives the pixels `inked` says are, each by its
@@ -74,8 +88,8 @@ impl Picture {
         inked: impl Fn([u8; 3]) -> bool,
     ) -> [[f32; 2]; 2] {
         let mut extent = [[f32::MAX; 2], [f32::MIN; 2]];
-        for row in 0..SIZE[1] * SCALE {
-            for column in 0..SIZE[0] * SCALE {
+        for row in 0..self.size[1] * SCALE {
+            for column in 0..self.size[0] * SCALE {
                 let [x, y] = [column, row].map(|c| (c as f32 + 0.5) / SCALE as f32);
                 if let Some(at) = place([x, y])
                     && inked(self.at(x, y))
@@ -91,11 +105,26 @@ impl Picture {
     }
 }
 
-/// The picture `camera` sees, for the test `name`, drawn in a run of that test alone on lavapipe;
-/// none in that run, which has drawn it. How that run ends isn't looked at, only what it drew:
-/// GPUI's renderer keeps its device for the process's life, and lavapipe's threads have met
-/// glibc's teardown at an exit (`tests/common`'s `close`).
+/// The picture of what `camera` sees on [`Canvas`], for the test `name` ([`picture_of`]).
 fn picture(name: &str, camera: Camera) -> Option<Picture> {
+    picture_of(name, SIZE, |cx, _| {
+        let [width, height] = SIZE.map(|side| px(side as f32));
+        cx.open_window(size(width, height), |_, cx| cx.new(|_| Canvas { camera }))
+            .unwrap()
+            .into()
+    })
+}
+
+/// The picture, `points` in size, of the window `open` opens, given a directory of its own, for
+/// the test `name`: drawn in a run of that test alone on lavapipe; none in that run, which has
+/// drawn it. How that run ends isn't looked at, only what it drew: GPUI's renderer keeps its
+/// device for the process's life, and lavapipe's threads have met glibc's teardown at an exit
+/// (`tests/common`'s `close`).
+fn picture_of(
+    name: &str,
+    points: [usize; 2],
+    open: impl FnOnce(&mut HeadlessAppContext, &Path) -> AnyWindowHandle,
+) -> Option<Picture> {
     if let Some(path) = std::env::var_os(PICTURE) {
         let text = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(UI_FONT);
         let mut cx = HeadlessAppContext::with_platform(Arc::new(text), Arc::new(()), || {
@@ -104,15 +133,13 @@ fn picture(name: &str, camera: Camera) -> Option<Picture> {
         });
         cx.update(|cx| cx.text_system().add_fonts(silico_app_gpui::fonts()))
             .unwrap();
-        let [width, height] = SIZE.map(|side| px(side as f32));
-        let window = cx
-            .open_window(size(width, height), |_, cx| cx.new(|_| Canvas { camera }))
-            .unwrap();
-        let picture = cx.capture_screenshot(window.into()).unwrap();
+        let path = Path::new(&path);
+        let window = open(&mut cx, path.parent().unwrap());
+        let picture = cx.capture_screenshot(window).unwrap();
         // Whole or not there at all, whatever comes after.
-        let part = std::path::Path::new(&path).with_extension("part");
+        let part = path.with_extension("part");
         std::fs::write(&part, picture.into_raw()).unwrap();
-        std::fs::rename(&part, &path).unwrap();
+        std::fs::rename(&part, path).unwrap();
         return None;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -128,8 +155,58 @@ fn picture(name: &str, camera: Camera) -> Option<Picture> {
             [ran.stdout, ran.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
         panic!("{name} drew no picture ({e}), {}:\n{out}{err}", ran.status)
     });
-    assert_eq!(pixels.len(), 4 * SIZE[0] * SIZE[1] * SCALE * SCALE);
-    Some(Picture(pixels))
+    assert_eq!(pixels.len(), 4 * points[0] * points[1] * SCALE * SCALE);
+    Some(Picture {
+        size: points,
+        pixels,
+    })
+}
+
+/// The shell on the block, seen from the top, and then asked for the front: its last frame drawn
+/// `after` that.
+fn turning(cx: &mut HeadlessAppContext, dir: &Path, after: Duration) -> AnyWindowHandle {
+    cx.allow_parking();
+    cx.update(gpui_core::init);
+    let path = dir.join("block.silico");
+    std::fs::write(&path, BLOCK).unwrap();
+    let sessions = sessions(dir, &Arc::new(AtomicBool::new(false)));
+    let start = Start {
+        path: Some(path),
+        view: NamedView::Top,
+        adapter: Adapter::Software,
+        scale: None,
+    };
+    let mut made = None;
+    let [width, height] = SHELL.map(|side| px(side as f32));
+    let window = cx
+        .open_window(size(width, height), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(sessions, start, cx));
+            actions::install(&shell, window, cx);
+            made = Some(shell.clone());
+            cx.new(|cx| gpui_core::Root::new(shell, window, cx))
+        })
+        .unwrap();
+    let shell = made.unwrap();
+    let started = Instant::now();
+    loop {
+        cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        let shown = cx.update(|cx| {
+            let viewport = shell.read(cx).viewport();
+            viewport.ready() && viewport.bodies() == 1 && viewport.camera().is_some()
+        });
+        if shown {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "no block");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.update(|cx| shell.update(cx, |s, cx| s.look(ViewAsk::Named(NamedView::Front), cx)));
+    cx.run_until_parked();
+    cx.advance_clock(after);
+    cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+    window.into()
 }
 
 /// Orthographic, from `toward` onto the origin, `up` up.
@@ -308,4 +385,34 @@ fn from_the_top_front_and_right_each_face_is_painted_and_labelled_as_it_lies() {
         }
         spans(picture.extent(|at| face.place(at), label), words, 0.05);
     }
+}
+
+#[test]
+fn the_shell_paints_the_cube_and_the_triad_by_the_camera_it_draws_the_model_with() {
+    let name = "the_shell_paints_the_cube_and_the_triad_by_the_camera_it_draws_the_model_with";
+    // Halfway in time is halfway there: 45 degrees from the top, down toward the front.
+    let after = Duration::from_millis(100);
+    let Some(picture) = picture_of(name, SHELL, |cx, dir| turning(cx, dir, after)) else {
+        return;
+    };
+    // The canvas is from (248, 30) to (1048, 570), so the cube's middle is at (986, 92). The edge
+    // between its top and its front is drawn across that, where from the top it would be 26.286
+    // under it and from the front as far over it: at 20 to the right, clear of both labels, the
+    // one line between the top's fill, over it, and the front's.
+    let near =
+        |[x, y]: [f32; 2]| ((x - 1006.0).abs() < 0.5 && (y - 92.0).abs() < 25.0).then_some([x, y]);
+    let edge = picture.extent(near, |pixel| pixel.iter().all(|&channel| channel >= 0x60));
+    spans(edge, [[1005.75, 91.75], [1006.25, 92.25]], 0.26);
+    is(picture.at(1006.25, 82.25), 0x363535, 1);
+    is(picture.at(1006.25, 102.25), 0x303030, 1);
+    // The triad's origin, 44 in from the canvas's left and bottom, under its dot; X runs 26 right
+    // of it, and Z and Y each 26 cos 45 = 18.385 up, one behind the other, under Z's letter.
+    is(picture.at(292.25, 526.25), 0xcfcfcf, 1);
+    is(picture.at(305.25, 525.75), 0xff6981, 1);
+    let up = |[x, y]: [f32; 2]| {
+        ((x - 292.0).abs() < 0.5 && (505.0..523.0).contains(&y)).then_some([x, y])
+    };
+    let [[_, top], _] = picture.extent(up, |[_, _, blue]| blue > 0x80);
+    // A round end a point past it.
+    assert!((top - (526.0 - 18.385 - 1.0)).abs() <= 0.75, "{top}");
 }
