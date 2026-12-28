@@ -85,7 +85,7 @@ mod ffi {
         Shown,
         /// OCCT makes nothing of it, and it may be of a solid.
         Left,
-        /// There's no solid in what it's of.
+        /// There's no solid that OCCT knows in `first`, what it's of.
         Bare,
         /// OCCT goes by it, wherever it comes to either of what it's between.
         Tied,

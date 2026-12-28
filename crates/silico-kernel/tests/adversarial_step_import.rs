@@ -91,6 +91,8 @@ fn a_file_that_isnt_step_is_refused_and_the_worker_reads_the_next() {
         b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n".to_vec(),
         b"solid box\nfacet normal 0 0 1\n".to_vec(),
         br#"{"silico": 1, "features": []}"#.to_vec(),
+        // What OCCT would misread in a STEP file.
+        br#"<a href="?of=1&scope=2">#0</a>; <a href='?of=2'>'</a>;"#.to_vec(),
         binary,
         vec![0; 100_000],
         vec![b'('; 100_000],
@@ -1574,9 +1576,12 @@ fn a_statement_that_cant_be_parsed_or_a_number_given_twice_is_refused() {
     let text = file.text();
     let scoped = text.replace(&format!("\n#{used} = "), &scope);
     assert_ne!(scoped, text);
+    let says = "it has a &SCOPE, which STEP no longer does";
+    damaged(scoped.as_bytes(), says);
+    // One with nothing in it, which OCCT crashes on.
     damaged(
-        scoped.as_bytes(),
-        "it has a &SCOPE, which STEP no longer does",
+        b"ISO-10303-21;HEADER;ENDSEC;DATA;#1=&SCOPE ENDSCOPE A();ENDSEC;END-ISO-10303-21;",
+        says,
     );
 }
 
@@ -1671,7 +1676,8 @@ fn what_is_past_the_files_end_is_refused_and_never_passed_by() {
 fn a_part_whose_solid_occt_makes_nothing_of_is_never_left_out_in_silence() {
     // Beside a cube used 100 along x: a cube's shell with no solid round it, a block, and a cube
     // less a ball, which OCCT reads and has no case for; a rod along a curve, which it doesn't
-    // know; and a block misspelt. In a part of its own, and in the cube's.
+    // know; and a block misspelt. In a part of its own, and in the cube's. A difference's block
+    // and ball are solids that don't come in too.
     type Made = fn(&mut StepText) -> Id;
     let kinds: [(&str, Made); 5] = [
         ("a closed shell", |file| {
@@ -1731,7 +1737,11 @@ fn a_part_whose_solid_occt_makes_nothing_of_is_never_left_out_in_silence() {
             let read = try_read(&file.bytes());
             let read = read.unwrap_or_else(|error| panic!("{what}, {is_apart}: {error}"));
             assert!(is_there(&read, &[[105.0, 5.0, 5.0]]), "{what}, {is_apart}");
-            assert_eq!(read.left_out.first, [other], "{what}, {is_apart}");
+            let mut left = vec![other];
+            if what == "a difference" {
+                left = [file.of_kind("BLOCK"), file.of_kind("SPHERE"), left].concat();
+            }
+            assert_eq!(read.left_out.first, left, "{what}, {is_apart}");
         }
     }
 }
@@ -1978,39 +1988,152 @@ fn a_part_whose_shape_is_of_another_kind_is_named() {
 #[test]
 fn a_solid_in_what_isnt_a_shape_is_named_where_an_item_maps_that() {
     // Beside a cube, in an assembly's shape: a map of a representation that's no shape, with a
-    // block in it, which OCCT makes nothing of, or with nothing, which loses nothing.
-    for holds_one in [true, false] {
-        let (mut file, _) = cube();
-        let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
-        let at = unturned(&mut file, [0.0; 3]);
-        let block = file.add(format!("BLOCK('',#{at},10.,10.,10.)"));
-        let items = if holds_one { &[block][..] } else { &[] };
-        let other = file.representation("REPRESENTATION", items);
-        let to = unturned(&mut file, [100.0, 0.0, 0.0]);
-        let [cube, lost] = [shape, other].map(|held| file.mapped(held, to));
-        file.part("Root", &[cube, lost]);
-        let read = try_read(&file.bytes()).unwrap();
-        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], items);
+    // block in it, or one misspelt, of which OCCT makes nothing, or with nothing, which loses
+    // nothing.
+    for kind in ["BLOCK", "XBLOCK", ""] {
+        let (read, of) = beside_a_map_of("REPRESENTATION", kind);
+        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], of.solid.as_slice());
+        let uses = StepUses {
+            placed: 1,
+            bare: 1,
+            ..StepUses::default()
+        };
+        assert_eq!(read.uses, uses, "{kind}");
+    }
+}
+
+/// What [`beside_a_map_of`] maps: the item that maps it, and the solid in it.
+struct Mapped {
+    item: Id,
+    solid: Option<Id>,
+}
+
+/// What came of a cube's part and an assembly of two items: one that maps the cube's shape 100
+/// along x, and one that maps a representation of the kind `holder` with a cube in it, as the
+/// kind `solid` has it (`BLOCK`), or nothing if that's empty.
+fn beside_a_map_of(holder: &str, solid: &str) -> (StepRead, Mapped) {
+    let (mut file, _) = cube();
+    let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+    let at = unturned(&mut file, [0.0; 3]);
+    let solid = (!solid.is_empty()).then(|| file.add(format!("{solid}('',#{at},10.,10.,10.)")));
+    let held = file.representation(holder, solid.as_slice());
+    let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+    let [cube, item] = [shape, held].map(|held| file.mapped(held, to));
+    file.part("Root", &[cube, item]);
+    let read = try_read(&file.bytes());
+    let read = read.unwrap_or_else(|error| panic!("{holder}, {solid:?}: {error}"));
+    (read, Mapped { item, solid })
+}
+
+#[test]
+fn a_solid_in_a_drawing_that_an_assemblys_item_maps_is_never_lost_in_silence() {
+    // A block is named itself, and so is the item, since a drawing's items aren't gone through:
+    // one misspelt is only in what the item maps, and nobody can say that nothing is.
+    for holder in [
+        "DRAUGHTING_MODEL",
+        "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+        "PRESENTATION_VIEW",
+    ] {
+        for kind in ["BLOCK", "XBLOCK", ""] {
+            let (read, of) = beside_a_map_of(holder, kind);
+            let left = match of.solid {
+                Some(block) if kind == "BLOCK" => vec![block, of.item],
+                _ => vec![of.item],
+            };
+            stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], &left);
+            let uses = StepUses {
+                placed: 1,
+                left: 1,
+                ..StepUses::default()
+            };
+            assert_eq!(read.uses, uses, "{holder}, {kind}");
+        }
+    }
+}
+
+#[test]
+fn a_solid_that_occt_makes_nothing_of_is_named_whatever_holds_it() {
+    // Beside a cube, a block, a rod, or a volume, held by nothing; a drawing, a presentation, or a
+    // saved view; an item of several, a style, or a note that nothing holds; or a solid hollowed
+    // out of it, which is one too.
+    let held: [(&str, bool); 8] = [
+        ("", false),
+        ("DRAUGHTING_MODEL('',(@frame,@it),@context)", false),
+        (
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(@it),@context)",
+            false,
+        ),
+        (
+            "( DRAUGHTING_MODEL() REPRESENTATION('Top',(@it),@context) SHAPE_REPRESENTATION() )",
+            false,
+        ),
+        (
+            "COMPOUND_REPRESENTATION_ITEM('',SET_REPRESENTATION_ITEM((@it)))",
+            false,
+        ),
+        ("STYLED_ITEM('',(),@it)", false),
+        ("TACTILE_NOTE('',@it)", false),
+        ("SHELLED_SOLID('',(),@it,1.)", true),
+    ];
+    for solid in [
+        "BLOCK('',@frame,10.,10.,10.)",
+        "SWEPT_DISK_SOLID('',@line,5.,$,0.,100.)",
+        "BLOCK_VOLUME('',@frame,10.,10.,10.)",
+    ] {
+        for (holder, is_one_too) in held {
+            let (mut file, _) = cube();
+            let frame = unturned(&mut file, [0.0; 3]);
+            let line = file.line([0.0; 3], [100.0, 0.0, 0.0]);
+            let context = file.context();
+            let written = |entity: &str, it: Id| {
+                [
+                    ("@frame", frame),
+                    ("@line", line),
+                    ("@context", context),
+                    ("@it", it),
+                ]
+                .into_iter()
+                .fold(entity.to_owned(), |entity, (name, id)| {
+                    entity.replace(name, &format!("#{id}"))
+                })
+            };
+            let solid = file.add(written(solid, 0));
+            let mut left = vec![solid];
+            if !holder.is_empty() {
+                let holder = file.add(written(holder, solid));
+                left.extend(is_one_too.then_some(holder));
+            }
+            let read = try_read(&file.bytes());
+            let read = read.unwrap_or_else(|error| panic!("{holder}: {error}"));
+            stand_at(&read, &[[5.0; 3]], &left);
+        }
     }
 }
 
 #[test]
 fn a_solid_in_what_a_parts_shape_is_tied_to_is_named_though_that_is_no_shape() {
     // A cube's shape, tied to a representation that's no shape, or to one item of one made of
-    // several, of a block, which OCCT makes nothing of, or of a rod, which it doesn't know.
+    // several, of a block, which OCCT makes nothing of, or of a rod or a block misspelt, which it
+    // doesn't know.
     for kind in [
         "SHAPE_REPRESENTATION_RELATIONSHIP",
         "REPRESENTATION_RELATIONSHIP",
     ] {
-        for (is_a_rod, is_together) in [(false, false), (true, false), (false, true)] {
+        for (what, is_together) in [
+            ("BLOCK", false),
+            ("SWEPT_DISK_SOLID", false),
+            ("XBLOCK", false),
+            ("BLOCK", true),
+            ("XBLOCK", true),
+        ] {
             let (mut file, _) = cube();
             let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
-            let solid = if is_a_rod {
+            let solid = if what == "SWEPT_DISK_SOLID" {
                 let along = file.line([0.0; 3], [100.0, 0.0, 0.0]);
-                file.add(format!("SWEPT_DISK_SOLID('',#{along},5.,$,0.,100.)"))
+                file.add(format!("{what}('',#{along},5.,$,0.,100.)"))
             } else {
                 let at = unturned(&mut file, [0.0; 3]);
-                file.add(format!("BLOCK('',#{at},10.,10.,10.)"))
+                file.add(format!("{what}('',#{at},10.,10.,10.)"))
             };
             let item = if is_together {
                 file.add(format!(
@@ -2022,7 +2145,7 @@ fn a_solid_in_what_a_parts_shape_is_tied_to_is_named_though_that_is_no_shape() {
             let other = file.representation("REPRESENTATION", &[item]);
             file.add(format!("{kind}('','',#{shape},#{other})"));
             let read = try_read(&file.bytes());
-            let read = read.unwrap_or_else(|error| panic!("{kind}, {is_a_rod}: {error}"));
+            let read = read.unwrap_or_else(|error| panic!("{kind}, {what}: {error}"));
             stand_at(&read, &[[5.0; 3]], &[solid]);
         }
     }
@@ -3293,25 +3416,36 @@ fn a_placement_no_use_goes_by_is_named() {
         &[[105.0, 5.0, 5.0]],
         &[],
     );
-    let unstated = |file: &mut StepText, shape: Id, root: Part| {
+    let unstated = |file: &mut StepText, shape: Id, root: Id, is_named: bool| {
         let [from, to] = [0.0, 100.0].map(|x| unturned(file, [x, 0.0, 0.0]));
         let by = file.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{from},#{to})"));
         let tie = file.add(format!(
-            "( REPRESENTATION_RELATIONSHIP('','',#{shape},#{}) \
+            "( REPRESENTATION_RELATIONSHIP('','',#{shape},#{root}) \
              REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{by}) \
-             SHAPE_REPRESENTATION_RELATIONSHIP() )",
-            root.shape
+             SHAPE_REPRESENTATION_RELATIONSHIP() )"
         ));
-        stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], &[by, tie]);
+        let left = if is_named { &[by, tie][..] } else { &[] };
+        stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], left);
     };
-    unstated(&mut file, shape, root);
+    unstated(&mut file, shape, root.shape, true);
     // And where the cube isn't in the part's own shape, which the transformation ties, but in
     // one tied to it.
     let mut file = StepText::new();
     let block = file.block([0.0; 3], [10.0; 3]);
     let part = part_apart(&mut file, TIE, &[block]);
     let root = file.part("Root", &[]);
-    unstated(&mut file, part.shape, root);
+    unstated(&mut file, part.shape, root.shape, true);
+    // Where no solid OCCT knows is at either end it loses none, but where one's a drawing: its
+    // items, one a block misspelt, aren't gone through.
+    for (kind, is_named) in [("SHAPE_REPRESENTATION", false), ("DRAUGHTING_MODEL", true)] {
+        let (mut file, _) = cube();
+        let bare = file.representation("SHAPE_REPRESENTATION", &[]);
+        let at = unturned(&mut file, [0.0; 3]);
+        let block = file.add(format!("XBLOCK('',#{at},10.,10.,10.)"));
+        let items = if is_named { &[block][..] } else { &[] };
+        let held = file.representation(kind, items);
+        unstated(&mut file, held, bare, is_named);
+    }
 
     // The second of two uses placed by the first's, so that both are where the first is, and
     // nothing goes by its own.

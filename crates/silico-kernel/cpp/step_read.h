@@ -293,7 +293,7 @@ enum class Fate {
   Shown,
   // OCCT makes nothing of it, and it may be of a solid.
   Left,
-  // There's no solid that OCCT knows in what it's of.
+  // There's no solid that OCCT knows in `first`, what it's of.
   Bare,
   // OCCT goes by it, wherever it comes to either of what it's between.
   Tied,
@@ -1406,7 +1406,8 @@ private:
       // What isn't a shape, or isn't there.
       const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
                         !holds_solids(map->MappedRepresentation());
-      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
+      uses_.push_back(bare ? Use{at(one), Fate::Bare, at(map->MappedRepresentation())}
+                           : Use{at(one), Fate::Left});
     }
   }
 

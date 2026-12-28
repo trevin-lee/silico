@@ -9,12 +9,15 @@
 //!   put them ([`super::places`]);
 //! - **shown** ([`Fate::Shown`]): only a drawing or a style makes it, or it says something else
 //!   of two parts, or ties a shape to what isn't one, and it puts nothing anywhere;
-//! - **bare** ([`Fate::Bare`]): nothing under it has a solid OCCT knows, and one it doesn't is
-//!   named itself, whatever representation lists it ([`Stated::items`]);
+//! - **bare** ([`Fate::Bare`]): nothing under it is a solid, as far as what's under it was gone
+//!   through: OCCT knows none there, and the scan went through what it lists and names what may
+//!   be one ([`Stated::gone_through`]);
 //! - **left out** ([`Fate::Left`]), and named in [`StepRead::left_out`](silico_protocol::StepRead):
 //!   OCCT passes it by, or it isn't written as its kind is, so that what it says isn't known.
 //!
-//! None is passed by, or stood at a default, in silence.
+//! None is passed by, or stood at a default, in silence. And whatever holds it, or nothing, each
+//! statement of a kind of solid that ISO 10303-42 has ([`SOLIDS`]) comes in or is named, and so
+//! is what a representation lists that may be a solid of a kind not known ([`Stated::items`]).
 //!
 //! [`stated`] finds the uses by a plain scan of the file's text, with none of what OCCT made of
 //! it: a use is known by how it's spelled or by what it refers to, so one that's misspelt, or of
@@ -166,6 +169,11 @@ impl Statement<'_> {
         self.kinds.iter().any(is_one) && !self.is_any(&["DRAUGHTING_MODEL"])
     }
 
+    /// Whether it's of a kind that's a solid, whatever holds it.
+    fn is_a_solid(&self) -> bool {
+        self.is_any(&SOLIDS)
+    }
+
     /// Whether, an item, it's of a kind that's no solid, or triangles, which are counted by
     /// themselves.
     fn is_no_solid(&self) -> bool {
@@ -176,6 +184,109 @@ impl Statement<'_> {
         self.is_any(&NO_SOLIDS) || self.kinds.iter().any(is_one)
     }
 }
+
+/// The kinds of solid that ISO 10303-42 has, as the schemas of AP203, AP214, and AP242 have it:
+/// `solid_model`, `volume`, what a boolean is of and a CSG solid's primitives, and every kind
+/// under each, but AP242's flat ones (docs/ports/step-import.md, *Every use is accounted for*).
+const SOLIDS: [&str; 97] = [
+    "BEZIER_VOLUME",
+    "BLOCK",
+    "BLOCK_VOLUME",
+    "BOOLEAN_RESULT",
+    "BOXED_HALF_SPACE",
+    "BREP_WITH_VOIDS",
+    "B_SPLINE_VOLUME",
+    "B_SPLINE_VOLUME_WITH_KNOTS",
+    "COMPLEX_SHELLED_SOLID",
+    "CONVEX_HEXAHEDRON",
+    "CSG_SOLID",
+    "CYCLIDE_SEGMENT_SOLID",
+    "CYLINDRICAL_VOLUME",
+    "DOUBLE_OFFSET_SHELLED_SOLID",
+    "ECCENTRIC_CONE",
+    "ECCENTRIC_CONICAL_VOLUME",
+    "EDGE_BLENDED_SOLID",
+    "ELLIPSOID",
+    "ELLIPSOID_VOLUME",
+    "EXTRUDED_AREA_SOLID",
+    "EXTRUDED_FACE_SOLID",
+    "EXTRUDED_FACE_SOLID_WITH_DRAFT_ANGLE",
+    "EXTRUDED_FACE_SOLID_WITH_MULTIPLE_DRAFT_ANGLES",
+    "EXTRUDED_FACE_SOLID_WITH_TRIM_CONDITIONS",
+    "FACETED_BREP",
+    "FACETED_PRIMITIVE",
+    "HALF_SPACE_SOLID",
+    "HEXAHEDRON_VOLUME",
+    "LOCALLY_REFINED_SPLINE_VOLUME",
+    "MANIFOLD_SOLID_BREP",
+    "MODIFIED_SOLID",
+    "MODIFIED_SOLID_WITH_PLACED_CONFIGURATION",
+    "PYRAMID_VOLUME",
+    "QUASI_UNIFORM_VOLUME",
+    "RATIONAL_B_SPLINE_VOLUME",
+    "RATIONAL_LOCALLY_REFINED_SPLINE_VOLUME",
+    "RECTANGULAR_PYRAMID",
+    "REVOLVED_AREA_SOLID",
+    "REVOLVED_FACE_SOLID",
+    "REVOLVED_FACE_SOLID_WITH_TRIM_CONDITIONS",
+    "RIGHT_ANGULAR_WEDGE",
+    "RIGHT_CIRCULAR_CONE",
+    "RIGHT_CIRCULAR_CYLINDER",
+    "RULED_SURFACE_SWEPT_AREA_SOLID",
+    "SCULPTURED_SOLID",
+    "SHELLED_SOLID",
+    "SOLID_MODEL",
+    "SOLID_REPLICA",
+    "SOLID_WITH_ANGLE_BASED_CHAMFER",
+    "SOLID_WITH_CHAMFERED_EDGES",
+    "SOLID_WITH_CIRCULAR_PATTERN",
+    "SOLID_WITH_CIRCULAR_POCKET",
+    "SOLID_WITH_CIRCULAR_PROTRUSION",
+    "SOLID_WITH_CONICAL_BOTTOM_ROUND_HOLE",
+    "SOLID_WITH_CONSTANT_RADIUS_EDGE_BLEND",
+    "SOLID_WITH_CURVED_SLOT",
+    "SOLID_WITH_DEPRESSION",
+    "SOLID_WITH_DOUBLE_OFFSET_CHAMFER",
+    "SOLID_WITH_FLAT_BOTTOM_ROUND_HOLE",
+    "SOLID_WITH_GENERAL_POCKET",
+    "SOLID_WITH_GENERAL_PROTRUSION",
+    "SOLID_WITH_GROOVE",
+    "SOLID_WITH_HOLE",
+    "SOLID_WITH_INCOMPLETE_CIRCULAR_PATTERN",
+    "SOLID_WITH_INCOMPLETE_RECTANGULAR_PATTERN",
+    "SOLID_WITH_POCKET",
+    "SOLID_WITH_PROTRUSION",
+    "SOLID_WITH_RECTANGULAR_PATTERN",
+    "SOLID_WITH_RECTANGULAR_POCKET",
+    "SOLID_WITH_RECTANGULAR_PROTRUSION",
+    "SOLID_WITH_SHAPE_ELEMENT_PATTERN",
+    "SOLID_WITH_SINGLE_OFFSET_CHAMFER",
+    "SOLID_WITH_SLOT",
+    "SOLID_WITH_SPHERICAL_BOTTOM_ROUND_HOLE",
+    "SOLID_WITH_STEPPED_ROUND_HOLE",
+    "SOLID_WITH_STEPPED_ROUND_HOLE_AND_CONICAL_TRANSITIONS",
+    "SOLID_WITH_STRAIGHT_SLOT",
+    "SOLID_WITH_TEE_SECTION_SLOT",
+    "SOLID_WITH_THROUGH_DEPRESSION",
+    "SOLID_WITH_TRAPEZOIDAL_SECTION_SLOT",
+    "SOLID_WITH_VARIABLE_RADIUS_EDGE_BLEND",
+    "SPHERE",
+    "SPHERICAL_VOLUME",
+    "SURFACE_CURVE_SWEPT_AREA_SOLID",
+    "SWEPT_AREA_SOLID",
+    "SWEPT_DISK_SOLID",
+    "SWEPT_FACE_SOLID",
+    "TETRAHEDRON",
+    "TETRAHEDRON_VOLUME",
+    "THICKENED_FACE_SOLID",
+    "TOROIDAL_VOLUME",
+    "TORUS",
+    "TRACK_BLENDED_SOLID",
+    "TRACK_BLENDED_SOLID_WITH_END_CONDITIONS",
+    "UNIFORM_VOLUME",
+    "VOLUME",
+    "WEDGE_VOLUME",
+];
 
 /// The kinds of item, but those [`Statement::is_no_solid`] knows by how they begin or end, that
 /// are no solid: frames, points, curves, surfaces, what's made of those and encloses nothing,
@@ -259,13 +370,18 @@ pub(super) struct Stated<'a> {
     /// what only a use does, a map, a transformation between frames, two parts, or two shapes; and
     /// a map nothing refers to, whose item is gone.
     pub(super) uses: BTreeSet<u32>,
-    /// The items of its representations, but a drawing's, that are a solid, or may be one: what's
-    /// neither a use nor of a kind that's no solid. Those are more than the solids OCCT knows. It
-    /// passes by an item of a kind it doesn't know, as `SWEPT_DISK_SOLID` is, or one misspelt, and
-    /// says nothing of one it knows and makes nothing of, as `BLOCK` is. And what a definition gives for a shape that's
-    /// a drawing's, or of another kind that isn't one's: OCCT makes nothing of it, whatever it
-    /// holds.
+    /// What's a solid, or may be one, and no use: a statement of one of [`SOLIDS`], whatever holds
+    /// it; an item of its representations, but a drawing's, that's of no kind known to be no
+    /// solid; and what a definition gives for a shape that's a drawing's, or of another kind that
+    /// isn't one's, of which OCCT makes nothing, whatever it holds. Those are more than the solids
+    /// OCCT knows. It passes by one of a kind it doesn't know, as `SWEPT_DISK_SOLID` is, or one
+    /// misspelt, and says nothing of one it knows and makes nothing of, as `BLOCK` is.
     pub(super) items: BTreeSet<u32>,
+    /// What's gone through for its solids: the representations whose items those are of, and the
+    /// parts, whose shapes are named where they're none of those. What has no solid by the
+    /// reader's account has none if it's here, and may have one that nothing says if it isn't: a
+    /// drawing.
+    pub(super) gone_through: BTreeSet<u32>,
 }
 
 impl Stated<'_> {
@@ -282,15 +398,41 @@ impl Stated<'_> {
     }
 }
 
+/// Whether `file` begins as OCCT has a STEP file begin (`step.lex`): with `ISO-10303-21;`, any
+/// number for its number, or `STEP;`, past what says nothing to OCCT. It reads no other.
+pub(super) fn begins_as_step(file: &[u8]) -> bool {
+    let mut rest = file;
+    loop {
+        rest = match rest {
+            [0 | b' ' | b'\t' | b'\r' | b'\n', more @ ..] => more,
+            [b'/', b'*', more @ ..] => {
+                let Some(end) = more.windows(2).position(|two| two == b"*/") else {
+                    return false;
+                };
+                more.get(end + 2..).unwrap_or_default()
+            }
+            _ => break,
+        };
+    }
+    let end = rest.iter().position(|&byte| byte == b';');
+    let word = end.and_then(|end| rest.get(..end)).unwrap_or_default();
+    let is_a_number = |byte: &u8| byte.is_ascii_digit() || *byte == b'-';
+    match word.split_at_checked(3) {
+        Some((iso, number)) if iso.eq_ignore_ascii_case(b"ISO") => number.iter().all(is_a_number),
+        _ => word.eq_ignore_ascii_case(b"STEP"),
+    }
+}
+
 /// What `file` states ([`Stated`]).
 pub(super) fn stated(file: &[u8]) -> Stated<'_> {
     let [mut maps, mut moves, mut parts, mut shapes] = [const { BTreeSet::new() }; 4];
-    let [mut listed, mut defined] = [const { BTreeSet::<u32>::new() }; 2];
+    let [mut listed, mut defined, mut gone_through] = [const { BTreeSet::<u32>::new() }; 3];
     let mut misread = None;
     statements(file, |one| {
         misread = misread.or(one.misread);
         if one.lists_items() {
             listed.extend(&one.lists);
+            gone_through.insert(one.number);
         }
         if one.is_any(&["SHAPE_DEFINITION_REPRESENTATION"]) {
             // What it defines the shape of, and by what.
@@ -312,8 +454,10 @@ pub(super) fn stated(file: &[u8]) -> Stated<'_> {
         };
         of.insert(one.number);
     });
+    gone_through.extend(&parts);
     let mut all = Stated {
         misread: misread.map(|one| one.to_string()),
+        gone_through,
         ..Stated::default()
     };
     let mut gone_by = BTreeSet::new();
@@ -325,7 +469,7 @@ pub(super) fn stated(file: &[u8]) -> Stated<'_> {
         if one.is_any(&USES) || to(&maps) > 0 || to(&moves) > 0 || to(&parts) > 1 || to(&shapes) > 1
         {
             all.uses.insert(one.number);
-        } else if listed.contains(&one.number) && !one.is_no_solid() {
+        } else if one.is_a_solid() || (listed.contains(&one.number) && !one.is_no_solid()) {
             all.items.insert(one.number);
         }
     });
@@ -831,24 +975,108 @@ mod tests {
         }
     }
 
+    /// The [`Stated::items`] of `file`.
+    fn items(file: &str) -> Vec<u32> {
+        stated(file.as_bytes()).items.into_iter().collect()
+    }
+
+    /// The first statement alone, if `it_is`.
+    fn first(it_is: bool) -> Vec<u32> {
+        if it_is { vec![1] } else { vec![] }
+    }
+
+    #[test]
+    fn each_kind_of_solid_is_there_once_and_of_no_kind_that_isnt_one() {
+        assert!(SOLIDS.is_sorted_by(|one, next| one < next));
+        for kind in SOLIDS {
+            let file = format!("#1={kind}('');");
+            assert_eq!(items(&file), [1], "{kind}");
+            let one = Statement {
+                kinds: vec![kind],
+                ..Statement::default()
+            };
+            assert!(!one.is_no_solid(), "{kind}");
+        }
+        // The flat ones of AP242, a frame, and triangles.
+        for kind in [
+            "CSG_SOLID_2D",
+            "CIRCULAR_AREA",
+            "AXIS2_PLACEMENT_3D",
+            "TESSELLATED_SOLID",
+        ] {
+            assert_eq!(items(&format!("#1={kind}('');")), [0; 0], "{kind}");
+        }
+    }
+
+    #[test]
+    fn what_lists_its_items_and_a_part_are_gone_through_and_a_drawing_isnt() {
+        let file = format!(
+            "{HELD}#20=REPRESENTATION('',(),#95);#21=DRAUGHTING_MODEL('',(#90),#95);\
+             #22=PRESENTATION_VIEW('',(#90),#95);\
+             #23=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#90),#95);\
+             #24=X('',(#90),#95);#25=BLOCK('',#90,1.,2.,3.);"
+        );
+        let gone_through = stated(file.as_bytes()).gone_through;
+        assert_eq!(gone_through, BTreeSet::from([4, 5, 6, 7, 8, 9, 11, 13, 20]));
+    }
+
+    #[test]
+    fn a_file_begins_as_step_where_its_first_word_is_steps() {
+        for begins in [
+            "ISO-10303-21;",
+            "iso-10303-21;HEADER;",
+            "ISO;",
+            "STEP;",
+            "Step;",
+            "\0\0 \t\r\nISO-10303-21;",
+            "/* ISO; */ISO-10303-21;",
+            "/**//***/ /*/ */\n/* a\n*b*/ISO-10303-21;",
+        ] {
+            assert!(begins_as_step(begins.as_bytes()), "{begins:?}");
+        }
+        for other in [
+            "",
+            ";",
+            "ISO-10303-21",
+            "ISO-10303-21 ;",
+            "ISO-10303-21A;",
+            "ISOS;",
+            "STEPS;",
+            "STE;",
+            "HEADER;ISO-10303-21;",
+            "END-ISO-10303-21;",
+            "\u{feff}ISO-10303-21;",
+            "\x0cISO-10303-21;",
+            "'ISO-10303-21;",
+            "/ISO-10303-21;",
+            "/* ISO-10303-21;",
+            "/*/ISO-10303-21;",
+            "{\"silico\": 1};",
+        ] {
+            assert!(!begins_as_step(other.as_bytes()), "{other:?}");
+        }
+    }
+
     #[test]
     fn an_item_of_a_shape_is_a_solid_unless_its_a_use_or_of_a_kind_that_isnt_one() {
-        let items = |file: &str| {
-            stated(file.as_bytes())
-                .items
-                .into_iter()
-                .collect::<Vec<_>>()
-        };
-        for may_be_one in [
-            "MANIFOLD_SOLID_BREP('',#9)",
-            "SWEPT_DISK_SOLID('',#9,5.,$,0.,100.)",
-            "BLOCK('',#9,1.,2.,3.)",
-            "XBLOCK('',#9,1.,2.,3.)",
-            "CLOSED_SHELL('',(#9))",
-            "ORIENTED_CLOSED_SHELL('',*,#9,.T.)",
-            "( BLOCK(#9,1.,2.,3.) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
-            "TACTILE_ITEM('')",
+        // One of a kind that's a solid is one whatever holds it, or nothing; one of a kind not
+        // known may be one where it's an item.
+        for (may_be_one, is_a_solid) in [
+            ("MANIFOLD_SOLID_BREP('',#9)", true),
+            ("SWEPT_DISK_SOLID('',#9,5.,$,0.,100.)", true),
+            ("BLOCK('',#9,1.,2.,3.)", true),
+            ("BLOCK_VOLUME('',#9,1.,2.,3.)", true),
+            (
+                "( BLOCK(#9,1.,2.,3.) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
+                true,
+            ),
+            ("( SOLID_MODEL() XBLOCK(#9,1.,2.,3.) )", true),
+            ("XBLOCK('',#9,1.,2.,3.)", false),
+            ("CLOSED_SHELL('',(#9))", false),
+            ("ORIENTED_CLOSED_SHELL('',*,#9,.T.)", false),
+            ("TACTILE_ITEM('')", false),
         ] {
+            assert_eq!(items(&format!("#1={may_be_one};")), first(is_a_solid));
             let is = |shape: &str| items(&format!("#1={may_be_one};#2={shape};"));
             for shape in [
                 "SHAPE_REPRESENTATION('',(#1),#9)",
@@ -872,7 +1100,7 @@ mod tests {
                 "REPRESENTATION_MAP(#8,(#1))",
                 "X('',(#1),#9)",
             ] {
-                assert_eq!(is(no_shape), [0; 0], "{may_be_one}, {no_shape}");
+                assert_eq!(is(no_shape), first(is_a_solid), "{may_be_one}, {no_shape}");
             }
         }
         for is_none in [

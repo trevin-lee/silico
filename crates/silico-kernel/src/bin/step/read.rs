@@ -1,9 +1,9 @@
 //! `ReadStep`: a STEP file's bytes read to its solids by OCCT's plain reader
 //! (docs/ports/step-import.md, *The worker*). A step at a time, each before anything it keeps
-//! OCCT from: the file parsed; what its solids rest on, its points, its assembly, its units,
-//! and its frames checked, and its solids counted by where it puts them, before anything is
-//! transferred, since OCCT hangs or crashes on some and guesses at the rest; the whole
-//! transferred, healed; its solids counted again as they came, before any is measured, and held
+//! OCCT from: its text gone through for what OCCT would misread; the file parsed; what its solids
+//! rest on, its points, its assembly, its units, and its frames checked, and its solids counted
+//! by where it puts them, before anything is transferred, since OCCT hangs or crashes on some
+//! and guesses at the rest; the whole transferred, healed; its solids counted again as they came, before any is measured, and held
 //! to where the file puts them; and what came of each checked, once however often it's placed.
 //! What a file is refused for is decided in [`rules`] and [`places`], from facts the C++ gives.
 
@@ -36,6 +36,15 @@ use uses::{Fate, Stated};
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
 pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     check_step_file(file.len()).map_err(super::invalid)?;
+    let not_read = |fault| Failure::new(Refusal::StepNotRead { fault });
+    if !uses::begins_as_step(file) {
+        return Err(not_read(StepFault::NotStep));
+    }
+    // Before OCCT has it, which crashes on a scope with nothing in it.
+    let stated = uses::stated(file);
+    if let Some(what) = stated.misread.clone() {
+        return Err(not_read(StepFault::Damaged { what }));
+    }
     // What holds what in it is listed only so far as it comes to more places than an assembly
     // may have.
     let mut reading = ffi::step_reading(file, MAX_STEP_PLACES).map_err(thrown)?;
@@ -43,9 +52,8 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         return Err(super::internal("the STEP reader couldn't be made"));
     };
     if !reading.parsed() {
-        return Err(refused(&reading, StepFault::NotStep));
+        return Err(not_read(StepFault::NotStep));
     }
-    let stated = uses::stated(file);
     let stands = match before(&stated, reading.as_mut())? {
         Ok(stands) => stands,
         Err(fault) => return Err(refused(&reading, fault)),
@@ -82,9 +90,6 @@ fn before(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
 ) -> Result<Result<Stands, StepFault>, Failure> {
-    if let Some(what) = stated.misread.clone() {
-        return Ok(Err(StepFault::Damaged { what }));
-    }
     for &kind in &stated.kinds {
         if ffi::is_short_name(kind).map_err(thrown)? {
             let what = format!("it calls a kind of entity {kind}, STEP's short name for it");
@@ -121,7 +126,7 @@ fn before(
     if let Some(fault) = fault {
         return Ok(Err(fault));
     }
-    let facts = facts(reading, &assembly, reached, &units)?;
+    let facts = facts(stated, reading, &assembly, reached, &units)?;
     Ok(places::stands(&assembly, &facts).and_then(|stands| {
         let solids = stands.solids();
         if solids > u64::from(MAX_STEP_SOLIDS) {
@@ -131,8 +136,9 @@ fn before(
     }))
 }
 
-/// What the file says of where `assembly`'s solids stand.
+/// What the file, which states what's `stated`, says of where `assembly`'s solids stand.
 fn facts(
+    stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
     assembly: &Assembly,
     reached: Reached,
@@ -151,6 +157,15 @@ fn facts(
         let of_it = reading.as_mut().frames_in(shape).map_err(thrown)?;
         frames.insert(shape, of_it);
     }
+    let uses = reading.uses().map_err(thrown)?;
+    let mut gone_through = BTreeSet::new();
+    let ends = uses.iter().flat_map(|one| [one.first, one.second]);
+    for end in ends.filter(|&end| end != 0) {
+        let number = reading.number(end).map_err(thrown)?;
+        if stated.gone_through.contains(&number) {
+            gone_through.insert(end);
+        }
+    }
     Ok(Facts {
         reached,
         units: units
@@ -159,14 +174,15 @@ fn facts(
             .collect(),
         placements,
         frames,
-        uses: reading.uses().map_err(thrown)?,
+        uses,
+        gone_through,
     })
 }
 
 /// What became of the uses of a shape that are `stated`, counted, and the numbers of those left
-/// out, one that isn't written as its kind is among them, and of the items of its shapes that may
-/// be a solid and aren't one OCCT knows; refused if the file's text states a use that `stands` has
-/// no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
+/// out, one that isn't written as its kind is among them, and of what's a solid in the file's
+/// text, or may be one, and isn't one OCCT knows; refused if the text states a use that `stands`
+/// has no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
 fn account(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,

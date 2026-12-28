@@ -102,7 +102,8 @@ pub struct StepUses {
     /// Those only a drawing or a style makes, or that say something else of two parts, which
     /// put nothing anywhere.
     pub shown: u32,
-    /// Those of what has no solid in it that OCCT knows.
+    /// Those of what has no solid in it, as far as the worker went through it: none that OCCT
+    /// knows, and what may be one that it doesn't is named in [`StepRead::left_out`].
     pub bare: u32,
     /// Those left out, each named in [`StepRead::left_out`].
     pub left: u32,
@@ -111,9 +112,9 @@ pub struct StepUses {
 /// What a STEP file states and its read left out, by its entities' numbers in the file: a use of
 /// a shape that puts no solid where the file says one goes, or doesn't say where; a solid that
 /// came to none of the places the file gives it, or not to each, or that it gives none; an entity
-/// OCCT doesn't know that bounds a solid; and an item of a shape that may be a solid, being of no
-/// kind known to be none, and that OCCT makes nothing of. A copy lost may be named by its item and by its
-/// use, so this isn't a number of solids.
+/// OCCT doesn't know that bounds a solid; and what OCCT makes nothing of and is a solid by its
+/// kind, whatever holds it, or an item of a shape that may be one, being of no kind known to be
+/// none. A copy lost may be named by its item and by its use, so this isn't a number of solids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepLeftOut {
     pub total: u32,
