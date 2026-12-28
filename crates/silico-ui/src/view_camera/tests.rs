@@ -8,7 +8,7 @@ use silico_core::views::NamedView;
 use silico_protocol::{Camera, Mesh, Projection};
 
 use super::{ViewAsk, ViewCamera, extent};
-use crate::navigate::{self, Framing, Inset};
+use crate::navigate::{self, Framing, Inset, Navigation};
 use crate::transition::Motion;
 
 const BLOCK: [[f64; 3]; 2] = [[0.0; 3], [40.0, 20.0, 10.0]];
@@ -430,6 +430,41 @@ fn a_projection_chosen_ends_a_transition_on_its_view_and_is_kept_by_the_views_af
     view.project(false, &[BLOCK]);
     assert!(!view.perspective());
     high(view.camera(), 29.7);
+}
+
+#[test]
+fn a_drag_moves_the_view_as_its_tool_has_it() {
+    // 29.7 mm in a pane 540 points high: 0.055 mm a point.
+    let mut view = placed();
+    let mut drag = |navigation, by| {
+        (
+            view.dragged(navigation, by, 540.0, &[BLOCK]),
+            view.camera().clone(),
+        )
+    };
+    // 40 right and 20 down, the block goes with it: from the front, right is x and up is z.
+    let (moved, panned) = drag(Navigation::Pan, [40.0, 20.0]);
+    assert!(moved);
+    let target = [17.8, 10.0, 6.1];
+    from(&panned, target, [0.0, -1.0, 0.0]);
+    high(&panned, 29.7);
+    // 90 left, half a degree a point: the eye 45° round to the right.
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let (moved, orbited) = drag(Navigation::Orbit, [-90.0, 0.0]);
+    assert!(moved);
+    from(&orbited, target, [s, -s, 0.0]);
+    high(&orbited, 29.7);
+    // 200 points up, twice as near, about the view's centre however far across the drag went;
+    // and 200 down, back. Across alone it's no zoom.
+    let (moved, zoomed) = drag(Navigation::Zoom, [70.0, -200.0]);
+    assert!(moved);
+    from(&zoomed, target, [s, -s, 0.0]);
+    high(&zoomed, 14.85);
+    let (moved, back) = drag(Navigation::Zoom, [0.0, 200.0]);
+    assert!(moved);
+    from(&back, target, [s, -s, 0.0]);
+    high(&back, 29.7);
+    assert_eq!(drag(Navigation::Zoom, [70.0, 0.0]), (false, back));
 }
 
 #[test]

@@ -38,18 +38,20 @@ use silico_core::kernel::Clients;
 use silico_core::recompute::Key;
 use silico_core::views::{NamedView, half_pixel_at, meshing_depth};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
+pub use silico_ui::navigate::Navigation;
 use silico_ui::navigate::{self, HOME};
+use silico_ui::navigation_bar::TOOLS;
 use silico_ui::transition::{Motion, Transition};
 pub use silico_ui::view_camera::ViewAsk;
 use silico_ui::view_camera::{ViewCamera, extent};
 use silico_ui::view_cube::{Offset, ViewCube};
-pub use silico_ui::words::CUBE_MENU;
+pub use silico_ui::words::{CUBE_MENU, DISPLAY_SETTINGS, SHADED_WITH_VISIBLE_EDGES};
 
 use crate::bar;
 use crate::icons::Icon;
 use crate::menu::{self, Checked};
 use crate::renderer::{Change, Element, FrameData, Picking, PixelRect, Present, Tint};
-use crate::shortcuts::Command;
+use crate::shortcuts::{self, Command};
 use crate::tab::Tab;
 use crate::theme;
 
@@ -413,16 +415,6 @@ struct Reading {
     asked: Asked,
     /// Asked for Home's view, fitted by the core, whose camera the tab then takes.
     named: bool,
-}
-
-/// What a drag in the viewport does, and the navigation bar's tool, which a left drag is
-/// while it's chosen (fusion.md, *ViewCube and Navigation Bar*). With no tool chosen, a
-/// left drag is the selection's (M5.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Navigation {
-    Orbit,
-    Pan,
-    Zoom,
 }
 
 /// A read refused for the moment: the read, when it may be asked again, and how many such
@@ -1320,19 +1312,12 @@ impl View {
         self.looking.project(perspective, &drawn);
     }
 
-    /// A drag of `delta` points, in a view `height` points high, as `navigation` takes it.
+    /// A drag of `delta` points, in a view `height` points high, as `navigation` takes it
+    /// ([`ViewCamera::dragged`]).
     fn navigated(&mut self, navigation: Navigation, delta: Vec2, height: f64) {
-        let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
-        let camera = match navigation {
-            Navigation::Orbit => navigate::orbit(self.camera(), dx, dy),
-            Navigation::Pan => navigate::pan(self.camera(), dx, dy, height),
-            // A drag up zooms in, about the view's centre.
-            Navigation::Zoom => {
-                self.zoom(-dy, [0.0, 0.0], height);
-                return;
-            }
-        };
-        self.moved(camera);
+        let drawn = self.drawn_boxes();
+        let by = [f64::from(delta.x), f64::from(delta.y)];
+        self.looking.dragged(navigation, by, height, &drawn);
     }
 
     /// The left button's events this frame that the pane doesn't take itself, for the tab of
@@ -2582,14 +2567,6 @@ fn cube_part(ui: &mut Ui, rect: Rect, label: &str) -> egui::Response {
     response.on_hover_text(label)
 }
 
-/// The display settings' name: its button's tooltip's title (app.js's `displayMenu`
-/// button), and what a screen reader finds the button and its menu by.
-pub const DISPLAY_SETTINGS: &str = "Display settings";
-
-/// The one visual style the renderer draws (the prototype's display menu's first, its
-/// others left out until the renderer draws them).
-pub const SHADED_WITH_VISIBLE_EDGES: &str = "Shaded with visible edges";
-
 /// What the ViewCube's menu asks: a view, or the projection.
 #[derive(Debug, Clone, Copy)]
 enum CubeAct {
@@ -2674,7 +2651,7 @@ fn display_menu(ui: &mut Ui, perspective: bool, grid: bool) -> Option<DisplayAct
         checked: Some(checked),
     };
     let lines = [
-        menu::Line::Head("Visual style"),
+        menu::Line::Head(silico_ui::words::VISUAL_STYLE),
         menu::Line::Item(
             item(None, SHADED_WITH_VISIBLE_EDGES, Checked::Choice(true)),
             DisplayAct::Style,
@@ -2864,28 +2841,6 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
     });
 }
 
-/// The navigation bar's tools, each the left drag's while it's chosen: what it does, its
-/// icon, its words (the prototype's `data-tip`), the registry's command whose keys its
-/// tooltip names (`data-tipk`), and its tooltip's line (`data-tipd`; Orbit's but for its
-/// last sentence, "Alt-drag also orbits in this prototype", which the app doesn't).
-const TOOLS: [(Navigation, Icon, &str, Command, Option<&str>); 3] = [
-    (
-        Navigation::Orbit,
-        Icon::Orbit,
-        "Orbit",
-        Command::Orbit,
-        Some("Or click here, then drag with the left button. Esc returns to Select."),
-    ),
-    (Navigation::Pan, Icon::Pan, "Pan", Command::Pan, None),
-    (
-        Navigation::Zoom,
-        Icon::Zoom,
-        "Zoom",
-        Command::Zoom,
-        Some("The wheel zooms toward the pointer"),
-    ),
-];
-
 /// Where the navigation bar is drawn in `viewport`: its margin above the canvas's bottom,
 /// about its middle.
 fn navigation_bar_rect(viewport: Rect) -> Rect {
@@ -2918,7 +2873,7 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
         |ui| {
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(egui::accesskit::Role::Toolbar);
-                node.set_label("Navigation bar");
+                node.set_label(silico_ui::words::NAVIGATION_BAR);
             });
             let corner = theme::NORMAL_CORNER_RADIUS;
             let painter = ui.painter();
@@ -2938,11 +2893,14 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
                 ui.spacing_mut().item_spacing = Vec2::new(theme::NAVIGATION_BAR_GAP, 0.0);
                 let ctx = ui.ctx().clone();
                 let style = bar::ButtonStyle::NAVIGATION_BAR;
-                for (tool, icon, word, command, said) in TOOLS {
-                    let on = view.tool == Some(tool);
-                    let button = bar::styled_button(ui, &[icon], None, word, true, Some(on), style);
-                    if bar::tooltip(button, word, command.shown(&ctx), said).clicked() {
-                        view.tool = (!on).then_some(tool);
+                for tool in TOOLS {
+                    let (navigation, word) = (tool.navigation, tool.word);
+                    let on = view.tool == Some(navigation);
+                    let icon = [tool.icon];
+                    let button = bar::styled_button(ui, &icon, None, word, true, Some(on), style);
+                    let gesture = Some(shortcuts::pointer(tool.gesture));
+                    if bar::tooltip(button, word, gesture, tool.does).clicked() {
+                        view.tool = (!on).then_some(navigation);
                     }
                 }
                 let word = Command::Fit.label();
@@ -2952,7 +2910,7 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
                 }
                 let word = Command::LookAt.label();
                 let look = bar::styled_button(ui, &[Icon::LookAt], None, word, true, None, style);
-                let said = Some("Square to the selected face");
+                let said = Some(silico_ui::words::LOOK_AT_ON_THE_BAR);
                 look_at = bar::tooltip(look, word, Command::LookAt.shown(&ctx), said).clicked();
                 bar::separator_of(
                     ui,

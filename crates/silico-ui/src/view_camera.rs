@@ -10,7 +10,7 @@ use silico_core::command::Problems;
 use silico_core::views::{self, NamedView};
 use silico_protocol::{Camera, Mesh, Projection};
 
-use crate::navigate::{self, Framing, HOME, NO_BOX};
+use crate::navigate::{self, Framing, HOME, NO_BOX, Navigation};
 use crate::transition::{Motion, Step, Transition};
 
 /// A view asked of a viewport. Each fits what the pane shows (its bodies and shown sketches)
@@ -245,6 +245,23 @@ impl ViewCamera {
             return false;
         }
         let camera = navigate::zoom(&self.camera, scroll, cursor, height);
+        self.moved(camera, drawn)
+    }
+
+    /// Moved by a drag of `dx` points rightward and `dy` down, in a view `height` points high, as
+    /// `navigation` takes it: a drag up zooms in, about the view's centre. Whether the view moved.
+    pub fn dragged(
+        &mut self,
+        navigation: Navigation,
+        [dx, dy]: [f64; 2],
+        height: f64,
+        drawn: &[[[f64; 3]; 2]],
+    ) -> bool {
+        let camera = match navigation {
+            Navigation::Orbit => navigate::orbit(&self.camera, dx, dy),
+            Navigation::Pan => navigate::pan(&self.camera, dx, dy, height),
+            Navigation::Zoom => return self.zoom(-dy, [0.0, 0.0], height, drawn),
+        };
         self.moved(camera, drawn)
     }
 

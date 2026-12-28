@@ -1,12 +1,19 @@
 //! The colours the app draws with: the values it shares with the egui app, `silico_ui::theme`'s
-//! (docs/design/gpui-port.md, section 5), re-exported here, GPUI's form of one ([`rgba`]), and
-//! the one value of the spike's own, [`VIEWPORT_BG`].
+//! (docs/design/gpui-port.md, section 5), re-exported here, GPUI's form of a colour ([`rgba`]) and
+//! of a shadow ([`shadow`]), and the one value of the spike's own, [`VIEWPORT_BG`].
 
 pub use silico_ui::theme::*;
 
 /// `colour` as GPUI's colour, its alpha kept, as `gpui::rgba` makes one from a hex value.
 pub fn rgba(colour: Rgba8) -> gpui::Rgba {
     gpui::rgba(u32::from_be_bytes(colour))
+}
+
+/// `shadow` as GPUI's shadow: its blur the deviation of GPUI's Gaussian, half CSS's radius.
+pub fn shadow(shadow: Shadow) -> gpui::BoxShadow {
+    let [right, down] = shadow.offset.map(|points| gpui::px(f32::from(points)));
+    gpui::BoxShadow::new(right, down, rgba(shadow.colour).into())
+        .blur_radius(gpui::px(f32::from(shadow.blur) / 2.0))
 }
 
 /// The viewport's background: the middle of the prototype's viewport gradient,
@@ -43,6 +50,17 @@ mod tests {
             [1.0, 0.0, 128.0 / 255.0, 0.0]
         );
         assert_eq!(rgba(PANEL_BG), gpui::rgb(0x0d0d0d));
+    }
+
+    #[test]
+    fn a_shadow_is_gpuis_with_half_csss_blur() {
+        // The prototype's `0 4px 14px rgba(0,0,0,.5)`. CSS's Gaussian deviates by half its
+        // radius; GPUI's by its `blur_radius`.
+        let cast = shadow(NAVIGATION_BAR_SHADOW);
+        assert_eq!(cast.offset, gpui::point(gpui::px(0.0), gpui::px(4.0)));
+        assert_eq!(cast.blur_radius, gpui::px(7.0));
+        assert_eq!(cast.spread_radius, gpui::px(0.0));
+        assert_eq!(cast.color, gpui::rgba(0x0000_0080).into());
     }
 
     #[test]

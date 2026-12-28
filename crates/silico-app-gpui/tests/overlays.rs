@@ -1,7 +1,7 @@
-//! What's painted over the viewport, the ViewCube and the triad, read back from a picture GPUI's
-//! own renderer makes of it on lavapipe, with no window: Linux's alone, as the text system the
-//! app's other tests write in is. The shell itself is drawn once, its view turning; the rest is
-//! drawn on a canvas of the test's own.
+//! What's painted over the viewport, the ViewCube, the triad, and the navigation bar, read back
+//! from a picture GPUI's own renderer makes of it on lavapipe, with no window: Linux's alone, as
+//! the text system the app's other tests write in is. The shell itself is drawn twice, its view
+//! turning and its bar in use; the rest is drawn on a canvas of the test's own.
 //!
 //! That canvas is 400 × 300 points, 40 in from the picture's left and 30 from its top, two pixels
 //! to a point. By hand, from the prototype's numbers: the cube's middle is 16 + 92 / 2 in from the
@@ -17,12 +17,15 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Context, FontWeight, HeadlessAppContext, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, canvas, div, px, rgb, size,
+    AnyWindowHandle, AppContext as _, Context, Entity, FontWeight, HeadlessAppContext, IntoElement,
+    MouseMoveEvent, ParentElement as _, PlatformInput, Render, Styled as _, Window, canvas, div,
+    point, px, rgb, size,
 };
 use silico_app_gpui::{Adapter, Shell, Start, UI_FONT, actions, overlays};
+use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_protocol::{Camera, Projection};
+use silico_ui::navigate::Navigation;
 use silico_ui::view_camera::ViewAsk;
 
 mod common;
@@ -162,9 +165,11 @@ fn picture_of(
     })
 }
 
-/// The shell on the block, seen from the top, and then asked for the front: its last frame drawn
-/// `after` that.
-fn turning(cx: &mut HeadlessAppContext, dir: &Path, after: Duration) -> AnyWindowHandle {
+/// The shell on the block, seen from the top.
+fn on_the_block(
+    cx: &mut HeadlessAppContext,
+    dir: &Path,
+) -> (AnyWindowHandle, Entity<Shell<impl Clients + use<>>>) {
     cx.allow_parking();
     cx.update(gpui_core::init);
     let path = dir.join("block.silico");
@@ -201,12 +206,18 @@ fn turning(cx: &mut HeadlessAppContext, dir: &Path, after: Duration) -> AnyWindo
         assert!(started.elapsed() < Duration::from_secs(30), "no block");
         std::thread::sleep(Duration::from_millis(5));
     }
+    (window.into(), shell)
+}
+
+/// It asked for the front: its last frame drawn `after` that.
+fn turning(cx: &mut HeadlessAppContext, dir: &Path, after: Duration) -> AnyWindowHandle {
+    let (window, shell) = on_the_block(cx, dir);
     cx.update(|cx| shell.update(cx, |s, cx| s.look(ViewAsk::Named(NamedView::Front), cx)));
     cx.run_until_parked();
     cx.advance_clock(after);
     cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
     cx.run_until_parked();
-    window.into()
+    window
 }
 
 /// Orthographic, from `toward` onto the origin, `up` up.
@@ -415,4 +426,100 @@ fn the_shell_paints_the_cube_and_the_triad_by_the_camera_it_draws_the_model_with
     let [[_, top], _] = picture.extent(up, |[_, _, blue]| blue > 0x80);
     // A round end a point past it.
     assert!((top - (526.0 - 18.385 - 1.0)).abs() <= 0.75, "{top}");
+}
+
+#[test]
+fn the_shell_paints_the_nav_bar_in_the_prototypes_colours() {
+    let name = "the_shell_paints_the_nav_bar_in_the_prototypes_colours";
+    // Orbit chosen, and the pointer on Pan till its tooltip is shown.
+    let Some(picture) = picture_of(name, SHELL, |cx, dir| {
+        let (window, shell) = on_the_block(cx, dir);
+        cx.update(|cx| shell.update(cx, |s, cx| s.choose(Navigation::Orbit, cx)));
+        cx.run_until_parked();
+        let over = PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(595.5), px(542.0)),
+            ..Default::default()
+        });
+        cx.update_window(window, |_, window, cx| window.dispatch_event(over, cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.advance_clock(Duration::from_millis(550));
+        cx.run_until_parked();
+        window
+    }) else {
+        return;
+    };
+    // The bar from (551.5, 526) to (744.5, 558), and its items' places, as tests/shell.rs has
+    // them by hand: its border, its fill in its padding, and its separator, from 535 to 549.
+    is(picture.at(551.75, 542.25), 0x272626, 1);
+    is(picture.at(553.75, 542.25), 0x212121, 1);
+    is(picture.at(693.75, 542.25), 0x272626, 1);
+    is(picture.at(693.75, 533.25), 0x212121, 1);
+    // Each button's fill, clear of its icon, and its icon's strongest pixel, in its middle 14: on,
+    // hovered, and neither.
+    for (left, fill, strongest) in [
+        (555.5, 0x272626, 0xffffff),
+        (582.5, 0x2c2b2b, 0xffffff),
+        (609.5, 0x212121, 0xcfcfcf),
+        (636.5, 0x212121, 0xcfcfcf),
+        (663.5, 0x212121, 0xcfcfcf),
+    ] {
+        is(picture.at(left + 2.75, 533.25), fill, 1);
+        let icon = (0..28 * 28).map(|k| {
+            let [across, down] = [k % 28, k / 28].map(|k| k as f32 / 2.0 + 0.25);
+            picture.at(left + 6.0 + across, 535.0 + down)
+        });
+        is(icon.max().unwrap(), strongest, 2);
+    }
+    // Fit's icon has a corner's stroke at (3, 5) of its 20, 14 points across, and nothing at
+    // (10, 5), where Look At's arrow is, which has nothing at Fit's.
+    for (left, stroke, nothing) in [(642.5, 3.0, 10.0), (669.5, 10.0, 3.0)] {
+        let at = |x: f32| picture.at(left + 0.7 * x + 0.1, 538.75);
+        is(at(stroke), 0xcfcfcf, 2);
+        is(at(nothing), 0x212121, 1);
+    }
+    // Under each, its shadow, by its Gaussian: how much of the shadow is at a point, of what's
+    // clear of it at another. The bar's, half black, from 530 to 562, deviates by 7: at 559.25,
+    // clear of the tooltip, 0.3929 of that inside it, 0.6528; and at 569.25, 1.0357 of it out,
+    // 0.1502. The tooltip's is black at 60%, from 567 to 597, and deviates by 9: at 593.25, 0.4167
+    // inside and 2.9167 from its top, 0.6598; and at 603.25, 0.6944 out, 0.2437.
+    for (at, clear, of_it, black) in [
+        ([578.25, 559.25], [450.25, 540.25], 0.6528, 128.0 / 255.0),
+        ([578.25, 569.25], [450.25, 540.25], 0.1502, 128.0 / 255.0),
+        ([680.25, 593.25], [1000.25, 593.25], 0.6598, 0.6),
+        ([680.25, 603.25], [1000.25, 603.25], 0.2437, 0.6),
+    ] {
+        let clear = picture.at(clear[0], clear[1]).map(f64::from);
+        for (found, clear) in picture.at(at[0], at[1]).iter().zip(clear) {
+            let wanted = clear * (1.0 - of_it * black);
+            assert!(
+                (f64::from(*found) - wanted).abs() <= 1.0,
+                "{found} against {wanted} at {at:?}"
+            );
+        }
+    }
+    // The tooltip, 1 past the pointer and 18 under that, its caps under its border and its padding,
+    // 1 and 6, from 568 to 584: a border of 1, its fill, and a border of 2 at its foot, across
+    // Middle-drag's cap, and its words' strongest pixel.
+    for (y, colour) in [
+        (568.25, 0x525151),
+        (569.25, 0x272626),
+        (581.75, 0x272626),
+        (582.25, 0x525151),
+        (583.75, 0x525151),
+    ] {
+        is(picture.at(680.25, y), colour, 1);
+    }
+    let words = (0..80 * 24).map(|k| {
+        let [across, down] = [k % 80, k / 80].map(|k| k as f32 / 2.0 + 0.25);
+        picture.at(660.0 + across, 570.0 + down)
+    });
+    is(words.max().unwrap(), 0xe0dfdf, 2);
+    // Those are over that border, which the drop of the g comes down to: 2.2 under its baseline,
+    // at 580.8.
+    let foot = |[x, y]: [f32; 2]| {
+        ((606.0..720.0).contains(&x) && (582.0..583.0).contains(&y)).then_some([x, y])
+    };
+    let words = picture.extent(foot, |pixel| pixel.iter().all(|&channel| channel >= 0xa0));
+    assert!(words[0][0] < words[1][0], "the border cuts the g off");
 }

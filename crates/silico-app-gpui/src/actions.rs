@@ -1,14 +1,16 @@
 //! The File menu's commands, the View menu's (Fit, Home, the named views, and Look At), and Quit,
 //! each an action the menu bar and the keys run through the same code: on the shell itself,
-//! wherever the keyboard is, since the window has one.
+//! wherever the keyboard is, since the window has one. And Escape's, back to selecting from the
+//! navigation bar's tool, by its key alone.
 
 use gpui::{
-    Action, App, Context, Entity, KeyBinding, Keymap, Keystroke, Menu, MenuItem, WeakEntity,
+    Action, App, Context, Entity, KeyBinding, Keymap, Menu, MenuItem, Modifiers, WeakEntity,
     Window, actions,
 };
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_ui::navigate::ISOMETRIC;
+use silico_ui::navigation_bar::Gesture;
 use silico_ui::view_camera::ViewAsk;
 use silico_ui::words::{self, view_words};
 
@@ -50,7 +52,9 @@ actions!(
         /// The view from the top, front, and right.
         Isometric,
         /// The view square to the flat face selected.
-        LookAt
+        LookAt,
+        /// Lets go of the navigation bar's tool: a primary drag selects again.
+        Select
     ]
 );
 
@@ -66,7 +70,7 @@ macro_rules! keys {
 }
 
 /// The app's keys, the egui app's: Cmd on macOS, Ctrl elsewhere.
-pub(crate) fn keys() -> [KeyBinding; 16] {
+pub(crate) fn keys() -> [KeyBinding; 17] {
     [
         KeyBinding::new(keys!("n"), New, None),
         KeyBinding::new(keys!("o"), Open, None),
@@ -84,6 +88,9 @@ pub(crate) fn keys() -> [KeyBinding; 16] {
         KeyBinding::new(keys!("6"), Bottom, None),
         KeyBinding::new(keys!("7"), Isometric, None),
         KeyBinding::new(keys!("8"), LookAt, None),
+        // Before a menu's or a dialog's own Escape, since it's for any context: given on where
+        // there's no menu to close and no tool to let go (`install`).
+        KeyBinding::new("escape", Select, None),
     ]
 }
 
@@ -101,37 +108,48 @@ pub(crate) fn action_of(view: NamedView) -> Option<Box<dyn Action>> {
     })
 }
 
-/// The key bound to `action` in `keymap`, as a menu or a tooltip shows it; none for one bound to
-/// none.
+/// The key bound to `action` in `keymap`, as a menu shows it, its caps as one text: `Ctrl+Shift+S`,
+/// and on macOS `⌘⇧S`; none for one bound to none.
 pub(crate) fn key_of(action: &dyn Action, keymap: &Keymap) -> Option<String> {
+    let between = if cfg!(target_os = "macos") { "" } else { "+" };
+    Some(caps_of(action, keymap)?.join(between))
+}
+
+/// The caps of the key bound to `action` in `keymap`, as a tooltip shows it; none for one bound to
+/// none.
+pub(crate) fn caps_of(action: &dyn Action, keymap: &Keymap) -> Option<Vec<String>> {
     let binding = keymap.bindings_for_action(action).next_back()?;
     let [key] = binding.keystrokes() else {
         return None;
     };
-    Some(shown(key.inner()))
+    let key = key.inner();
+    Some(caps(key.modifiers, words::capitalised(&key.key)))
 }
 
-/// `key` as the egui app shows it: `Ctrl+Shift+S`, and on macOS `⌘⇧S`.
-fn shown(key: &Keystroke) -> String {
-    let held = key.modifiers;
-    let modifiers = [
-        (held.control, "Ctrl+", "⌃"),
-        (held.platform, "Super+", "⌘"),
-        (held.alt, "Alt+", "⌥"),
-        (held.shift, "Shift+", "⇧"),
-    ];
-    let mut shown = String::new();
-    for (_, elsewhere, mac) in modifiers.into_iter().filter(|(held, ..)| *held) {
-        shown.push_str(if cfg!(target_os = "macos") {
-            mac
-        } else {
-            elsewhere
-        });
-    }
-    let mut name = key.key.chars();
-    shown.extend(name.next().into_iter().flat_map(char::to_uppercase));
-    shown.push_str(name.as_str());
-    shown
+/// `gesture`'s caps, as a tooltip shows them: as a key's are.
+pub(crate) fn gesture_caps(gesture: Gesture) -> Vec<String> {
+    let held = Modifiers {
+        shift: gesture.shift,
+        ..Modifiers::default()
+    };
+    caps(held, gesture.pointer.to_owned())
+}
+
+/// The caps of `last`, a key or a gesture, with `held` held, as the egui app names them: one for
+/// each key held, then its own.
+fn caps(held: Modifiers, last: String) -> Vec<String> {
+    let mac = cfg!(target_os = "macos");
+    [
+        (held.control, "Ctrl", "⌃"),
+        (held.platform, "Super", "⌘"),
+        (held.alt, "Alt", "⌥"),
+        (held.shift, "Shift", "⇧"),
+    ]
+    .into_iter()
+    .filter(|(held, ..)| *held)
+    .map(|(_, elsewhere, on_mac)| if mac { on_mac } else { elsewhere }.to_owned())
+    .chain([last])
+    .collect()
 }
 
 /// The keys, the menu bar, and what each action does to `shell`. And `window`, asked to close,
@@ -210,6 +228,12 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &mut Wind
     named::<P, Bottom>(&shell, cx, NamedView::Bottom);
     named::<P, Isometric>(&shell, cx, ISOMETRIC);
     on_view(&shell, cx, |_: &LookAt, shell, cx| shell.look_at(cx));
+    cx.on_action(move |_: &Select, cx| {
+        let taken = shell.update(cx, |shell, cx| shell.escape(cx));
+        if !taken.unwrap_or(false) {
+            cx.propagate();
+        }
+    });
 }
 
 /// Action `A` asks the view for the named `view`.
@@ -252,6 +276,8 @@ fn on<P: Clients + 'static, A: Action>(
 
 #[cfg(test)]
 mod tests {
+    use silico_ui::navigation_bar::{ORBIT, PAN, ZOOM};
+
     use super::*;
 
     #[test]
@@ -281,6 +307,22 @@ mod tests {
             assert_eq!(key(&*action), Some(format!("{held}{digit}")), "{view:?}");
         }
         assert!(action_of(NamedView::TopFront).is_none());
+        // A tooltip's caps, one for each key, and a gesture's.
+        let shift = if cfg!(target_os = "macos") {
+            "⇧"
+        } else {
+            "Shift"
+        };
+        let on_cap = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
+        };
+        assert_eq!(caps_of(&SaveAs, &keymap).unwrap(), [on_cap, shift, "S"]);
+        assert_eq!(caps_of(&Revert, &keymap), None);
+        assert_eq!(gesture_caps(ORBIT.gesture), [shift, "Middle-drag"]);
+        assert_eq!(gesture_caps(PAN.gesture), ["Middle-drag"]);
+        assert_eq!(gesture_caps(ZOOM.gesture), ["Wheel"]);
         // The last bound to it is the one shown.
         let mut again = Keymap::new(keys().into());
         again.add_bindings([KeyBinding::new("alt-f7", Fit, None)]);

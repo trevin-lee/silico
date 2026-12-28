@@ -26,6 +26,7 @@ use silico_core::kernel::{Clients, Op};
 use silico_core::views::NamedView;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Camera, Projection, Reply, Surface};
+use silico_ui::navigate::Navigation;
 use silico_ui::pane_widths::{KeptLayout, Widths};
 use tracing_subscriber::layer::{Layer, SubscriberExt as _};
 
@@ -473,7 +474,7 @@ fn a_move_an_element_over_the_viewport_keeps_doesnt_turn_it_and_a_release_there_
             };
             let at = |dx: f32, dy: f32| point(px(right + dx), px(y + dy));
             // A primary drag orbits, with Orbit on.
-            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.choose(Navigation::Orbit, cx)));
             step(vcx, &shell);
             let before = camera(vcx);
             vcx.simulate_mouse_down(at(100.0, 50.0), MouseButton::Left, Modifiers::none());
@@ -809,10 +810,7 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             let moved = vcx.update(|_, cx| {
                 shell.update(cx, |s, _| {
                     let viewport = s.viewport_mut();
-                    assert!(
-                        viewport
-                            .navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) })
-                    );
+                    assert!(viewport.dragged(Navigation::Orbit, [30.0, 10.0], 540.0));
                     viewport.camera().cloned()
                 })
             });
@@ -1600,6 +1598,12 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
                 read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
                 Some(picked)
             );
+            // The nav bar's button does as the key.
+            command(vcx, "5");
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), top);
+            press(vcx, &shell, "nav-Look At");
+            looks(&camera(vcx, &shell), NORMAL, Z, 1.1 * 29.7);
             // A click clear of the block, level with the nav bar but well to its left, selects
             // nothing, which is said with nothing else asking for a frame, and there's nothing to
             // look at again.
@@ -2023,7 +2027,7 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
             // Over the cube, where a part of it is and where none is, its buttons, and its menu,
             // on a head in it, nothing's hovered; nor does the wheel zoom, nor, with the nav bar's
             // Orbit on, a drag from there orbit, but from the cube; nor is anything picked.
-            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.choose(Navigation::Orbit, cx)));
             let still = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
                 hover(vcx, beside);
                 assert!(hovered(vcx));
@@ -2068,7 +2072,7 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
             still_dragged(vcx, head);
             assert!(read(vcx, &shell, |s, _| s.menu_open()));
             vcx.simulate_keystrokes("escape");
-            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.choose(Navigation::Orbit, cx)));
             step(vcx, &shell);
 
             // Dragged from its middle 90 points left, over the view, the first 2 of them no drag
@@ -2284,6 +2288,9 @@ fn the_cubes_menu_gives_its_views_and_the_projection_by_the_pointer_and_the_keyb
             assert!(!open(vcx));
             assert_eq!(focused(vcx).as_deref(), Some("View cube options"));
             enter(vcx);
+            // A right click on the arrow leaves it in the menu.
+            let arrow = vcx.debug_bounds("view-cube-options").unwrap().center();
+            right_click(vcx, &shell, arrow);
             vcx.simulate_keystrokes("down down down");
             enter(vcx);
             step(vcx, &shell);
@@ -2426,6 +2433,531 @@ fn what_is_over_the_view_says_what_it_is_and_the_label_names_the_view_once_its_t
                     assert_eq!(drawn(vcx, tip).is_some(), shown, "{tip}");
                 }
             }
+            close(cx, shell);
+        },
+    );
+}
+
+// ---- The navigation bar ----
+//
+// By hand, in the canvas from (248, 30) to (1048, 570): the bar is 193 points wide and 32 high,
+// about the canvas's middle and 12 over its foot, so from (551.5, 526). Inside its border, 1, and
+// its padding, 3, are its seven items, 1 apart: five buttons 26 wide; the separator, 1 with 3 at
+// each side; and Display settings', 42: two icons of 14, 4 between them, and 5 at each side.
+
+/// Which of the bar's tools says it's chosen, each of the others saying it isn't.
+fn chosen(vcx: &mut VisualTestContext) -> Vec<&'static str> {
+    let mut tools = vec!["Orbit", "Pan", "Zoom"];
+    tools.retain(
+        |tool| match node(vcx, "Button", tool).unwrap()["aria"]["toggled"].as_str() {
+            Some("True") => true,
+            Some("False") => false,
+            said => panic!("{tool} says {said:?}"),
+        },
+    );
+    tools
+}
+
+/// `button` pressed over the window at `from` with `held` held, moved by `by` in two moves, and
+/// let go there: the view then.
+fn drag<P: Clients + 'static>(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Shell<P>>,
+    (button, held): (MouseButton, Modifiers),
+    from: gpui::Point<gpui::Pixels>,
+    by: [f32; 2],
+) -> Camera {
+    let to = from + spot(by);
+    vcx.simulate_mouse_down(from, button, held);
+    vcx.simulate_mouse_move(from + spot(by.map(|points| points / 2.0)), button, held);
+    vcx.simulate_mouse_move(to, button, held);
+    vcx.simulate_mouse_up(to, button, held);
+    rest(vcx, shell);
+    camera(vcx, shell)
+}
+
+/// `button` alone, as [`drag`] takes it.
+fn alone(button: MouseButton) -> (MouseButton, Modifiers) {
+    (button, Modifiers::none())
+}
+
+/// A right click at `at`, in the window's points.
+fn right_click<P: Clients + 'static>(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Shell<P>>,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    step(vcx, shell);
+}
+
+/// `camera` onto `target`, `up` up the image, `high` mm high.
+#[track_caller]
+fn stands(camera: &Camera, target: [f64; 3], up: [f64; 3], high: f64) {
+    let Projection::Orthographic { view_height } = camera.projection else {
+        panic!("{camera:?} isn't orthographic")
+    };
+    let found = [camera.target, camera.up, [view_height, 0.0, 0.0]];
+    let wanted = [target, up, [high, 0.0, 0.0]];
+    let mut pairs = found.as_flattened().iter().zip(wanted.as_flattened());
+    assert!(
+        pairs.all(|(a, b)| (a - b).abs() < 1e-9),
+        "{found:?} against {wanted:?}"
+    );
+}
+
+/// Whether anything's selected, once the window rests.
+fn picked<P: Clients + 'static>(vcx: &mut VisualTestContext, shell: &Entity<Shell<P>>) -> bool {
+    rest(vcx, shell);
+    read(vcx, shell, |s, _| s.viewport().selected().is_some())
+}
+
+#[test]
+fn the_nav_bar_is_laid_out_as_the_prototypes_and_says_what_each_button_is() {
+    on_lavapipe(
+        "the_nav_bar_is_laid_out_as_the_prototypes_and_says_what_each_button_is",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            rest(vcx, &shell);
+            is_drawn_at(vcx, "viewport-nav", [551.5, 526.0, 193.0, 32.0]);
+            for (button, left, width) in [
+                ("nav-Orbit", 555.5, 26.0),
+                ("nav-Pan", 582.5, 26.0),
+                ("nav-Zoom", 609.5, 26.0),
+                ("nav-Fit", 636.5, 26.0),
+                ("nav-Look At", 663.5, 26.0),
+                ("nav-Display settings", 698.5, 42.0),
+            ] {
+                is_drawn_at(vcx, button, [left, 530.0, width, 24.0]);
+            }
+            assert!(node(vcx, "Toolbar", "Navigation bar").is_some());
+            let buttons = ["Orbit", "Pan", "Zoom", "Fit", "Look At", "Display settings"];
+            assert_eq!(labels_in(vcx, "Toolbar"), buttons);
+            assert!(chosen(vcx).is_empty());
+
+            // Each with its tooltip, once the pointer has rested there half a second: the caps of
+            // its gesture or of its key, 2 apart, each 16 high and no narrower, and a second line
+            // on those that want one, the prototype's words, 2 under the first, as high.
+            let (shift, held) = if cfg!(target_os = "macos") {
+                ("cap-⇧", "cap-⌘")
+            } else {
+                ("cap-Shift", "cap-Ctrl")
+            };
+            let orbit = "Or click here, then drag with the left button. Esc returns to Select.";
+            let zoom = "The wheel zooms toward the pointer";
+            let look_at = "Square to the selected face";
+            let display = "Visual style, camera";
+            for (button, tip, caps, does) in [
+                (
+                    "nav-Orbit",
+                    "tip-Orbit",
+                    vec![shift, "cap-Middle-drag"],
+                    Some(orbit),
+                ),
+                ("nav-Pan", "tip-Pan", vec!["cap-Middle-drag"], None),
+                ("nav-Zoom", "tip-Zoom", vec!["cap-Wheel"], Some(zoom)),
+                ("nav-Fit", "tip-Fit", vec!["cap-F6"], None),
+                (
+                    "nav-Look At",
+                    "tip-Look At",
+                    vec![held, "cap-8"],
+                    Some(look_at),
+                ),
+                (
+                    "nav-Display settings",
+                    "tip-Display settings",
+                    vec![],
+                    Some(display),
+                ),
+            ] {
+                let at = vcx.debug_bounds(button).unwrap().center();
+                vcx.simulate_mouse_move(at, None, Modifiers::none());
+                for (ms, shown) in [(400, false), (150, true)] {
+                    vcx.executor().advance_clock(Duration::from_millis(ms));
+                    vcx.run_until_parked();
+                    assert_eq!(drawn(vcx, tip).is_some(), shown, "{tip}");
+                }
+                // Its border, 1, and its padding, 6, over and under its lines of 16.
+                let [.., high] = drawn(vcx, tip).unwrap();
+                assert_eq!(high, if does.is_some() { 48.0 } else { 30.0 }, "{tip}");
+                if let Some(does) = does {
+                    assert!(drawn(vcx, does).is_some(), "{does}");
+                }
+                let all = [
+                    shift,
+                    held,
+                    "cap-Middle-drag",
+                    "cap-Wheel",
+                    "cap-F6",
+                    "cap-8",
+                ];
+                let shown = all.into_iter().filter(|&cap| drawn(vcx, cap).is_some());
+                assert_eq!(shown.count(), caps.len(), "{tip}");
+                let caps: Vec<_> = caps.iter().map(|&cap| drawn(vcx, cap).unwrap()).collect();
+                assert!(
+                    caps.iter()
+                        .all(|&[_, _, wide, high]| wide >= 16.0 && high == 16.0)
+                );
+                for two in caps.windows(2) {
+                    let between = two[1][0] - (two[0][0] + two[0][2]);
+                    assert!((between - 2.0).abs() <= 0.5, "{tip}: {between}");
+                }
+            }
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_tool_of_the_nav_bars_is_a_primary_drags_in_its_document_till_its_let_go() {
+    on_lavapipe(
+        "a_tool_of_the_nav_bars_is_a_primary_drags_in_its_document_till_its_let_go",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let primary = |vcx: &mut VisualTestContext, by: [f32; 2]| {
+                drag(vcx, &shell, alone(MouseButton::Left), centre(), by)
+            };
+            let top = camera(vcx, &shell);
+            assert_eq!(primary(vcx, [80.0, -40.0]), top);
+
+            // At 0.055 mm a point, the block goes 4.4 mm right and 2.2 up with the pointer.
+            press(vcx, &shell, "nav-Pan");
+            assert_eq!(chosen(vcx), ["Pan"]);
+            stands(&primary(vcx, [80.0, -40.0]), [15.6, 7.8, 5.0], Y, 29.7);
+            // Zoom's in its place: 200 points up is twice as near, about the view's centre, and
+            // 200 down is back.
+            press(vcx, &shell, "nav-Zoom");
+            assert_eq!(chosen(vcx), ["Zoom"]);
+            stands(&primary(vcx, [60.0, -200.0]), [15.6, 7.8, 5.0], Y, 14.85);
+            stands(&primary(vcx, [0.0, 200.0]), [15.6, 7.8, 5.0], Y, 29.7);
+            // Orbit's, by the keyboard: 90 left is an eighth of a turn about z.
+            tab_to(vcx, "Orbit");
+            enter(vcx);
+            assert_eq!(chosen(vcx), ["Orbit"]);
+            assert_eq!(focused(vcx).as_deref(), Some("Orbit"));
+            let r = 0.5f64.sqrt();
+            let orbited = primary(vcx, [-90.0, 0.0]);
+            stands(&orbited, [15.6, 7.8, 5.0], [-r, r, 0.0], 29.7);
+            // The middle button's drags are what they were: with Shift an orbit, here back; and a
+            // pan, back over the block's middle.
+            let middle = MouseButton::Middle;
+            let back = drag(
+                vcx,
+                &shell,
+                (middle, Modifiers::shift()),
+                centre(),
+                [90.0, 0.0],
+            );
+            stands(&back, [15.6, 7.8, 5.0], Y, 29.7);
+            let back = drag(vcx, &shell, alone(middle), centre(), [-80.0, 40.0]);
+            stands(&back, [20.0, 10.0, 5.0], Y, 29.7);
+            assert_eq!(chosen(vcx), ["Orbit"]);
+
+            // A press that doesn't move selects nothing with a tool chosen. Let go, by its button
+            // again, a primary press selects, and its drag is nothing.
+            command(vcx, "5");
+            rest(vcx, &shell);
+            let top = camera(vcx, &shell);
+            looks(&top, Z, Y, 29.7);
+            let on_the_block = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(on_the_block, Modifiers::none());
+            assert!(!picked(vcx, &shell));
+            tab_to(vcx, "Orbit");
+            enter(vcx);
+            assert!(chosen(vcx).is_empty());
+            assert_eq!(primary(vcx, [80.0, -40.0]), top);
+            vcx.simulate_click(on_the_block, Modifiers::none());
+            assert!(picked(vcx, &shell));
+
+            // Each document has its own.
+            press(vcx, &shell, "nav-Pan");
+            let block = read(vcx, &shell, |s, _| s.session().copied());
+            command(vcx, "n");
+            until(vcx, &shell, "the empty part is read", |s, _| {
+                s.session().copied() != block && s.viewport().camera().is_some()
+            });
+            assert!(chosen(vcx).is_empty());
+            press(vcx, &shell, "nav-Zoom");
+            press(vcx, &shell, "document-s1");
+            assert_eq!(chosen(vcx), ["Pan"]);
+            press(vcx, &shell, "document-s2");
+            assert_eq!(chosen(vcx), ["Zoom"]);
+            command(vcx, "w");
+            until(vcx, &shell, "the block is shown", |s, _| {
+                s.session().copied() == block
+            });
+            assert_eq!(chosen(vcx), ["Pan"]);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn escape_lets_go_of_the_nav_bars_tool_after_a_menu_and_a_question() {
+    on_lavapipe(
+        "escape_lets_go_of_the_nav_bars_tool_after_a_menu_and_a_question",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            let escape = |vcx: &mut VisualTestContext| {
+                vcx.simulate_keystrokes("escape");
+                step(vcx, &shell);
+            };
+            // The menu's first, then the tool's; and with neither, nothing.
+            press(vcx, &shell, "nav-Orbit");
+            right_click(vcx, &shell, centre());
+            assert!(read(vcx, &shell, |s, _| s.menu_open()));
+            escape(vcx);
+            assert!(!read(vcx, &shell, |s, _| s.menu_open()));
+            assert_eq!(chosen(vcx), ["Orbit"]);
+            // So it is where Tab has taken the keyboard out of the menu, which leaves it open.
+            press(vcx, &shell, "nav-Display settings");
+            vcx.simulate_keystrokes("tab");
+            let gone_to = focused(vcx).unwrap();
+            assert_ne!(gone_to, "Display settings");
+            assert!(read(vcx, &shell, |s, _| s.menu_open()));
+            escape(vcx);
+            assert!(!read(vcx, &shell, |s, _| s.menu_open()));
+            assert_eq!(focused(vcx), Some(gone_to));
+            assert_eq!(chosen(vcx), ["Orbit"]);
+            escape(vcx);
+            assert!(chosen(vcx).is_empty());
+            escape(vcx);
+            assert!(chosen(vcx).is_empty());
+
+            // In the middle of a drag, the rest of it moves nothing, and its end is no click.
+            press(vcx, &shell, "nav-Pan");
+            let to = |x: f32| centre() + point(px(x), px(0.0));
+            vcx.simulate_mouse_down(to(0.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(to(-40.0), MouseButton::Left, Modifiers::none());
+            let panned = camera(vcx, &shell);
+            stands(&panned, [22.2, 10.0, 5.0], Y, 29.7);
+            escape(vcx);
+            vcx.simulate_mouse_move(to(-120.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(to(-120.0), MouseButton::Left, Modifiers::none());
+            assert!(!picked(vcx, &shell));
+            assert_eq!(camera(vcx, &shell), panned);
+            vcx.simulate_click(to(-240.0), Modifiers::none());
+            assert!(picked(vcx, &shell));
+
+            // The question's first too; and it ends the drag that's held as it's asked.
+            press(vcx, &shell, "nav-Zoom");
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            edit(&sessions, &id, 41);
+            step(vcx, &shell);
+            let up = |y: f32| centre() - point(px(0.0), px(y));
+            vcx.simulate_mouse_down(up(0.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(up(40.0), MouseButton::Left, Modifiers::none());
+            let zoomed = camera(vcx, &shell);
+            assert_ne!(zoomed, panned);
+            command(vcx, "w");
+            step(vcx, &shell);
+            assert!(drawn(vcx, "asking-cancel").is_some());
+            vcx.simulate_mouse_move(up(80.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(up(80.0), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), zoomed);
+            escape(vcx);
+            assert_eq!(drawn(vcx, "asking-cancel"), None);
+            assert_eq!(chosen(vcx), ["Zoom"]);
+            escape(vcx);
+            assert!(chosen(vcx).is_empty());
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn display_settings_opens_over_its_button_and_gives_the_projection() {
+    on_lavapipe(
+        "display_settings_opens_over_its_button_and_gives_the_projection",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let open = |vcx: &mut VisualTestContext| {
+                let button = node(vcx, "Button", "Display settings").unwrap();
+                let open = read(vcx, &shell, |s, _| s.menu_open());
+                assert_eq!(button["aria"]["expanded"].as_bool(), Some(open));
+                open
+            };
+            let items = ["Shaded with visible edges", "Orthographic", "Perspective"];
+            let checked = |vcx: &mut VisualTestContext| {
+                items.map(|item| {
+                    node(vcx, "MenuItemCheckBox", item).unwrap()["aria"]["toggled"] == "True"
+                })
+            };
+            assert!(!open(vcx));
+            press(vcx, &shell, "nav-Display settings");
+            assert!(open(vcx));
+            // From the button's left, to the point, and 4 over it.
+            let place = |vcx: &mut VisualTestContext| {
+                let [left, top, _, height] = drawn(vcx, "gpui-core-popover").unwrap();
+                [left, top + height]
+            };
+            assert_eq!(place(vcx), [699.0, 526.0]);
+            assert!(node(vcx, "Group", "Display settings").is_some());
+            assert_eq!(labels_in(vcx, "Menu"), items);
+            assert!(drawn(vcx, "menu-heading-VISUAL STYLE").is_some());
+            assert!(drawn(vcx, "menu-heading-CAMERA").is_some());
+            assert_eq!(checked(vcx), [true, true, false]);
+            // It goes with the button in a window resized at once, by the frames the window asks
+            // for alone: 60 less down; then 100 less across, half of it left of the bar's middle.
+            for (wide, high, at) in [
+                (1344.0, 574.0, [699.0, 466.0]),
+                (1244.0, 634.0, [649.0, 526.0]),
+                (1344.0, 634.0, [699.0, 526.0]),
+            ] {
+                vcx.simulate_resize(size(px(wide), px(high)));
+                rest(vcx, &shell);
+                assert_eq!(place(vcx), at, "{wide} by {high}");
+            }
+            // And as the browser is collapsed, by the keyboard, which leaves the menu open: from
+            // 248 wide to its strip's 28, so half of that to the left.
+            tab_to(vcx, "Collapse browser");
+            enter(vcx);
+            rest(vcx, &shell);
+            assert_eq!(place(vcx), [589.0, 526.0]);
+            // The button again closes it; and so do Escape, a press on another pane, and one on
+            // another of the bar's buttons, whose click is its own.
+            press(vcx, &shell, "nav-Display settings");
+            assert!(!open(vcx));
+            for closed in ["escape", "properties", "nav-Orbit"] {
+                press(vcx, &shell, "nav-Display settings");
+                assert!(open(vcx));
+                match closed {
+                    "escape" => vcx.simulate_keystrokes("escape"),
+                    "properties" => vcx.simulate_click(spot([1200.0, 300.0]), Modifiers::none()),
+                    button => press(vcx, &shell, button),
+                }
+                step(vcx, &shell);
+                assert!(!open(vcx), "{closed}");
+            }
+            assert_eq!(chosen(vcx), ["Orbit"]);
+
+            // The one style there is changes nothing. A perspective 30 degrees high shows as much
+            // at the target from half the height there over tan 15.
+            let top = camera(vcx, &shell);
+            press(vcx, &shell, "nav-Display settings");
+            press(vcx, &shell, "menu-item-shaded");
+            assert!(!open(vcx));
+            assert_eq!(camera(vcx, &shell), top);
+            press(vcx, &shell, "nav-Display settings");
+            press(vcx, &shell, "menu-item-perspective");
+            assert!(!open(vcx));
+            let seen = camera(vcx, &shell);
+            let away = 29.7 / 2.0 * (2.0 + 3f64.sqrt());
+            assert_eq!(
+                seen.projection,
+                Projection::Perspective {
+                    field_of_view: 30.0
+                }
+            );
+            assert!((seen.eye[2] - 5.0 - away).abs() < 1e-9, "{seen:?}");
+
+            // By the keyboard, which a right click on the button leaves in its menu, and which
+            // comes back to the button after. The eye stays as far off as the perspective had it.
+            tab_to(vcx, "Display settings");
+            enter(vcx);
+            step(vcx, &shell);
+            assert_eq!(checked(vcx), [true, false, true]);
+            let button = vcx.debug_bounds("nav-Display settings").unwrap().center();
+            right_click(vcx, &shell, button);
+            assert!(open(vcx));
+            vcx.simulate_keystrokes("down down");
+            enter(vcx);
+            step(vcx, &shell);
+            assert!(!open(vcx));
+            let flat = camera(vcx, &shell);
+            stands(&flat, [20.0, 10.0, 5.0], Y, 29.7);
+            let eye = [20.0, 10.0, 5.0 + away];
+            assert!(
+                (0..3).all(|k| (flat.eye[k] - eye[k]).abs() < 1e-9),
+                "{flat:?} against {eye:?}"
+            );
+            assert_eq!(focused(vcx).as_deref(), Some("Display settings"));
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn nothing_on_the_nav_bar_reaches_the_part_under_it_and_fit_and_look_at_do_as_their_keys() {
+    on_lavapipe(
+        "nothing_on_the_nav_bar_reaches_the_part_under_it_and_fit_and_look_at_do_as_their_keys",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            // The block brought under the bar: at 0.055 mm a point, (8.01, 5.985) of its faces'
+            // triangle, (0, 0), (40, 0), (0, 20), is under the bar's middle, and the triangle is
+            // under all of it, 5.3 mm to each side and 0.9 over and under that.
+            let middle = alone(MouseButton::Middle);
+            let panned = drag(vcx, &shell, middle, centre(), [218.0, 169.0]);
+            stands(&panned, [8.01, 19.295, 5.0], Y, 29.7);
+            let hovered = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+                vcx.simulate_mouse_move(at, None, Modifiers::none());
+                rest(vcx, &shell);
+                read(vcx, &shell, |s, _| s.viewport().hovered().is_some())
+            };
+            let over = spot([648.0, 505.0]);
+            vcx.simulate_click(over, Modifiers::none());
+            assert!(picked(vcx, &shell));
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+
+            // On its padding, between two of its buttons, on its separator, and on each button: no
+            // hover, no wheel, no menu, and, with Orbit chosen, no drag from there. Each press
+            // moved off a button is no click on it.
+            press(vcx, &shell, "nav-Orbit");
+            let buttons = [568.5, 595.5, 622.5, 649.5, 676.5, 719.5].map(|x| [x, 542.0]);
+            let between = [[553.5, 528.0], [582.0, 542.0], [694.0, 542.0]];
+            for at in between.into_iter().chain(buttons).map(spot) {
+                assert!(hovered(vcx, over));
+                assert!(!hovered(vcx, at), "{at:?}");
+                scroll_at(vcx, at, 100.0);
+                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+                    let moved = drag(vcx, &shell, alone(button), at, [-60.0, -90.0]);
+                    assert_eq!(moved, panned, "{button:?} at {at:?}");
+                    assert!(!read(vcx, &shell, |s, _| s.menu_open()), "{at:?}");
+                }
+                assert!(!picked(vcx, &shell), "{at:?}");
+                assert_eq!(chosen(vcx), ["Orbit"], "{at:?}");
+            }
+
+            // Look At, with no face selected, says so, as its key does.
+            press(vcx, &shell, "nav-Look At");
+            assert!(says(vcx, "Look At: select a flat face first."));
+            assert_eq!(camera(vcx, &shell), panned);
+            // Fit, from an eighth of a turn about z, keeps the way the view looks, where Home
+            // wouldn't: 40 by 20, seen so, is 60 sin 45 up the image, and as much across it.
+            let left = alone(MouseButton::Left);
+            drag(vcx, &shell, left, over, [-90.0, 0.0]);
+            press(vcx, &shell, "nav-Fit");
+            rest(vcx, &shell);
+            let r = 0.5f64.sqrt();
+            looks(&camera(vcx, &shell), Z, [-r, r, 0.0], 1.1 * 60.0 * r);
+            command(vcx, "5");
+            rest(vcx, &shell);
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+            // A drag from the view goes on over the bar, and let go on Orbit it's no click there.
+            let from = spot([658.5, 542.0 - 60.0]);
+            let orbited = drag(vcx, &shell, left, from, [-90.0, 60.0]);
+            assert_ne!(orbited.up, Y);
+            assert_eq!(chosen(vcx), ["Orbit"]);
             close(cx, shell);
         },
     );
