@@ -102,21 +102,29 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
         };
         Ok(kernel.measure_as_freecad(&solid.shape)?.volume)
     };
+    let mut read = |file: &FileRead| -> Result<StepRead, String> {
+        let bytes = std::fs::read(&file.path).map_err(|e| format!("can't read it: {e}"))?;
+        let read = workers.read_step(Blob::inline(bytes), &|_| {});
+        let (read, _) = read.map_err(|e| format!("Silico can't read it: {e}"))?;
+        Ok(read)
+    };
+    all_compared(files, &mut read, &mut volume)
+}
+
+/// [`differences`], each file as `read` reads it, or why it can't, and each solid's `volume`.
+fn all_compared(
+    files: &[FileRead],
+    read: &mut impl FnMut(&FileRead) -> Result<StepRead, String>,
+    volume: &mut impl FnMut(&ReadSolid) -> Result<f64, silico_core::Error>,
+) -> (Vec<String>, String) {
     let mut found = Vec::new();
     let (mut were_read, mut stated) = (0, 0);
     for file in files {
-        let read = std::fs::read(&file.path)
-            .map_err(|e| format!("can't read it: {e}"))
-            .and_then(|bytes| {
-                workers
-                    .read_step(Blob::inline(bytes), &|_| {})
-                    .map_err(|e| format!("Silico can't read it: {e}"))
-            });
-        let differs = match read {
-            Ok((read, _)) => {
+        let differs = match read(file) {
+            Ok(read) => {
                 were_read += 1;
                 stated += usize::from(STATED.iter().any(|s| s.file == file.name));
-                compared(&file.name, &read, &file.solids, &mut volume)
+                compared(&file.name, &read, &file.solids, volume)
             }
             Err(why) => vec![why],
         };
@@ -207,6 +215,8 @@ fn within(a: f64, b: f64, proportion: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use silico_protocol::{
         Blob, Description, LooseShapes, ReadSolid, ShapeData, ShapeSummary, SolidFault,
@@ -341,6 +351,48 @@ mod tests {
         let off = "nist_ctc_02_asme1_rc.stp";
         assert_eq!(of(off, 47_101_527.474_98 * (1.0 - 2.106_05e-5)), [""; 0]);
         assert_eq!(of(off, 47_101_527.474_98).len(), 1);
+        // Nor the other, found at the 8.326391158987 in³ that nist_ftc_09_asme1_rd states of the
+        // same part.
+        let off = "nist_stc_09_asme1_ap242-e3.stp";
+        assert_eq!(of(off, 8.326_391_158_987 * 16_387.064), [""; 0]);
+        assert_eq!(of(off, 8.327_615_055_831_2 * 16_387.064).len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_counted_if_its_read_and_if_it_states_a_volume_besides() {
+        let file = |name: &str| FileRead {
+            name: name.to_owned(),
+            path: PathBuf::new(),
+            solids: vec![Solid {
+                volume: 14_642_797.518_687_5,
+                ..BOX
+            }],
+        };
+        // The first states that volume, the next none, and the last isn't read, though it states
+        // one.
+        let last = "nist_ctc_01_asme1_ap242-e1.stp";
+        let files = ["nist_ctc_01_asme1_ap203.stp", "part.stp", last].map(file);
+        let (found, said) = all_compared(
+            &files,
+            &mut |file| {
+                if file.name == last {
+                    return Err("it's gone".to_owned());
+                }
+                Ok(read(file.solids.iter().copied().map(sound).collect(), 0))
+            },
+            &mut |solid| Ok(solid.summary.volume),
+        );
+        assert_eq!(
+            found,
+            [
+                "nist_ctc_01_asme1_ap242-e1.stp: it's gone",
+                "1 files were held to the volume they state, not 15"
+            ]
+        );
+        assert_eq!(
+            said,
+            "2 of 3 files read by Silico's STEP worker, 1 of them held to the volume they state"
+        );
     }
 
     #[test]
