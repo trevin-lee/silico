@@ -18,7 +18,7 @@ pub use silico_protocol::MovedOnce;
 
 use crate::document::{
     Angle as DocumentAngle, Checked, Coordinate, Direction, ElementId, FeatureId, Form, Length,
-    LineSide, MemberPaths, Operation, Reference, Sketch, SketchConstraint, TangentSide,
+    LineSide, MemberPaths, Operation, Reference, Sketch, SketchConstraint, SketchLine, TangentSide,
 };
 use crate::worker::{Executable, Worker, WorkerKind};
 use crate::{Error, ErrorCode};
@@ -900,7 +900,8 @@ impl Diagnosis {
     /// geometry alone, its arcs' rules the only rows. It's the diagnosis of a sketch
     /// [`Translation::new`] refuses, whose constraints never reach the solver (M5.0 open item
     /// 32: two points drawn at one place where a constraint is measured by the line between
-    /// them, an arc that sweeps nothing). It's sent as the solve request is, every point,
+    /// them, an arc that sweeps nothing); and it's what a sketch's constraints take their
+    /// freedoms from ([`Translation::repeats`]). It's sent as the solve request is, every point,
     /// line, circle, and arc as [`Translation::new`] sends it, and the arcs' rules, but no
     /// constraint; the reply's diagnosis is taken before any algorithm runs, so its solve is
     /// never read. An arc that sweeps nothing is sent at its start's angle at both ends
@@ -1802,6 +1803,74 @@ fn unchecked(what: String) -> Error {
 }
 
 impl Translation {
+    /// How many of the equations the sketch's constraints state repeat what the others fix, by
+    /// `diagnosis`, an answer's of this: a count that follows no pick of the solver's, where
+    /// which constraint it flags is one, by their order (docs/ports/sketch-edit.md, decision 10,
+    /// with the count's limit at the solver's threshold for a rank). It's
+    /// the equations stated ([`SolverConstraint::rows`]) less the freedoms they take from the
+    /// geometry: the solver's freedoms for the geometry alone ([`Diagnosis::untranslated`]:
+    /// arcs' own rules can repeat each other, as a split circle's do, and nobody stated them)
+    /// less those `diagnosis` leaves. The same equation, stated by constraints that each state
+    /// another besides, counts once: that a point is on a line or a circle, said by a
+    /// `tangent_on`, a `midpoint`, or a `symmetric` of a line's two ends about the point, which
+    /// is its `midpoint` and sent as one. An `on` beside one of them is a repeat: it says that
+    /// alone. Other pairs that share an equation are counted, a limit the note lists.
+    ///
+    /// None repeats where `diagnosis` flags no constraint, and the geometry isn't asked about:
+    /// PlaneGCS flags one in every set of dependent equations a constraint has one in.
+    pub(crate) fn repeats(
+        &self,
+        diagnosis: &Diagnosis,
+        solver: &mut dyn SketchSolver,
+    ) -> Result<i64, Error> {
+        if diagnosis.conflicting.is_empty()
+            && diagnosis.redundant.is_empty()
+            && diagnosis.partially_redundant.is_empty()
+        {
+            return Ok(0);
+        }
+        let geometry = Diagnosis::untranslated(&self.sketch, solver)?;
+        // PlaneGCS counts below none where nothing is free.
+        let taken = i64::from(geometry.dofs.max(0)) - i64::from(diagnosis.dofs.max(0));
+        let constraints = self.system.constraints.iter();
+        let stated = constraints.filter(|c| c.tag().is_some()).map(|c| c.rows());
+        // A line is its two ends, which is how a `symmetric` names it; a circle, itself.
+        let ends = |line: &SketchLine| {
+            [&line.from, &line.to]
+                .map(|end| Reference::Element(end.clone()))
+                .into()
+        };
+        let lines: BTreeMap<&ElementId, BTreeSet<Reference>> =
+            self.sketch.lines.iter().map(|l| (&l.id, ends(l))).collect();
+        let curve = |curve: &Reference| {
+            let line = curve.element().and_then(|id| lines.get(id));
+            line.cloned().unwrap_or_else(|| [curve.clone()].into())
+        };
+        let mut held: BTreeMap<(&Reference, BTreeSet<Reference>), i64> = BTreeMap::new();
+        for c in &self.constraints {
+            let hold = match &c.form {
+                Form::TangentOn { at, b, .. } => (at, curve(b)),
+                Form::Midpoint { point, line } => (point, curve(line)),
+                Form::Symmetric { a, b, about } if self.point_ref(about).is_ok() => {
+                    let pair = [a.clone(), b.clone()].into();
+                    if !lines.values().any(|ends| *ends == pair) {
+                        continue;
+                    }
+                    (about, pair)
+                }
+                _ => continue,
+            };
+            *held.entry(hold).or_default() += 1;
+        }
+        let said_again: i64 = held.into_values().map(|holds| holds - 1).sum();
+        Ok(stated.sum::<usize>() as i64 - taken - said_again)
+    }
+
+    /// Its sketch's constraints, by ID.
+    pub(crate) fn constraint_ids(&self) -> BTreeSet<ElementId> {
+        self.constraints.iter().map(|c| c.id.clone()).collect()
+    }
+
     /// Solves this with `solver`, and reads the answer. A reply that can't be trusted, or a
     /// solver that couldn't answer (a crash, a timeout), is the error; what the answer says
     /// about the sketch is the outcome.

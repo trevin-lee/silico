@@ -777,7 +777,7 @@ impl<P: Clients + 'static> Sessions<P> {
     /// errors for the sketch, the drag ended with no edit; and, as every edit that writes
     /// geometry is, a sketch whose solve as written is worse than its solve before the drag
     /// ("after the drag, ..."), the drag ended with no edit, though a problem the sketch had
-    /// already isn't the drag's: a redundancy it adds, the one way a drag's can be worse,
+    /// already isn't the drag's: a repeat it adds, the one way a drag's can be worse,
     /// since the drag's own solve keeps the begin state for a conflict, a failure, or a
     /// result the file can't hold, and its file solves as that solve did (M3.4).
     pub fn drag_end(&self, session: &SessionId, to: Option<[f64; 2]>) -> Running<DragEnded> {

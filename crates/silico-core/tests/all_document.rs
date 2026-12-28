@@ -48,6 +48,8 @@ mod path_sweeps;
 mod plane_docs;
 #[path = "common/references.rs"]
 mod references;
+#[path = "common/repeating.rs"]
+mod repeating;
 #[path = "common/session.rs"]
 mod sessions;
 #[path = "common/share.rs"]

@@ -1,15 +1,19 @@
 //! Whether an edit that writes geometry leaves its sketch's solve worse than the solve
 //! before it, and so is refused (SD7, refined: a conflict the sketch had already isn't the
-//! edit's; sketch-edit decision 10), by one rule for split, trim, unjoin, merge, extend, and join, as
-//! FreeCAD main's Coincident command rolls one back (`shouldRejectCoincidentSolve`,
-//! `cb2780e2fa`). The sketch-edit commands judge their edits by it
+//! edit's; sketch-edit decision 10), by one rule for split, trim, unjoin, merge, extend, and join:
+//! worse in kind, as FreeCAD main's Coincident command ranks a solve
+//! (`shouldRejectCoincidentSolve`, `cb2780e2fa`), or with more of its constraints' equations
+//! repeating the others. FreeCAD compares the constraints its solver flags, its pick among those
+//! that repeat, by the order they're in; the count follows no pick (#843; its limit, at the
+//! solver's threshold for a rank: docs/ports/sketch-edit.md, decision 10). The sketch-edit commands
+//! judge their edits by it
 //! (`command::session::sketch_edits`), and so does the sketch-edit oracle, which compares
 //! the edits with FreeCAD's.
 
 use std::collections::BTreeSet;
 
 use crate::document::ElementId;
-use crate::sketch::{Answer, Diagnosis, SketchSolution};
+use crate::sketch::{Answer, Diagnosis, SketchSolution, SketchSolver, Translation};
 use crate::{Error, ErrorCode};
 
 /// An edit that writes geometry, as its judgment says it: its name, as a refusal names it
@@ -60,39 +64,71 @@ pub const MERGE: WritingEdit = WritingEdit {
 };
 
 /// A sketch's solve, as an edit's judgment reads it: its outcome, the solution or the solve's
-/// refusal of the sketch, and the diagnosis PlaneGCS gave with it, which every answer the
-/// worker gave has, refused or not (none for a sketch that couldn't be sent).
+/// refusal of the sketch, and what the diagnosis PlaneGCS gave with it says, which every answer
+/// the worker gave has, refused or not.
 pub struct Judged {
     pub outcome: Result<SketchSolution, Error>,
+    /// None for a sketch that couldn't be sent, or an answer the core couldn't read.
     pub diagnosis: Option<Diagnosis>,
+    /// How many of its constraints' equations repeat what the others fix, by that diagnosis
+    /// ([`Translation::repeats`]): none without one.
+    pub repeats: Option<i64>,
+    /// The sketch's constraints: those a refusal of an edit to it may name.
+    constraints: BTreeSet<ElementId>,
 }
 
 impl Judged {
-    /// A solve's answer as the judgment reads it: its outcome, and its diagnosis, where the
-    /// core could read one.
-    pub fn of(answer: Answer) -> Judged {
-        Self::read(&answer)
+    /// `translation`'s `answer`, which `solver` gave, as the judgment reads it. Where its
+    /// diagnosis flags a constraint, `solver` is asked for the geometry's alone too, to count
+    /// by; what stops it is the error.
+    pub fn read(
+        translation: &Translation,
+        answer: &Answer,
+        solver: &mut dyn SketchSolver,
+    ) -> Result<Judged, Error> {
+        let diagnosis = answer.diagnosed().ok().map(|d| d.diagnosis().clone());
+        let repeats = match &diagnosis {
+            Some(diagnosis) => Some(translation.repeats(diagnosis, solver)?),
+            None => None,
+        };
+        Ok(Judged {
+            outcome: answer.outcome().cloned().map_err(Error::clone),
+            diagnosis,
+            repeats,
+            constraints: translation.constraint_ids(),
+        })
     }
 
-    /// [`of`](Self::of), the answer kept: for an edit, which offers it to the rebuild after.
-    pub fn read(answer: &Answer) -> Judged {
+    /// A sketch that couldn't be sent, as `why` says.
+    pub(crate) fn unsent(why: Error) -> Judged {
         Judged {
-            outcome: answer.outcome().cloned().map_err(Error::clone),
-            diagnosis: answer.diagnosed().ok().map(|d| d.diagnosis().clone()),
+            outcome: Err(why),
+            diagnosis: None,
+            repeats: None,
+            constraints: BTreeSet::new(),
         }
+    }
+
+    /// The constraints its diagnosis flags redundant, wholly or in part: PlaneGCS's pick of
+    /// those that repeat others.
+    fn flagged(&self) -> BTreeSet<&ElementId> {
+        let diagnosis = self.diagnosis.iter();
+        diagnosis
+            .flat_map(|d| d.redundant.iter().chain(&d.partially_redundant))
+            .collect()
     }
 }
 
-/// How bad a solve is, as FreeCAD main's coincident rollback ranks it
+/// How bad a solve is in kind, as FreeCAD main's coincident rollback ranks it
 /// (`getCoincidentSolveStatusSeverity`, `CommandConstraints.cpp`, with
-/// `getCoincidentSolveStatus`, which reads a negative DoF count first): solved, 0; solved with
-/// redundant constraints, 1; constraints in conflict, 2, or over-constrained, 3, where the
-/// diagnosis leaves fewer than no degrees of freedom; no solution, 4; anything else (a result
-/// the file can't hold, a sketch that can't be sent), [`UNBUILDABLE`].
+/// `getCoincidentSolveStatus`, which reads a negative DoF count first): solved, 0, whether or
+/// not constraints repeat others, which are counted (FreeCAD ranks redundant ones 1);
+/// constraints in conflict, 2, or over-constrained, 3, where the diagnosis leaves fewer than no
+/// degrees of freedom; no solution, 4; anything else (a result the file can't hold, a sketch
+/// that can't be sent), [`UNBUILDABLE`].
 pub fn severity(judged: &Judged) -> u8 {
     match &judged.outcome {
-        Ok(solution) if solution.redundant.is_empty() => 0,
-        Ok(_) => 1,
+        Ok(_) => 0,
         Err(error) => match error.code() {
             ErrorCode::OverConstrained if judged.diagnosis.as_ref().is_some_and(|d| d.dofs < 0) => {
                 3
@@ -108,63 +144,55 @@ pub fn severity(judged: &Judged) -> u8 {
 /// (FreeCAD's `InvalidGeometry`): an edit that leaves one is always refused.
 pub const UNBUILDABLE: u8 = 5;
 
-/// The constraints a solve flags redundant (each all of whose equations repeat others':
-/// FreeCAD's redundant, not its partially redundant) and in conflict, from its diagnosis,
-/// which a solve that failed gives too, as FreeCAD keeps its lists whatever the solve
-/// returned; or, for a sketch that couldn't be sent, from its refusal: none.
-fn flagged(judged: &Judged) -> (BTreeSet<String>, BTreeSet<String>) {
-    let ids = |set: &BTreeSet<ElementId>| set.iter().map(ToString::to_string).collect();
-    match &judged.diagnosis {
-        Some(diagnosis) => (ids(&diagnosis.redundant), ids(&diagnosis.conflicting)),
-        None => (BTreeSet::new(), BTreeSet::new()),
-    }
-}
-
 /// Why `edit`'s solve, `after`, is worse than the solve of the sketch before it, `before`, if
-/// it is (none, unasked, where `after` ranks [`UNBUILDABLE`], which is always worse): as
-/// FreeCAD main's `shouldRejectCoincidentSolve` decides (`cb2780e2fa`), a solve
-/// that isn't a clean success and ranks [`UNBUILDABLE`], or worse than the solve before
-/// ([`severity`]), or flags a constraint redundant or in conflict that the solve before
-/// didn't, those named. One rule for every edit that writes geometry: a conflict the sketch
-/// had already isn't the edit's. None if the edit stands.
+/// it is (none, unasked, where `after` ranks [`UNBUILDABLE`], which is always worse): it ranks
+/// worse ([`severity`]), or more of its constraints' equations repeat the others
+/// ([`Judged::repeats`]; a solve with no diagnosis has no count, so its kind alone decides). One
+/// rule for every edit that writes geometry: a conflict or a repeat the sketch had already isn't
+/// the edit's. None if the edit stands.
 pub fn judge(before: Option<&Judged>, after: &Judged, edit: WritingEdit) -> Option<Error> {
     let rank = severity(after);
-    if rank == 0 {
-        return None;
-    }
-    let (was_redundant, was_conflicting) = before.map(flagged).unwrap_or_default();
-    let (redundant, conflicting) = flagged(after);
-    let new_redundant: Vec<String> = redundant.difference(&was_redundant).cloned().collect();
-    let new_conflicting: Vec<String> = conflicting.difference(&was_conflicting).cloned().collect();
-    let worse_rank = rank == UNBUILDABLE || rank > before.map_or(0, severity);
-    if !worse_rank && new_redundant.is_empty() && new_conflicting.is_empty() {
+    let more = match (before.and_then(|b| b.repeats), after.repeats) {
+        (Some(was), Some(now)) if now > was => Some((was, now)),
+        _ => None,
+    };
+    if rank != UNBUILDABLE && rank <= before.map_or(0, severity) && more.is_none() {
         return None;
     }
     let name = edit.name;
-    Some(match &after.outcome {
-        Ok(_) => {
-            let named = if new_redundant.is_empty() {
-                redundant.into_iter().collect()
+    Some(match (&after.outcome, more) {
+        (Ok(_), more) => {
+            let (was, now) = more?;
+            let repeat = if now == 1 { "repeats" } else { "repeat" };
+            // Where nothing repeats yet, there's nothing for `check` to list.
+            let (did, remove) = if was == 0 {
+                (
+                    "none".to_owned(),
+                    format!(
+                        "remove a constraint the {name} would make repeat another (those named, where any are)"
+                    ),
+                )
             } else {
-                new_redundant
+                (
+                    was.to_string(),
+                    "remove a constraint that repeats another (those named, where any are; `check` lists the sketch's)".to_owned(),
+                )
             };
             Error::new(
                 ErrorCode::OverConstrained,
                 format!(
-                    "after the {name}, the constraints named repeat others, as the sketch's solve before it found none of them do"
+                    "after the {name}, {now} of the constraints' equations {repeat} what the others fix, where {did} did before it"
                 ),
             )
-            .with_elements(named)
-            .with_cause(WORSE)
-            .with_suggestion(format!(
-                "remove the constraints named, then make the {name} again"
-            ))
+            .with_elements(named(before, after))
+            .with_cause(REPEATS)
+            .with_suggestion(format!("{remove}, then make the {name} again"))
         }
-        Err(error) if error.code() == ErrorCode::OverConstrained => {
+        (Err(error), _) if error.code() == ErrorCode::OverConstrained => {
             let message = format!("after the {name}, {}", error.message());
             error.clone().with_message(message).with_cause(WORSE)
         }
-        Err(error) => {
+        (Err(error), _) => {
             let message = format!("after the {name}, {}", error.message());
             let error = error.clone().with_message(message);
             match edit.lever {
@@ -176,6 +204,25 @@ pub fn judge(before: Option<&Judged>, after: &Judged, edit: WritingEdit) -> Opti
         }
     })
 }
+
+/// The constraints a refusal for what repeats names: those `after` flags that `before` didn't,
+/// or, where it flags none newly, all it flags; of them, those the sketch held before the edit,
+/// which its sender can find.
+fn named(before: Option<&Judged>, after: &Judged) -> Vec<String> {
+    let flagged = after.flagged();
+    let was = before.map(Judged::flagged).unwrap_or_default();
+    let newly: BTreeSet<&ElementId> = flagged.difference(&was).copied().collect();
+    let chosen = if newly.is_empty() { flagged } else { newly };
+    let held = |id: &&ElementId| before.is_some_and(|b| b.constraints.contains(*id));
+    chosen
+        .into_iter()
+        .filter(held)
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Why an edit that leaves more of the constraints' equations repeating is refused.
+const REPEATS: &str = "an edit that writes geometry is refused where it leaves more of the constraints' equations repeating the others than before it, or its solve worse in kind (a conflict the sketch had already isn't the edit's); a point two tangencies or midpoints hold on one curve is counted once";
 
 /// Why an edit whose solve is worse is refused.
 const WORSE: &str = "an edit that writes geometry is refused where the sketch's solve after it is worse than before it (a conflict the sketch had already isn't the edit's), as FreeCAD's Coincident command rolls one back";

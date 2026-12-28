@@ -33,6 +33,7 @@ use silico_protocol::{SketchGeometry, SketchSystem, SolveStatus, Solved};
 use tempfile::TempDir;
 
 use crate::bracket::{F0000001, H0000001, H0000002, P0000001, S0000001, S0000002, S0000003};
+use crate::repeating::{first_tags, repeating};
 use crate::sessions::{HANG, answer};
 
 /// The committed example `name` (`sketch_split/request`), read and never written.
@@ -365,18 +366,16 @@ fn points_sent(system: &SketchSystem) -> usize {
 }
 
 /// A solve answered with the constraint first sent in conflict, as PlaneGCS answers one
-/// that can't hold.
+/// that can't hold: one of its equations repeats the others.
 fn conflicting(system: &SketchSystem) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
-    let first = system.constraints.iter().find_map(|c| c.tag());
-    solved.conflicting = first.into_iter().collect();
-    solved.dofs = -1;
+    let mut solved = repeating(system, 1);
+    solved.conflicting = first_tags(system, 1);
     solved
 }
 
 /// A solve no algorithm finished, as PlaneGCS answers one it can't meet.
 fn failing(system: &SketchSystem) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
+    let mut solved = repeating(system, 0);
     solved.status = SolveStatus::Failed;
     solved.algorithm = None;
     solved
@@ -1166,16 +1165,6 @@ fn answering_edits(f: &Fixture, edited: fn(&SketchSystem) -> Solved) {
     });
 }
 
-/// The first `n` constraints sent, by tag.
-fn first_tags(system: &SketchSystem, n: usize) -> Vec<silico_protocol::Tag> {
-    system
-        .constraints
-        .iter()
-        .filter_map(|c| c.tag())
-        .take(n)
-        .collect()
-}
-
 /// Every unknown at 0: every line of no length, a solve the file can't hold.
 fn collapsed(system: &SketchSystem) -> Solved {
     let mut solved = FakeSketches::as_sent(system);
@@ -1283,9 +1272,10 @@ fn a_split_trim_or_unjoin_whose_solve_conflicts_or_fails_where_the_sketch_didnt_
 #[test]
 fn a_conflict_the_sketch_had_already_isnt_the_edits_but_one_it_draws_a_new_constraint_into_is() {
     // The fake puts every solve's first constraint sent in conflict, the sketch's before too:
-    // a split and an unjoin leave that one, ka000001, in conflict, as before them (FreeCAD's
-    // rollback: same rank, nothing newly flagged), and are made; the trim, which removes
-    // ka000001 with its line, flags ka000002, which the solve before didn't: refused.
+    // a split and an unjoin leave that one, ka000001, in conflict, as before them (the same
+    // rank, and one equation repeating the others before and after), and are made; the trim,
+    // which removes ka000001 with its line, leaves ka000002 in conflict and two equations
+    // repeating, where one did: refused.
     let f = opened(&bracket());
     f.begin();
     f.sketches.answer(|system| Ok(conflicting(system)));
@@ -1305,6 +1295,18 @@ fn a_conflict_the_sketch_had_already_isnt_the_edits_but_one_it_draws_a_new_const
         &unjoin(2, "s0000001", "pa000004", "na000004", json!(null)),
     );
     assert_eq!(unjoined["changed"], true);
+    // The trim takes the line whole, so what it leaves is a line fewer than was last sent.
+    let lines_sent = |system: &SketchSystem| {
+        let line = |g: &&SketchGeometry| matches!(g, SketchGeometry::Line { .. });
+        system.geometry.iter().filter(line).count()
+    };
+    let before = lines_sent(f.sketches.requests().last().unwrap());
+    f.sketches.answer(move |system| {
+        let trimmed = lines_sent(system) == before - 1;
+        let mut solved = repeating(system, if trimmed { 2 } else { 1 });
+        solved.conflicting = first_tags(system, 1);
+        Ok(solved)
+    });
     let refused = f.refused(
         "sketch_trim",
         &trim(3, "s0000001", "na000001", [30.0, 0.0], json!(null)),
@@ -1318,11 +1320,13 @@ fn a_conflict_the_sketch_had_already_isnt_the_edits_but_one_it_draws_a_new_const
 fn a_conflict_that_leaves_no_freedom_ranks_worse_than_one_that_does() {
     // FreeCAD main's getCoincidentSolveStatus reads a negative DoF count first: the same
     // constraint in conflict, with DoF 0 before (ConflictingConstraints, 2) and -1 after
-    // (Overconstrained, 3), is worse, and refused; the other way round, it's made.
+    // (Overconstrained, 3), is worse, and refused; the other way round, it's made. The split
+    // leaves no more equations repeating either way.
     fn conflict_with(system: &SketchSystem, dofs: i32) -> Solved {
-        let mut solved = FakeSketches::as_sent(system);
-        solved.conflicting = first_tags(system, 1);
-        solved.dofs = dofs;
+        let mut solved = conflicting(system);
+        if !solved.conflicting.is_empty() {
+            solved.dofs = dofs;
+        }
         solved
     }
     fn free(system: &SketchSystem) -> Solved {
@@ -1360,6 +1364,10 @@ fn a_conflict_that_leaves_no_freedom_ranks_worse_than_one_that_does() {
     );
     let envelope = judged(bound, free);
     assert_eq!(envelope["ok"], true, "{envelope}");
+    // No solution (4) is worse than over-constrained (3).
+    let envelope = judged(bound, failing);
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["errors"][0]["code"], "solve_failed", "{envelope}");
 }
 
 #[test]
@@ -1767,22 +1775,13 @@ fn merge_judged(before: fn(&SketchSystem) -> Solved, after: fn(&SketchSystem) ->
 
 #[test]
 fn a_merge_that_draws_another_constraint_into_the_conflict_is_refused() {
-    // Same rank (in conflict, no freedom, both), but a constraint in conflict after that
-    // wasn't before: FreeCAD's introducesDiagnostic, rejected.
-    let envelope = merge_judged(
-        |s| {
-            let mut solved = FakeSketches::as_sent(s);
-            solved.conflicting = first_tags(s, 1);
-            solved.dofs = -1;
-            solved
-        },
-        |s| {
-            let mut solved = FakeSketches::as_sent(s);
-            solved.conflicting = first_tags(s, 2);
-            solved.dofs = -1;
-            solved
-        },
-    );
+    // Same rank (in conflict, both), but two equations repeat the others after it, in two
+    // constraints, where one did before: rejected, as FreeCAD's introducesDiagnostic does.
+    let envelope = merge_judged(conflicting, |s| {
+        let mut solved = repeating(s, 2);
+        solved.conflicting = first_tags(s, 2);
+        solved
+    });
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(
         envelope["errors"][0]["code"], "over_constrained",
@@ -1795,15 +1794,45 @@ fn a_merge_that_draws_another_constraint_into_the_conflict_is_refused() {
 }
 
 #[test]
+fn a_merge_that_moves_the_conflict_to_another_constraint_and_repeats_no_more_is_made() {
+    // In conflict before and after, one equation repeating in each, but the solver puts ka000001
+    // in conflict before it and ka000002 after: its pick, which isn't the edit's doing.
+    let envelope = merge_judged(conflicting, |s| {
+        let mut solved = repeating(s, 1);
+        solved.conflicting = first_tags(s, 2).into_iter().skip(1).collect();
+        solved
+    });
+    assert_eq!(envelope["ok"], true, "{envelope}");
+}
+
+#[test]
+fn a_merge_that_repeats_more_in_what_was_flagged_already_names_it_though_only_in_part() {
+    // One equation repeats before the merge and two after, and the solver flags ka000001 both
+    // times, in part. Nothing is newly flagged, so all it flags is named.
+    fn partly(system: &SketchSystem, repeats: usize) -> Solved {
+        let mut solved = repeating(system, repeats);
+        solved.partially_redundant = first_tags(system, 1);
+        solved
+    }
+    let envelope = merge_judged(|s| partly(s, 1), |s| partly(s, 2));
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(
+        envelope["errors"][0]["elements"],
+        json!(["ka000001"]),
+        "{envelope}"
+    );
+}
+
+#[test]
 fn a_merge_that_adds_a_redundancy_to_one_the_sketch_had_is_refused_naming_the_new_one() {
     let envelope = merge_judged(
         |s| {
-            let mut solved = FakeSketches::as_sent(s);
+            let mut solved = repeating(s, 1);
             solved.redundant = first_tags(s, 1);
             solved
         },
         |s| {
-            let mut solved = FakeSketches::as_sent(s);
+            let mut solved = repeating(s, 2);
             solved.redundant = first_tags(s, 2);
             solved
         },
@@ -1816,14 +1845,13 @@ fn a_merge_that_adds_a_redundancy_to_one_the_sketch_had_is_refused_naming_the_ne
     );
     assert_eq!(
         envelope["errors"][0]["message"],
-        "after the merge, the constraints named repeat others, as the sketch's solve before it found none of them do"
+        "after the merge, 2 of the constraints' equations repeat what the others fix, where 1 did before it"
     );
 }
 
 #[test]
 fn a_merge_whose_conflict_before_becomes_a_failed_solve_is_refused() {
-    // Over-constrained (3) before, no solution (4) after: worse, though nothing new is
-    // flagged.
+    // In conflict (2) before, no solution (4) after: worse, though no more repeats.
     let envelope = merge_judged(conflicting, failing);
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["errors"][0]["code"], "solve_failed", "{envelope}");
@@ -2515,7 +2543,8 @@ fn a_suppressed_sketch_is_edited_and_its_edits_judged_as_any_sketchs() {
         json!(["s0000001", "p0000001", "h0000001"])
     );
     // A split whose solve conflicts where the sketch's didn't is refused as for any sketch,
-    // after asking its worker for the split's solve, then the one before it.
+    // after asking its worker for the split's solve, its geometry's freedoms, which a flagged
+    // constraint's count asks for, then the solve before it.
     answering_edits(&f, conflicting);
     let text = f.text();
     let request = split(
@@ -2538,7 +2567,7 @@ fn a_suppressed_sketch_is_edited_and_its_edits_judged_as_any_sketchs() {
             Some("remove or change one of the constraints named")
         )])
     );
-    assert_eq!(f.sketches.requests().len(), solves + 2);
+    assert_eq!(f.sketches.requests().len(), solves + 3);
     assert_eq!((f.text(), f.revision()), (text, revision(13)));
     // Its solve clean, the same split is the design's result, the sketch still suppressed.
     f.sketches
@@ -2982,7 +3011,7 @@ fn a_join_whose_solve_conflicts_where_the_sketch_didnt_is_refused_and_the_sessio
 fn a_join_in_a_sketch_already_in_conflict_isnt_refused_for_that_conflict() {
     // Every solve's first constraint sent in conflict, the split's sketch and the joined one
     // alike: ka000001, flagged before the join and after it, at the same rank, isn't the
-    // join's (FreeCAD main's rollback: nothing newly flagged). The join is made.
+    // join's (one equation repeats the others before it and after). The join is made.
     let f = opened(&bracket());
     f.begin();
     f.sketches.answer(|system| Ok(conflicting(system)));
@@ -3001,8 +3030,9 @@ fn a_join_in_a_sketch_already_in_conflict_isnt_refused_for_that_conflict() {
     let solves = f.sketches.requests().len();
     let joined = f.ran("sketch_join", &join(2, "s0000001", point));
     assert_eq!(joined["changed"], true, "{joined}");
-    // The join's solve, then the solve before it, which a conflict after it asks for.
-    assert_eq!(f.sketches.requests().len(), solves + 2);
+    // The join's solve, then the solve before it, which a conflict after it asks for, each
+    // followed by its geometry's freedoms.
+    assert_eq!(f.sketches.requests().len(), solves + 4);
     assert_eq!(f.revision(), revision(3));
 }
 

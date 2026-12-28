@@ -5289,10 +5289,11 @@ fn a_held_ends_every_place_is_written_at_the_target_in_freecads_sketch() {
 
 #[test]
 fn a_merge_its_command_judges_worse_is_refused_and_agrees_with_freecads_rollback() {
-    // `sketch-edit-sweep` seed 84's case 479 and 90's 254: Silico's merge solves, but finds
-    // constraints redundant that the sketch's solve before it didn't, so its command refuses
-    // it (silico_core::sketch_judge, #se-no-automatic-fix-up, #se-merge-built); FreeCAD's merge
-    // finds them redundant too (-2, 8 of 8 runs each), which its Coincident command rolls back
+    // `sketch-edit-sweep` seed 84's case 479 and 90's 254: Silico's merge solves, but more of
+    // its constraints' equations repeat the others than the sketch's did before it, so its
+    // command refuses it (silico_core::sketch_judge, #se-no-automatic-fix-up, #se-merge-built);
+    // FreeCAD's merge finds the constraints it names redundant too (-2, 8 of 8 runs each),
+    // which its Coincident command rolls back
     // (#se-any-result-whose-solve-is-worse). (Seed 52's case 215 was the same, until Silico
     // refused it as a collapsed symmetry: KNOWN.)
     let mut worker = SketchWorker::start().unwrap();
@@ -5445,8 +5446,8 @@ fn named_by_refusal(p: &Prepared, edited: &FreecadEdited) -> Vec<usize> {
 
 #[test]
 fn a_merge_its_command_judges_worse_agrees_with_freecads_rollback_as_a_conflict_too() {
-    // The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254: Silico's merge solve
-    // finds constraints redundant that the sketch's before didn't, so its command refuses it
+    // The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254: Silico's merge leaves
+    // more of the constraints' equations repeating than before it, so its command refuses it
     // (MergeSolveWorse); FreeCAD's calls the dependent constraints conflicting (-3: 169_486 in
     // 3 of 3 runs alone and its nights' sweeps) or redundant (-2: 84_479 and 90_254, 8 of 8
     // runs each), which its Coincident command rolls back. Both refuse the merge as worse:

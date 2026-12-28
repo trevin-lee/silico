@@ -1756,15 +1756,36 @@ impl SolverConstraint {
         }
     }
 
-    /// How many equations PlaneGCS makes of it.
-    fn rows(&self) -> usize {
+    /// How many equations PlaneGCS makes of it: as many freedoms as it takes, alone, from
+    /// geometry that's free (a silico-sketch test holds each to that on the worker). An edit is
+    /// judged by them (silico-core's `Translation::repeats`).
+    pub fn rows(&self) -> usize {
         match self {
             SolverConstraint::ArcRules { .. } => 4,
             SolverConstraint::Coincident { .. }
             | SolverConstraint::TangentOn { .. }
             | SolverConstraint::SymmetricLine { .. }
             | SolverConstraint::SymmetricPoint { .. } => 2,
-            _ => 1,
+            SolverConstraint::Horizontal { .. }
+            | SolverConstraint::Vertical { .. }
+            | SolverConstraint::DistanceX { .. }
+            | SolverConstraint::DistanceY { .. }
+            | SolverConstraint::Distance { .. }
+            | SolverConstraint::PointOnLine { .. }
+            | SolverConstraint::Parallel { .. }
+            | SolverConstraint::Perpendicular { .. }
+            | SolverConstraint::Angle { .. }
+            | SolverConstraint::EqualLength { .. }
+            | SolverConstraint::Radius { .. }
+            | SolverConstraint::HorizontalPoints { .. }
+            | SolverConstraint::VerticalPoints { .. }
+            | SolverConstraint::PointLineDistance { .. }
+            | SolverConstraint::PointOnCircle { .. }
+            | SolverConstraint::EqualRadius { .. }
+            | SolverConstraint::TangentLine { .. }
+            | SolverConstraint::TangentCircles { .. }
+            | SolverConstraint::AngleViaPoint { .. }
+            | SolverConstraint::MidpointOnLine { .. } => 1,
         }
     }
 }
