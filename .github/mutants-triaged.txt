@@ -13,6 +13,7 @@
 crates/silico-core/src/document/sketch_edit/split.rs | Pieces<'_>::carry | replace match guard a == curve || b == curve with true | #240
 crates/silico-core/src/document/sketch_edit/split.rs | Pieces<'_>::carry | replace match guard a == curve || b == curve with true | #240
 crates/silico-core/src/document/chain.rs | move_feature | replace > with >= | #241
+crates/silico-core/src/document/chain.rs | begun | replace && with || | #849
 crates/silico-core/src/document/validate.rs | bytes_key | replace | with ^ | #84
 crates/silico-core/src/document/validate.rs | validate | replace > with >= | #84
 crates/silico-core/src/document/validate.rs | validate | replace > with >= | #84
