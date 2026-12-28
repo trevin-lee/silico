@@ -11,18 +11,20 @@ use std::sync::Arc;
 
 use silico_protocol::{
     ANGULAR_TOLERANCE, Axis, CopiesOp, EdgeCurve, EdgeDescription, FaceDescription, History,
-    MAX_LENGTH, Placement, Rigid, SketchPlane, Surface, vec3,
+    MAX_LENGTH, Placement, Rigid, SketchPlane, Surface, boolean_advice, vec3,
 };
 
 use crate::document::json::shown;
 use crate::document::{
     ElementId, ElementName, FeatureId, Length, LinearDistribution, Made, NameField, Operation,
-    OriginAxis, OriginOrName, PROBLEMS_LISTED, PlaneReference, PolarDistribution, skipped_in_range,
+    OriginAxis, OriginOrName, PROBLEMS_LISTED, PatternFeature, PlaneReference, PolarDistribution,
+    skipped_in_range,
 };
 use crate::error::{article, listed_first};
 use crate::kernel::ElementKind;
 use crate::naming::Instance;
 use crate::references::cut_short;
+use crate::sketch_feature::PatternStep;
 use crate::{Error, ErrorCode};
 
 /// Nanometres in a millimetre.
@@ -911,44 +913,52 @@ fn about(value: f64) -> String {
 /// A step's result of more than one solid refused (S5, decision 6, open decision 4(a)),
 /// `kernel_failed`, naming feature `id`, a `kind` of pattern, built on `base`: copies off
 /// the base, named, for a fuse whose base's faces lie in one solid; a base cut in pieces; or
-/// a base a fuse leaves in pieces, the fuzzy value its cause, from the result's tight box
-/// `bounds` (the copies' and the base's, which the boolean's fuzzy value is a millionth of).
-/// `several` says whether the pattern copies more than one original, so the message names
-/// whose copies. None for a result of one solid.
+/// a base a fuse leaves in pieces, with how near faces are joined at this size, from the
+/// result's tight box `bounds` (the copies' and the base's, which the boolean's fuzzy value
+/// is a millionth of). `step` says whose copies they are, where the pattern copies several
+/// originals, and whether they're on the base itself or on what an earlier step made of it.
+/// None for a result of one solid. Whether a copy off the base touches it isn't measured,
+/// only which solids their faces are in, so the message doesn't say.
 pub(crate) fn solids_refused(
     id: &FeatureId,
-    kind: &str,
+    kind: PatternFeature,
     base: &FeatureId,
     verdict: &StepVerdict,
-    several: bool,
+    step: PatternStep<'_>,
     bounds: Option<[[f64; 3]; 2]>,
 ) -> Option<Error> {
     let n = verdict.solids;
     if n <= 1 {
         return None;
     }
+    let word = kind.word();
+    let (who, onto) = (step.who(word, id.as_str()), step.onto(base.as_str()));
     let failed =
         |message: String| Error::new(ErrorCode::KernelFailed, message).with_feature(id.as_str());
     if verdict.op == CopiesOp::Cut {
         return Some(
             failed(format!(
-                "{kind} {id} cuts its base {base} in {}: the result is {n} solids",
+                "{who} cuts {onto} in {}: the result is {n} solids",
                 pieces(n)
             ))
             .with_suggestion("shorten or move the copies so the base stays one piece"),
         );
     }
     if verdict.base_solids == 1 && !verdict.off_base.is_empty() {
-        let original = if several {
-            verdict.original.as_ref()
+        let (copies, plural) = copies_of(&verdict.off_base, step.copying);
+        let (are, apart) = if plural {
+            ("aren't", "they don't touch the base, or meet it")
         } else {
-            None
+            ("isn't", "it doesn't touch the base, or meets it")
         };
-        let (copies, plural) = copies_of(&verdict.off_base, original);
-        let (touch, meet) = if plural {
-            ("don't touch", "meet")
-        } else {
-            ("doesn't touch", "meets")
+        // A mirror has no count, and nothing to skip.
+        let instead = match kind {
+            PatternFeature::Mirror => {
+                "move what it copies, or its plane, so the copy touches the base"
+            }
+            PatternFeature::Linear | PatternFeature::Polar => {
+                "lower count so every instance touches the base, add those that don't to skip, or move the pattern onto the base"
+            }
         };
         let elements: Vec<String> = verdict
             .off_base
@@ -958,22 +968,27 @@ pub(crate) fn solids_refused(
             .collect();
         return Some(
             failed(format!(
-                "{kind} {id} makes {n} solids: {copies} {touch} the base, or {meet} it only along an edge or at a point"
+                "{word} {id} makes {n} solids: {copies} {are} in one solid with the base"
             ))
             .with_elements(elements)
             .with_elements_total(verdict.off_base.len() as u64)
-            .with_suggestion("lower count so every instance touches the base, add them to skip, or move the pattern onto the base"),
+            .with_suggestion(boolean_advice(Some(&format!(
+                "if {apart} only along an edge or at a point, {instead}"
+            )))),
         );
     }
     let mut error = failed(format!(
-        "{kind} {id} leaves its base {base} in pieces: the base's faces lie in {} of the result's {n} solids, so no instance is named",
+        "{who} makes {n} solids of {onto} and its copies, not one: {} faces lie in {} of them",
+        step.whose(),
         verdict.base_solids
     ))
-    .with_suggestion("keep the copies near the base: a pattern a kilometre long builds its step to about a millimetre");
+    .with_suggestion(boolean_advice(Some(
+        "if the copies reach far from the base, keep them nearer to it",
+    )));
     if let Some([low, high]) = bounds {
         let across = vec3::norm(vec3::sub(high, low));
         error = error.with_cause(format!(
-            "the copies make the boolean's box about {} mm across, so its fuzzy value is about {} mm, a millionth of it: OCCT takes what's closer than that as touching",
+            "the base and the copies are about {} mm across together, and on a part this size faces within about {} mm are joined",
             about(across),
             about(across * 1e-6)
         ));

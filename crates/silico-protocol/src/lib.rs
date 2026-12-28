@@ -95,7 +95,7 @@ pub use profile::{
 };
 pub use refusal::{
     BrepDefect, ChamferKind, Described, DressingKind, EdgeTrouble, FACES_NAMED, HistoryDefect,
-    OUT_OF_MEMORY, Operation, REACHES_OUTSIDE, Refusal, Returned, Role, Trouble,
+    OUT_OF_MEMORY, Operation, REACHES_OUTSIDE, Refusal, Returned, Role, Trouble, boolean_advice,
 };
 pub use render::{
     Camera, Class, EDGE_BIT, F32_ROUNDING, Frame, HalfSpace, InView, InViewBody,
@@ -544,6 +544,16 @@ impl BooleanOp {
             BooleanOp::Fuse => "Fuse",
             BooleanOp::Cut => "Cut",
             BooleanOp::Common => "Common",
+        }
+    }
+
+    /// What to try first when its result has nothing in it ([`boolean_advice`]): nothing for
+    /// a fuse, whose result holds both its shapes unless OCCT loses them.
+    pub fn when_empty(self) -> Option<&'static str> {
+        match self {
+            BooleanOp::Fuse => None,
+            BooleanOp::Cut => Some("if its tool covers all of its base, move or shrink it"),
+            BooleanOp::Common => Some("if its tool misses its base, move it so they overlap"),
         }
     }
 }

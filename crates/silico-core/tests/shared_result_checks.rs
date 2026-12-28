@@ -104,7 +104,7 @@ fn pocket_refused(model: &Model) {
     assert!(
         error
             .message()
-            .starts_with("pocket qqqqqqqq removes nothing from its base bbbbbbbb"),
+            .starts_with("pocket qqqqqqqq leaves its base bbbbbbbb no smaller"),
         "{error:?}"
     );
 }
@@ -166,7 +166,7 @@ fn cut_refused_in_its_own_words(model: &Model) {
     assert!(
         error
             .message()
-            .starts_with("cut cccccccc removes nothing from its base bbbbbbbb"),
+            .starts_with("cut cccccccc leaves its base bbbbbbbb no smaller"),
         "{error:?}"
     );
 }
@@ -207,7 +207,7 @@ fn an_m2_cut_sharing_a_pockets_step_is_refused_in_its_own_words() {
     assert!(
         error
             .message()
-            .starts_with("pocket qqqqqqqq removes nothing from its base dddddddd"),
+            .starts_with("pocket qqqqqqqq leaves its base dddddddd no smaller"),
         "{error:?}"
     );
 }
@@ -221,7 +221,7 @@ fn refused_once(model: &Model) -> String {
     assert!(
         error
             .message()
-            .starts_with("pocket qqqqqqqq removes nothing from its base bbbbbbbb"),
+            .starts_with("pocket qqqqqqqq leaves its base bbbbbbbb no smaller"),
         "{}",
         error.message()
     );

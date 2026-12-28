@@ -2243,7 +2243,7 @@ pub fn boolean(op: BooleanOp, base: &Shape, tool: &Shape) -> Result<Built, Kerne
         match amount {
             // OCCT found nothing (or a result with no volume), which it can do for shapes
             // that do overlap (where faces or edges nearly meet, or across a torus's seam):
-            // the refusal's suggestion doesn't claim more than that.
+            // the refusal says only that nothing came out.
             Amount::None => return Err(KernelError::new(Refusal::BooleanResultEmpty { op })),
             // A solid turned inside out, its volume well below none: not empty, a result
             // that isn't a solid, whatever OCCT's check says of it.
@@ -3633,12 +3633,13 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_boolean_result_says_the_shapes_nearly_meet() {
+    fn an_invalid_boolean_result_says_what_can_cause_it_and_what_to_try() {
         // No input is known to make OCCT return an invalid boolean result, so the advice is
         // tested on its own: for an invalid result, and something else for OCCT failing.
         use silico_protocol::{BooleanOp, Operation, Refusal};
 
         use super::KernelError;
+        let level = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
         let cut = Operation::Boolean { op: BooleanOp::Cut };
         let invalid = KernelError::new(Refusal::ResultInvalid {
             operation: cut.clone(),
@@ -3646,9 +3647,9 @@ mod tests {
         });
         assert_eq!(
             invalid.suggestion(),
-            Some(
-                "faces or edges of the two shapes nearly meet: move one so they clearly overlap or stay clearly apart"
-            )
+            Some(&*format!(
+                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. Two nearly level faces can also {level}"
+            ))
         );
         let failed = KernelError::new(Refusal::Occt {
             operation: cut,
@@ -3656,9 +3657,7 @@ mod tests {
         });
         assert_eq!(
             failed.suggestion(),
-            Some(
-                "check that the shapes are solids that overlap: a boolean is built to a millionth of its size, so a part thinner than that can't be"
-            )
+            Some(&*format!("two nearly level faces can {level}"))
         );
     }
 

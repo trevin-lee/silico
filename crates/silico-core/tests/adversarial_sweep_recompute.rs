@@ -57,7 +57,7 @@ fn two_identical_pockets_on_identical_boxes_each_refused_in_their_own_words() {
     assert!(
         first
             .message()
-            .starts_with("pocket q0000001 removes nothing from its base b0000001"),
+            .starts_with("pocket q0000001 leaves its base b0000001 no smaller"),
         "{}",
         first.message()
     );
@@ -71,7 +71,7 @@ fn two_identical_pockets_on_identical_boxes_each_refused_in_their_own_words() {
     assert!(
         second
             .message()
-            .starts_with("pocket q0000002 removes nothing from its base b0000002"),
+            .starts_with("pocket q0000002 leaves its base b0000002 no smaller"),
         "q0000002 is told: {}",
         second.message()
     );
@@ -518,7 +518,7 @@ fn a_refused_pocket_re_added_under_a_new_id_is_refused_in_its_own_words() {
     assert!(
         error
             .message()
-            .starts_with("pocket q0000009 removes nothing from its base b0000009"),
+            .starts_with("pocket q0000009 leaves its base b0000009 no smaller"),
         "{}",
         error.message()
     );

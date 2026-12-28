@@ -5,6 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "common/advice.rs"]
+mod advice;
 #[path = "common/profile.rs"]
 mod draw;
 #[path = "common/echo.rs"]

@@ -49,9 +49,11 @@ fn thousandths(x: f64) -> f64 {
 pub const KNOWN: &[crate::corpus::Known] = &[crate::corpus::Known {
     case: "generated_15_96",
     difference: "FreeCAD built it; Silico failed: invalid_result: Cut gave an invalid result, \
-                 which was refused: the cut's result isn't a valid solid. Suggestion: faces or \
-                 edges of the two shapes nearly meet: move one so they clearly overlap or stay \
-                 clearly apart.",
+                 which was refused: the cut's result isn't a valid solid. Suggestion: if the \
+                 shapes only just touch, move one so they clearly overlap or stay clearly apart. \
+                 Two nearly level faces can also do this, here or earlier in the part. If they \
+                 should be level, give both the same value, to 6 decimals; if not, set them \
+                 further apart.",
     why: "a torus (R 12.531, r 9.057) less a torus (R 23.399, r 12.985) moved (-3.965, 0.164, \
           1.576): OCCT finds no intersection and takes the tool as inside the base, so \
           FreeCAD 1.1.3's cut is one solid turned inside out, volume -57587.21 (the base less \
@@ -281,6 +283,27 @@ mod tests {
                     "by": [-3.965, 0.164, 1.576]
                 }}
             }})
+        );
+    }
+
+    #[test]
+    fn the_known_generated_case_is_listed_in_the_words_silico_says_today() {
+        // A sweep takes generate::KNOWN's case by its whole text, and only one from seed 15
+        // makes it, outside the gate: so a change of the words is said here first. The
+        // refusal as the kernel gives it for an invalid cut, and as the oracle prints it.
+        use silico_protocol::{BooleanOp, Operation, Refusal};
+        let refused = Refusal::ResultInvalid {
+            operation: Operation::Boolean { op: BooleanOp::Cut },
+            edges: Vec::new(),
+        };
+        let said = refused.describe(None, &|e| e.to_string());
+        assert_eq!(
+            super::KNOWN[0].difference,
+            format!(
+                "FreeCAD built it; Silico failed: invalid_result: Cut gave an invalid result, which was refused: {}. Suggestion: {}",
+                said.message,
+                said.suggestion.unwrap()
+            )
         );
     }
 

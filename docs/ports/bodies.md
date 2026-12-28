@@ -21,7 +21,7 @@ A document's bodies are the solids no later feature consumes, in timeline order 
 
 **What's refused, by D2:**
 
-- a feature whose result comes apart: a pad that misses its base, a pocket that cuts it in two, a union of solids that don't touch (S5: `kernel_failed`, "the result is 2 solids");
+- a feature whose result comes apart: a pad that misses its base, a pocket that cuts it in two, a union of solids that don't touch (S5: `kernel_failed`, "makes 2 solids … not one", or "cuts its base … in two");
 - a pad or revolve of several regions (M3's decision 3, "refuse … until multi-body features exist");
 - a pattern's copies off their base (docs/design/m6.0-patterns.md, decision 6);
 - one solid used twice (`invalid_input`, naming its consumer).

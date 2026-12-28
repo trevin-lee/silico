@@ -515,8 +515,9 @@ fn hostile_tools_and_bases_are_refused_or_built_never_crashing() {
     let big = at(&mut k, block(6.0, 6.0, 6.0), [-2.0, -2.0, -2.0]);
     let e = copied(&mut k, CopiesOp::Cut, &c, &big, &[moved([0.5, 0.0, 0.0])]).unwrap_err();
     assert_eq!(e.code(), ErrorCode::KernelFailed, "{e:?}");
-    assert_eq!(e.message(), "CutCopies failed");
-    assert_eq!(e.cause(), Some("the cut's result is empty"));
+    // In the boolean's words, not the request's name.
+    assert_eq!(e.message(), "the cut's result is empty");
+    assert_eq!(e.cause(), None);
     // A mirrored result copied by a mirror again: the double reflection reads back as the
     // original's place, its volume the two cubes'.
     let in_x = Placement::Mirror {

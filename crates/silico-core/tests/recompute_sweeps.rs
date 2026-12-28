@@ -1132,7 +1132,7 @@ fn a_sweep_feature_that_changes_nothing_is_refused_and_blocks_what_uses_it() {
     assert!(
         error
             .message()
-            .starts_with("pocket qqqqqqqq removes nothing from its base bbbbbbbb"),
+            .starts_with("pocket qqqqqqqq leaves its base bbbbbbbb no smaller"),
         "{}",
         error.message()
     );

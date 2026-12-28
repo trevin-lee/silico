@@ -707,7 +707,7 @@ fn a_hole_drilled_into_a_hole_widens_it_and_a_narrower_one_inside_is_refused_in_
     assert!(
         error
             .message()
-            .starts_with("hole h0000003 removes nothing from its base h0000002"),
+            .starts_with("hole h0000003 leaves its base h0000002 no smaller"),
         "{error:?}"
     );
 }

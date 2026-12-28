@@ -10489,9 +10489,13 @@ fn pattern_checked(
     };
     let mut before = measured(&base)?;
     let several = check.steps.len() > 1;
-    for (step, key) in check.steps.iter().zip(&planned.steps) {
+    for (n, (step, key)) in check.steps.iter().zip(&planned.steps).enumerate() {
         let Some(Ok(built)) = done.get(key) else {
             return Err(unbuilt());
+        };
+        let which = crate::sketch_feature::PatternStep {
+            copying: step.original.as_ref().filter(|_| several),
+            later: n > 0,
         };
         let op = &step.op;
         if let Some(history) = &built.history {
@@ -10503,14 +10507,9 @@ fn pattern_checked(
                 step.op,
             );
             let bounds = built.summary().and_then(|summary| summary.bounds);
-            if let Some(error) = crate::pattern::solids_refused(
-                id,
-                check.kind.word(),
-                &check.base,
-                &verdict,
-                several,
-                bounds,
-            ) {
+            if let Some(error) =
+                crate::pattern::solids_refused(id, check.kind, &check.base, &verdict, which, bounds)
+            {
                 return Err(error);
             }
         }
@@ -10520,6 +10519,7 @@ fn pattern_checked(
             check.kind,
             *op,
             &check.base,
+            which,
             &before,
             &after,
         )?;
@@ -10567,7 +10567,9 @@ fn feature_outcome(
                 };
             }
             Some(Err(error)) => {
-                return FeatureOutcome::Failed(error.clone().with_feature(planned.id.as_str()));
+                return FeatureOutcome::Failed(
+                    boolean_refused(planned, key, error).with_feature(planned.id.as_str()),
+                );
             }
             None => return unbuilt(),
         }
@@ -10578,6 +10580,38 @@ fn feature_outcome(
     }) {
         Some((key, built)) => FeatureOutcome::Built { key, built },
         None => unbuilt(),
+    }
+}
+
+/// `error`, why `planned`'s step `key` failed, in the feature's own words where it's the
+/// kernel's refusal of the boolean that joins it to its base or takes it from it, or of a
+/// pattern's copies: the step is shared by every feature alike, so its own words name none.
+/// Any other error, as it is.
+fn boolean_refused(planned: &Planned, key: &Key, error: &Error) -> Error {
+    use crate::sketch_feature::{HoleChange, PatternChange, boolean_refused as refused};
+    let id = &planned.id;
+    match &planned.check {
+        Some(Check::Boolean { op, base, .. }) => refused(error, id, *op, base),
+        Some(Check::SketchFeature(check)) => refused(error, id, check.kind, &check.base),
+        Some(Check::Hole(hole)) => refused(error, id, HoleChange, &hole.base),
+        Some(Check::Pattern(check)) => {
+            let step = planned
+                .steps
+                .iter()
+                .zip(&check.steps)
+                .find(|(k, _)| *k == key);
+            match step {
+                Some((_, step)) => {
+                    let kind = PatternChange {
+                        kind: check.kind,
+                        op: step.op,
+                    };
+                    refused(error, id, kind, &check.base)
+                }
+                None => error.clone(),
+            }
+        }
+        None => error.clone(),
     }
 }
 
@@ -14275,6 +14309,46 @@ mod tests {
     }
 
     #[test]
+    fn a_patterns_step_the_kernel_refused_is_said_with_that_steps_own_advice() {
+        // The boss's copies are fused, then the hole's are cut. Whichever comes out empty is
+        // the pattern's to say, never the request's name; but only a cut's copies can have
+        // taken all of the base, so only it is told to try that.
+        use silico_protocol::{BooleanOp, Failure, Refusal};
+        let (plan, pattern, base, steps) = two_originals_plan();
+        for (n, op, first) in [
+            (0, BooleanOp::Fuse, "two nearly level faces can do this"),
+            (
+                1,
+                BooleanOp::Cut,
+                "if the copies take all of the base, move or shrink them. Two nearly level faces",
+            ),
+        ] {
+            let empty = Failure::new(Refusal::BooleanResultEmpty { op });
+            let mut done: BTreeMap<Key, StepResult> = [
+                (base, solid_of(Some(1000.0), None)),
+                (steps[0], solid_of(Some(1010.0), Some(1))),
+            ]
+            .into();
+            done.insert(
+                steps[n],
+                Err(crate::worker::failure_error("CutCopies", empty)),
+            );
+            let outcome = feature_outcome(&plan.features[pattern], &done, &BTreeMap::new());
+            let FeatureOutcome::Failed(error) = &outcome else {
+                panic!("{op:?}: {outcome:?}");
+            };
+            assert_eq!(error.code(), ErrorCode::KernelFailed);
+            assert_eq!(error.feature(), Some("t0000001"));
+            assert_eq!(
+                error.message(),
+                "linear_pattern t0000001 leaves nothing of its base q0000001: the result is no solid"
+            );
+            let advice = error.suggestion().unwrap();
+            assert!(advice.starts_with(first), "{op:?}: {advice}");
+        }
+    }
+
+    #[test]
     fn a_pattern_fails_for_want_of_a_measure_only_of_a_step_built() {
         // A measure refused of any of its steps, once built, or of its base, fails it; a
         // refusal kept for a step not built (or failed) is no one's yet.
@@ -14693,7 +14767,7 @@ mod checked_tests {
         assert!(
             error
                 .message()
-                .starts_with("cut kkkkkkkk removes nothing from its base bbbbbbbb"),
+                .starts_with("cut kkkkkkkk leaves its base bbbbbbbb no smaller"),
             "{error:?}"
         );
     }

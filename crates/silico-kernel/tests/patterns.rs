@@ -6,6 +6,7 @@
 //! names as stored references follow them. Sketches are solved as stored, by the fake
 //! sketch solver.
 
+use super::advice::advice;
 use super::close::assert_close;
 use super::pattern_docs::{
     self, SOLID, THROUGH, direction, down, failure, linear_as, mirror, of, polar, summary, up, with,
@@ -130,7 +131,14 @@ fn freecads_mirrored_cubes_double_and_its_offset_case_is_refused_off_the_base() 
     assert_eq!(error.code(), ErrorCode::KernelFailed);
     assert_eq!(
         error.message(),
-        "mirror m0000001 makes 2 solids: the copy of instance 1 doesn't touch the base, or meets it only along an edge or at a point"
+        "mirror m0000001 makes 2 solids: the copy of instance 1 isn't in one solid with the base"
+    );
+    // A mirror has no count to lower, and nothing to skip.
+    assert_eq!(
+        error.suggestion(),
+        Some(&*advice(
+            "if it doesn't touch the base, or meets it only along an edge or at a point, move what it copies, or its plane, so the copy touches the base"
+        ))
     );
     assert_eq!(error.elements(), ["1"]);
 }
@@ -160,7 +168,13 @@ fn a_copy_off_the_base_of_one_of_several_originals_is_named_with_its_original() 
     assert_eq!(error.code(), ErrorCode::KernelFailed);
     assert_eq!(
         error.message(),
-        "linear_pattern t0000001 makes 2 solids: the copy of p0000002's instance 1 doesn't touch the base, or meets it only along an edge or at a point"
+        "linear_pattern t0000001 makes 2 solids: the copy of p0000002's instance 1 isn't in one solid with the base"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(&*advice(
+            "if it doesn't touch the base, or meets it only along an edge or at a point, lower count so every instance touches the base, add those that don't to skip, or move the pattern onto the base"
+        ))
     );
     assert_eq!(error.elements(), ["1"]);
 }
@@ -796,7 +810,7 @@ fn a_copy_flush_inside_the_base_is_probed_and_its_verdict_recorded() {
         ]
     };
     // The copy flush inside alone: the step adds nothing, refused by S7's rule in its words
-    // for a fuse step (section 4.2: "adds nothing to").
+    // for a fuse step (section 4.2: "no larger").
     let model = built(
         &boss(2)
             .into_iter()
@@ -808,7 +822,7 @@ fn a_copy_flush_inside_the_base_is_probed_and_its_verdict_recorded() {
     // As measured: the volume to the measure's last bit, and the counts the kernel gives.
     assert_eq!(
         error.message(),
-        "linear_pattern t0000001 adds nothing to its base p0000002: the result's volume is the base's, 8124.999999999999 mm³ (11 faces, 24 edges, and 16 vertices, against the base's 11, 24, and 16)"
+        "linear_pattern t0000001 leaves its base p0000002 no larger: the result's volume is the base's, 8124.999999999999 mm³ (11 faces, 24 edges, and 16 vertices, against the base's 11, 24, and 16)"
     );
     // (1): 5 down, flush inside; (0, 1): 20 along x, on the plate's top, adding a boss.
     let model = built(&boss(2));
@@ -999,7 +1013,7 @@ fn a_refused_patterns_copies_that_change_nothing_are_kept_but_never_warned_of() 
     assert!(
         error
             .message()
-            .starts_with("mirror m0000001 removes nothing from its base q0000001"),
+            .starts_with("mirror m0000001 leaves its base q0000001 no smaller"),
         "{error}"
     );
     let verdicts = model.pattern_verdicts(&id("m0000001")).unwrap();
