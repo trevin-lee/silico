@@ -2037,7 +2037,11 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         ("aside", along_x(21.0, -33.6, 5.94), Some(16.0)),
         ("aside", along_x(21.0, -33.6, 5.95), Some(27.605_309)),
         ("aside, along y", along_y(19.0, -33.6, 5.94), Some(16.0)),
-        ("aside, along y", along_y(19.0, -33.6, 5.95), Some(27.605_309)),
+        (
+            "aside, along y",
+            along_y(19.0, -33.6, 5.95),
+            Some(27.605_309),
+        ),
         // Leaning by 30° it's 5.2498 again, at a place neither beside the port nor over it; and
         // the rod's side leaves it the same √(5.26² − 3.4²) under it, where it's at cos θ =
         // √((5.26² − 3.4²)/3)/3.4 = 0.6815 from the way it leans.
@@ -2209,7 +2213,11 @@ fn a_hole_is_as_deep_as_where_a_rod_as_wide_meets_the_far_side_of_what_took_its_
     // across: √(6² − 3.4²) under that one's middle.
     let wider = blind(60.0, 15.0).bored(AT, 4.2, -50.0, -25.0);
     let galleries = wider.less(&port(20.0, -25.0, 4.5));
-    is("two galleries", &galleries.less(&port(20.0, -50.0, 6.0)), 44.943_683);
+    is(
+        "two galleries",
+        &galleries.less(&port(20.0, -50.0, 6.0)),
+        44.943_683,
+    );
     // Two galleries 9 across with 6 of the block between them, a hole tapped into each from its
     // own side: two holes, and the lid's is as deep as the far side of the first.
     let apart = blind(60.0, 15.0).bored(AT, 3.4, -71.0, -40.0);
