@@ -20,6 +20,8 @@ use silico_core::fake::FakeKernel;
 use silico_core::sketch::{SketchSolver, SketchWorker};
 use tempfile::TempDir;
 
+use super::fixture;
+
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-sketch-worker");
 
 const HANG: Duration = Duration::from_secs(60);
@@ -643,8 +645,8 @@ fn a_cut_tangent_to_two_curves_at_once_is_refused_exactly_where_check_shows_no_r
     // tangencies repeats wherever the points are. So it's made where `check` shows a repeat
     // before it, and refused where it shows none, in those words, the same whichever way the IDs
     // sort. At 22.5 and 39, two of the 77 radii from 2 to 40 by halves, the rank is at
-    // PlaneGCS's own threshold, and `check` itself follows the order: there each file is asked
-    // alone, for no more than that the edit says what `check` does of it.
+    // PlaneGCS's own threshold, and `check` itself follows the order: there each file is held to
+    // the same, alone.
     let mut repeating = BTreeSet::new();
     let radii = [6.0, 14.0, 4.5, 20.0].map(|radius| (radius, true));
     for (radius, settled) in radii.into_iter().chain([(22.5, false), (39.0, false)]) {
@@ -667,10 +669,10 @@ fn a_cut_tangent_to_two_curves_at_once_is_refused_exactly_where_check_shows_no_r
                 let sketch = f.saved_sketch();
                 let done = f.call(edit, &edit_at(1, &place, &json!(null)));
                 if done["ok"] == true {
-                    assert!(repeats == 1 || !settled, "{case}: {done}");
+                    assert_eq!(repeats, 1, "{case}: {done}");
                     assert_eq!(f.problems(), json!([]), "{case}");
                     let after = f.warned("constraints_redundant").len();
-                    assert!(after <= repeats, "{case}: {after} after");
+                    assert_eq!(after, 1, "{case}: after");
                 } else {
                     assert_eq!(repeats, 0, "{case}: {done}");
                     let error = &done["errors"][0];
@@ -701,6 +703,388 @@ fn a_cut_tangent_to_two_curves_at_once_is_refused_exactly_where_check_shows_no_r
         }
     }
     assert_eq!(repeating, BTreeSet::from([0, 1]), "one kind of file alone");
+}
+
+/// The sketch `s0000001` of these points, lines, and arcs, each arc by its centre, start, and
+/// end, and these constraints, as JSON.
+fn drawn(
+    points: &[(&str, f64, f64)],
+    lines: &[[&str; 3]],
+    arcs: &[[&str; 4]],
+    constraints: &[&str],
+) -> String {
+    let points = points.iter().map(|&(id, x, y)| fixture::point(id, x, y));
+    let lines = lines
+        .iter()
+        .map(|[id, from, to]| fixture::line(id, from, to));
+    let arcs = arcs
+        .iter()
+        .map(|[id, center, start, end]| fixture::arc(id, center, start, end));
+    let joined = |members: Vec<String>| members.join(", ");
+    let fields = fixture::fields(
+        &joined(points.collect()),
+        &joined(lines.collect()),
+        "",
+        &joined(arcs.collect()),
+        &constraints.join(", "),
+    );
+    document(&[&format!(
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Drawn", {fields}}}"#
+    )])
+}
+
+/// A `sketch_merge`'s arguments: `points` merged onto the first of them.
+fn onto(points: [&str; 2]) -> String {
+    json!({"session": "s1", "revision": 1, "sketch": "s0000001", "points": points}).to_string()
+}
+
+/// `edit` asked of `file` with its IDs as drawn, and `turned`, so its constraints sort the other
+/// way: refused each time, one equation repeating where none did, in the words for that, the
+/// constraints named ones the file holds, and the file as it was.
+#[track_caller]
+fn refused_repeating_where_none_did(
+    case: &str,
+    file: &str,
+    turned: &[(&str, &str)],
+    (edit, arguments): (&str, &str),
+) {
+    let name = edit.trim_start_matches("sketch_");
+    for file in [file.to_owned(), renamed(file, turned)] {
+        let f = opened(&file);
+        assert_eq!(f.problems(), json!([]), "{case}: {file}");
+        let before = f.saved_sketch();
+        let done = f.call(edit, arguments);
+        let error = &done["errors"][0];
+        assert_eq!(
+            [&error["code"], &error["message"], &error["suggestion"]],
+            [
+                &json!("over_constrained"),
+                &json!(format!(
+                    "after the {name}, 1 of the constraints' equations repeats what the others fix, where none did before it"
+                )),
+                &json!(format!(
+                    "remove a constraint the {name} would make repeat another (those named, where any are), then make the {name} again"
+                )),
+            ],
+            "{case}: {done}"
+        );
+        for id in error["elements"].as_array().unwrap() {
+            member(&before, "constraints", id.as_str().unwrap());
+        }
+        assert_eq!(f.saved_sketch(), before, "{case}");
+    }
+}
+
+const MIDDLE: &str =
+    r#"{"id": "km000001", "type": "midpoint", "point": "pm000001", "line": "na000001"}"#;
+const ENDS_ABOUT_THE_MIDDLE: &str = r#"{"id": "km000001", "type": "symmetric", "a": "pa000001", "b": "pa000002", "about": "pm000001"}"#;
+
+#[test]
+fn an_arcs_end_merged_onto_a_lines_middle_is_made_however_the_middle_is_said() {
+    // The line from (-10, 0) to (10, 0), its middle at the origin, and an arc whose end is
+    // tangent on it there. Two equations put the middle halfway, and two the arc's end on the
+    // line and along it. Merged, the point is on the line by both: three of the four are
+    // different, the same equation stated by two constraints that each state another besides. It
+    // counts once, whether a `midpoint` says the middle or a `symmetric` of the line's ends,
+    // which a split writes a `midpoint` as; and the solver flags one of the two in part.
+    for middle in [MIDDLE, ENDS_ABOUT_THE_MIDDLE] {
+        let file = drawn(
+            &[
+                ("pa000001", -10.0, 0.0),
+                ("pa000002", 10.0, 0.0),
+                ("pm000001", 0.0, 0.0),
+                ("pp000001", 0.0, 0.0),
+                ("pc000001", 0.0, 5.0),
+                ("pc000002", 5.0, 5.0),
+            ],
+            &[["na000001", "pa000001", "pa000002"]],
+            &[["ma000001", "pc000001", "pp000001", "pc000002"]],
+            &[
+                middle,
+                &fixture::tangent_on("kt000001", "ma000001", "pp000001", "na000001", "same"),
+            ],
+        );
+        for file in [file.clone(), renamed(&file, &[("km000001", "kz000001")])] {
+            let f = opened(&file);
+            assert_eq!(f.redundant(), (json!([]), vec![]), "before: {file}");
+            f.ran("sketch_merge", &onto(["pm000001", "pp000001"]));
+            assert_eq!(
+                f.redundant(),
+                (
+                    json!([]),
+                    vec!["constraints_partially_redundant".to_owned()]
+                ),
+                "after: {file}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_split_off_its_middle_where_two_arcs_end_on_it_there_is_refused() {
+    // A limit (docs/ports/sketch-edit.md, section 6): the same line and middle, two arcs' ends
+    // tangent on it there, split at (5, 0). Six equations, of rank 4, the middle's place on the
+    // line said three times and counted once: 6 - 4 - 2 is none. Split, the middle is halfway
+    // between the pieces' outer ends, which is on neither piece's line but through the
+    // `tangent_at` that joins them: seven equations of rank 5, the two arcs' place counted once,
+    // 7 - 5 - 1.
+    let file = drawn(
+        &[
+            ("pa000001", -10.0, 0.0),
+            ("pa000002", 10.0, 0.0),
+            ("pm000001", 0.0, 0.0),
+            ("pc000001", 0.0, 5.0),
+            ("pc000002", 5.0, 5.0),
+            ("pd000001", 0.0, 7.0),
+            ("pd000002", -7.0, 7.0),
+        ],
+        &[["na000001", "pa000001", "pa000002"]],
+        &[
+            ["ma000001", "pc000001", "pm000001", "pc000002"],
+            ["mb000001", "pd000001", "pd000002", "pm000001"],
+        ],
+        &[
+            MIDDLE,
+            &fixture::tangent_on("kt000001", "ma000001", "pm000001", "na000001", "same"),
+            &fixture::tangent_on("kv000001", "mb000001", "pm000001", "na000001", "opposite"),
+        ],
+    );
+    refused_repeating_where_none_did(
+        "split",
+        &file,
+        &[("km000001", "kz000001"), ("kv000001", "ka000001")],
+        (
+            "sketch_split",
+            &edit_at(1, &json!({"at": [[5.0, 0.0]]}), &json!(null)),
+        ),
+    );
+}
+
+/// Merges that bring together two constraints that share an equation through the drawing's
+/// shape, one of each kind docs/ports/sketch-edit.md, section 6, lists: its kind, the sketch,
+/// the constraint an ID of whose sorts the other way, and the points merged. By hand, each
+/// states four equations, independent before the merge and of rank 3 after it.
+fn meeting_by_the_drawings_shape() -> Vec<(&'static str, String, [&'static str; 2])> {
+    let on = fixture::tangent_on;
+    let mirrored = |id: &str, [a, b]: [&str; 2], about: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "symmetric", "a": "{a}", "b": "{b}", "about": "{about}"}}"#
+        )
+    };
+    let base = [
+        ("pa000001", -10.0, 0.0),
+        ("pa000002", 10.0, 0.0),
+        ("pm000001", 0.0, 0.0),
+    ];
+    let ends = ["pa000001", "pa000002"];
+    vec![
+        (
+            // The line from (0, 0) to (20, 0), and one from (10, 0) to its end: an arc ends at
+            // (10, 0) on the first, and one at (0, 0) on the second.
+            "2: three points in a line, of two lines through them",
+            drawn(
+                &[
+                    ("pa000001", 0.0, 0.0),
+                    ("pa000002", 20.0, 0.0),
+                    ("pm000001", 10.0, 0.0),
+                    ("pp000001", 10.0, 0.0),
+                    ("pc000001", 10.0, 5.0),
+                    ("pc000002", 15.0, 5.0),
+                    ("pd000001", 0.0, 5.0),
+                    ("pd000002", 5.0, 5.0),
+                ],
+                &[
+                    ["na000001", "pa000001", "pa000002"],
+                    ["nb000001", "pp000001", "pa000002"],
+                ],
+                &[
+                    ["ma000001", "pc000001", "pm000001", "pc000002"],
+                    ["mb000001", "pd000001", "pa000001", "pd000002"],
+                ],
+                &[
+                    &on("km000001", "ma000001", "pm000001", "na000001", "same"),
+                    &on("kt000001", "mb000001", "pa000001", "nb000001", "same"),
+                ],
+            ),
+            ["pm000001", "pp000001"],
+        ),
+        (
+            // A base, its middle, and a centre line up from it that mirrors the base's ends.
+            "3: a pair as far from its mirror's end",
+            drawn(
+                &[
+                    &base[..],
+                    &[("pp000001", 0.0, 0.0), ("pt000001", 0.0, 15.0)],
+                ]
+                .concat(),
+                &[
+                    ["na000001", "pa000001", "pa000002"],
+                    ["nc000001", "pp000001", "pt000001"],
+                ],
+                &[],
+                &[MIDDLE, &mirrored("ks000001", ends, "nc000001")],
+            ),
+            ["pm000001", "pp000001"],
+        ),
+        (
+            // An arc about (0, 0) from (10, 0) to (6, 8), that end's mirror about the line up
+            // from its centre, (-6, 8), and a line that ends on it there, along it.
+            "4: a point as far from an arc's centre as the arc's end",
+            drawn(
+                &[
+                    ("pc000001", 0.0, 0.0),
+                    ("ps000001", 6.0, 8.0),
+                    ("pe000001", 10.0, 0.0),
+                    ("pt000001", 0.0, 15.0),
+                    ("pq000001", -6.0, 8.0),
+                    ("pp000001", -6.0, 8.0),
+                    ("pd000001", 2.0, 14.0),
+                ],
+                &[
+                    ["nc000001", "pc000001", "pt000001"],
+                    ["nd000001", "pp000001", "pd000001"],
+                ],
+                &[["ma000001", "pc000001", "pe000001", "ps000001"]],
+                &[
+                    &mirrored("km000001", ["ps000001", "pq000001"], "nc000001"),
+                    &on("kt000001", "nd000001", "pp000001", "ma000001", "opposite"),
+                ],
+            ),
+            ["pp000001", "pq000001"],
+        ),
+        (
+            // Two arcs of radius 5 about (-5, 0) and (5, 0), the first ending on the second's
+            // circle at the middle of the line between their centres.
+            "5: a contact in line with the two centres",
+            drawn(
+                &[
+                    ("pa000001", -5.0, 0.0),
+                    ("pa000002", 5.0, 0.0),
+                    ("pm000001", 0.0, 0.0),
+                    ("pp000001", 0.0, 0.0),
+                    ("pc000001", -5.0, 5.0),
+                    ("pd000001", 10.0, 0.0),
+                    ("pd000002", 5.0, 5.0),
+                ],
+                &[["na000001", "pa000001", "pa000002"]],
+                &[
+                    ["ma000001", "pa000001", "pp000001", "pc000001"],
+                    ["mb000001", "pa000002", "pd000001", "pd000002"],
+                ],
+                &[
+                    MIDDLE,
+                    &on("kt000001", "ma000001", "pp000001", "mb000001", "opposite"),
+                ],
+            ),
+            ["pp000001", "pm000001"],
+        ),
+        (
+            // A rhombus's diagonals, each mirroring the other's ends.
+            "6: two lines square, each the other's mirror",
+            drawn(
+                &[
+                    ("pa000001", -10.0, 0.0),
+                    ("pa000002", 10.0, 0.0),
+                    ("pc000001", 0.0, -6.0),
+                    ("pd000001", 0.0, 6.0),
+                    ("pq000001", 0.0, 6.0),
+                ],
+                &[
+                    ["na000001", "pa000001", "pa000002"],
+                    ["nc000001", "pc000001", "pd000001"],
+                ],
+                &[],
+                &[
+                    &mirrored("km000001", ends, "nc000001"),
+                    &mirrored("ks000001", ["pc000001", "pq000001"], "na000001"),
+                ],
+            ),
+            ["pd000001", "pq000001"],
+        ),
+        (
+            // A kite, (0, 0), (10, 0), (10, 20), and (-6, 8), square at its second corner and
+            // its fourth, where a side from each ends on the arc about the opposite corner: an
+            // arc of radius 10 about the first, and one of radius 20 about the third.
+            "7: two arcs about each other's points",
+            drawn(
+                &[
+                    ("pa000001", 0.0, 0.0),
+                    ("pm000001", 10.0, 0.0),
+                    ("pp000001", 10.0, 0.0),
+                    ("pa000002", 10.0, 20.0),
+                    ("pd000001", -6.0, 8.0),
+                    ("pc000001", -10.0, 0.0),
+                    ("pc000002", 30.0, 20.0),
+                ],
+                &[
+                    ["na000001", "pm000001", "pa000002"],
+                    ["nb000001", "pd000001", "pa000001"],
+                ],
+                &[
+                    ["ma000001", "pa000001", "pd000001", "pc000001"],
+                    ["mb000001", "pa000002", "pp000001", "pc000002"],
+                ],
+                &[
+                    &on("km000001", "na000001", "pm000001", "ma000001", "same"),
+                    &on("kt000001", "nb000001", "pd000001", "mb000001", "same"),
+                ],
+            ),
+            ["pm000001", "pp000001"],
+        ),
+    ]
+}
+
+#[test]
+fn a_merge_that_brings_together_constraints_sharing_an_equation_by_shape_is_refused() {
+    // Limits (docs/ports/sketch-edit.md, section 6): the two say the same thing of different
+    // points, so it's counted, and the merge refused, though each says more besides.
+    for (kind, file, points) in meeting_by_the_drawings_shape() {
+        refused_repeating_where_none_did(
+            kind,
+            &file,
+            &[("km000001", "kz000001")],
+            ("sketch_merge", &onto(points)),
+        );
+    }
+}
+
+#[test]
+fn the_middle_trimmed_from_a_level_line_beside_a_parallel_one_is_refused() {
+    // The line's direction is given once, by its level; the other line's by being parallel to
+    // it. Trim writes both on both pieces, as FreeCAD's does, so four equations fix three
+    // directions, where two fixed two (docs/ports/sketch-edit.md, section 6, a limit).
+    let file = drawn(
+        &[
+            ("pa000001", 0.0, 0.0),
+            ("pa000002", 40.0, 0.0),
+            ("pb000001", 15.0, -5.0),
+            ("pb000002", 15.0, 5.0),
+            ("pc000001", 25.0, -5.0),
+            ("pc000002", 25.0, 5.0),
+            ("pd000001", 0.0, 20.0),
+            ("pd000002", 40.0, 20.0),
+        ],
+        &[
+            ["na000001", "pa000001", "pa000002"],
+            ["nb000001", "pb000001", "pb000002"],
+            ["nc000001", "pc000001", "pc000002"],
+            ["nd000001", "pd000001", "pd000002"],
+        ],
+        &[],
+        &[
+            r#"{"id": "kc000001", "type": "horizontal", "line": "na000001"}"#,
+            r#"{"id": "kd000001", "type": "parallel", "a": "na000001", "b": "nd000001"}"#,
+        ],
+    );
+    refused_repeating_where_none_did(
+        "trim",
+        &file,
+        &[("kc000001", "kz000001")],
+        (
+            "sketch_trim",
+            &edit_at(1, &json!({"pick": [20.0, 0.0]}), &json!(null)),
+        ),
+    );
 }
 
 /// A line from (0, 0) to (40, 0), level by `kc000001`, a `horizontal`, and by `second`, so one

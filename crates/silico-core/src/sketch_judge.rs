@@ -164,10 +164,19 @@ pub fn judge(before: Option<&Judged>, after: &Judged, edit: WritingEdit) -> Opti
         (Ok(_), more) => {
             let (was, now) = more?;
             let repeat = if now == 1 { "repeats" } else { "repeat" };
-            let did = if was == 0 {
-                "none".to_owned()
+            // Where nothing repeats yet, there's nothing for `check` to list.
+            let (did, remove) = if was == 0 {
+                (
+                    "none".to_owned(),
+                    format!(
+                        "remove a constraint the {name} would make repeat another (those named, where any are)"
+                    ),
+                )
             } else {
-                was.to_string()
+                (
+                    was.to_string(),
+                    "remove a constraint that repeats another (those named, where any are; `check` lists the sketch's)".to_owned(),
+                )
             };
             Error::new(
                 ErrorCode::OverConstrained,
@@ -177,9 +186,7 @@ pub fn judge(before: Option<&Judged>, after: &Judged, edit: WritingEdit) -> Opti
             )
             .with_elements(named(before, after))
             .with_cause(REPEATS)
-            .with_suggestion(format!(
-                "remove a constraint that repeats another (those named, where any are; `check` lists the sketch's), then make the {name} again"
-            ))
+            .with_suggestion(format!("{remove}, then make the {name} again"))
         }
         (Err(error), _) if error.code() == ErrorCode::OverConstrained => {
             let message = format!("after the {name}, {}", error.message());

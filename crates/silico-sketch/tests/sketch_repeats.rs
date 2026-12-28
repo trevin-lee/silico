@@ -228,6 +228,84 @@ fn a_point_two_tangencies_or_midpoints_hold_on_one_curve_is_counted_once_and_an_
 }
 
 #[test]
+fn a_symmetric_of_a_lines_ends_about_a_point_counts_as_its_midpoint_does() {
+    // Line b from (-10, 0) to (10, 0), c the same line drawn back, m from b's middle, (0, 0), up
+    // to (0, 15), and arc r, a quarter turn about (0, 5), starting at the middle, tangent on b.
+    // The middle's place is two equations, and the tangency two, "it's on b" in both: rank 3 of
+    // 4, counted once. Or b in two pieces, ending at (5, 0), on one line by the `tangent_at`
+    // there: then the middle is on the first piece only through that, so it's counted.
+    let mut worker = SketchWorker::start_worker(Path::new(WORKER)).unwrap();
+    let points = [
+        point("p0000000", -10.0, 0.0),
+        point("p0000001", 10.0, 0.0),
+        point("p0000002", 0.0, 0.0),
+        point("p0000003", 5.0, 5.0),
+        point("p0000004", 0.0, 15.0),
+        point("p0000005", 5.0, 0.0),
+        point("q0000000", 0.0, 5.0),
+    ];
+    let mirror = line("m0000000", "p0000002", "p0000004");
+    let whole = [
+        line("b0000000", "p0000000", "p0000001"),
+        line("c0000000", "p0000001", "p0000000"),
+        mirror.clone(),
+    ]
+    .join(", ");
+    let pieces = [
+        line("b0000000", "p0000000", "p0000005"),
+        line("c0000000", "p0000005", "p0000001"),
+        mirror,
+    ]
+    .join(", ");
+    let about_middle =
+        r#""type": "symmetric", "a": "p0000000", "b": "p0000001", "about": "p0000002""#;
+    let turned_about =
+        r#""type": "symmetric", "a": "p0000001", "b": "p0000000", "about": "p0000002""#;
+    let about_line =
+        r#""type": "symmetric", "a": "p0000000", "b": "p0000001", "about": "m0000000""#;
+    let middle = r#""type": "midpoint", "point": "p0000002", "line": "b0000000""#;
+    let middle_of_back = r#""type": "midpoint", "point": "p0000002", "line": "c0000000""#;
+    let arc_on = r#""type": "tangent_on", "a": "r0000000", "at": "p0000002", "b": "b0000000", "direction": "same""#;
+    let on = r#""type": "on", "point": "p0000002", "curve": "b0000000""#;
+    let joined = r#""type": "tangent_at", "a": "b0000000", "b": "c0000000", "at": "p0000005", "direction": "same""#;
+    for (lines, types, count) in [
+        (&whole, vec![middle, arc_on], 0),
+        (&whole, vec![about_middle, arc_on], 0),
+        (&whole, vec![turned_about, arc_on], 0),
+        // Of the line drawn back, whose two ends are b's.
+        (&whole, vec![middle_of_back, arc_on], 0),
+        // An `on` says the place alone.
+        (&whole, vec![about_middle, on], 1),
+        (&whole, vec![about_middle, arc_on, on], 1),
+        // The middle said twice: its place counted once, how far along again.
+        (&whole, vec![about_middle, middle], 1),
+        (&whole, vec![about_middle, turned_about], 1),
+        // The ends of two lines.
+        (&pieces, vec![about_middle, arc_on, joined], 1),
+        (&pieces, vec![about_middle, turned_about], 2),
+        // About a line: m starts at the middle, so the pair's middle is on it, as `symmetric`
+        // about it says too, beside the pair square to it.
+        (&whole, vec![middle, about_line], 1),
+        (&whole, vec![about_line, about_line], 2),
+    ] {
+        for turned in [false, true] {
+            let drawn = sketch(
+                &points,
+                lines,
+                "",
+                &arc("r0000000", "q0000000", "p0000002", "p0000003"),
+                &constraints(&types, turned),
+            );
+            assert_eq!(
+                counted(&drawn, &mut worker),
+                (Some(count), 0),
+                "{turned}: {types:?}, {lines}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_line_touching_two_circles_at_an_arcs_end_repeats_twice_and_ending_there_once() {
     // Circle c above line a and d below it, each touching it at s, (20, 0), where arc r starts,
     // held on a and tangent on both circles. As drawn each edge tangency is a double root: s on

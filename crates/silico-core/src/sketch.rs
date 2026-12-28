@@ -18,7 +18,7 @@ pub use silico_protocol::MovedOnce;
 
 use crate::document::{
     Angle as DocumentAngle, Checked, Coordinate, Direction, ElementId, FeatureId, Form, Length,
-    LineSide, MemberPaths, Operation, Reference, Sketch, SketchConstraint, TangentSide,
+    LineSide, MemberPaths, Operation, Reference, Sketch, SketchConstraint, SketchLine, TangentSide,
 };
 use crate::worker::{Executable, Worker, WorkerKind};
 use crate::{Error, ErrorCode};
@@ -1810,10 +1810,11 @@ impl Translation {
     /// the equations stated ([`SolverConstraint::rows`]) less the freedoms they take from the
     /// geometry: the solver's freedoms for the geometry alone ([`Diagnosis::untranslated`]:
     /// arcs' own rules can repeat each other, as a split circle's do, and nobody stated them)
-    /// less those `diagnosis` leaves. A point that two or more end tangencies or midpoints hold
-    /// on one curve is counted once: each says it's on the curve inside what else it says, so a
-    /// file can't say both and not repeat that. An `on` beside one is a repeat: it says that
-    /// alone.
+    /// less those `diagnosis` leaves. The same equation, stated by constraints that each state
+    /// another besides, counts once: that a point is on a line or a circle, said by a
+    /// `tangent_on`, a `midpoint`, or a `symmetric` of a line's two ends about the point, which
+    /// is its `midpoint` and sent as one. An `on` beside one of them is a repeat: it says that
+    /// alone. Other pairs that share an equation are counted, a limit the note lists.
     ///
     /// None repeats where `diagnosis` flags no constraint, and the geometry isn't asked about:
     /// PlaneGCS flags one in every set of dependent equations a constraint has one in.
@@ -1833,13 +1834,33 @@ impl Translation {
         let taken = i64::from(geometry.dofs.max(0)) - i64::from(diagnosis.dofs.max(0));
         let constraints = self.system.constraints.iter();
         let stated = constraints.filter(|c| c.tag().is_some()).map(|c| c.rows());
-        let mut held: BTreeMap<(&Reference, &Reference), i64> = BTreeMap::new();
+        // A line is its two ends, which is how a `symmetric` names it; a circle, itself.
+        let ends = |line: &SketchLine| {
+            [&line.from, &line.to]
+                .map(|end| Reference::Element(end.clone()))
+                .into()
+        };
+        let lines: BTreeMap<&ElementId, BTreeSet<Reference>> =
+            self.sketch.lines.iter().map(|l| (&l.id, ends(l))).collect();
+        let curve = |curve: &Reference| {
+            let line = curve.element().and_then(|id| lines.get(id));
+            line.cloned().unwrap_or_else(|| [curve.clone()].into())
+        };
+        let mut held: BTreeMap<(&Reference, BTreeSet<Reference>), i64> = BTreeMap::new();
         for c in &self.constraints {
-            if let Some(hold) = c.form.hold()
-                && !matches!(c.form, Form::On { .. })
-            {
-                *held.entry(hold).or_default() += 1;
-            }
+            let hold = match &c.form {
+                Form::TangentOn { at, b, .. } => (at, curve(b)),
+                Form::Midpoint { point, line } => (point, curve(line)),
+                Form::Symmetric { a, b, about } if self.point_ref(about).is_ok() => {
+                    let pair = [a.clone(), b.clone()].into();
+                    if !lines.values().any(|ends| *ends == pair) {
+                        continue;
+                    }
+                    (about, pair)
+                }
+                _ => continue,
+            };
+            *held.entry(hold).or_default() += 1;
         }
         let said_again: i64 = held.into_values().map(|holds| holds - 1).sum();
         Ok(stated.sum::<usize>() as i64 - taken - said_again)

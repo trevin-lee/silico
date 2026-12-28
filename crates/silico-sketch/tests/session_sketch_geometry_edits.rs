@@ -434,7 +434,7 @@ fn a_merge_of_two_locked_ends_makes_a_lock_redundant_and_is_refused_as_main_roll
             "elements_total": 2,
             "parameter": null,
             "cause": REPEATS,
-            "suggestion": "remove a constraint that repeats another (those named, where any are; `check` lists the sketch's), then make the merge again",
+            "suggestion": "remove a constraint the merge would make repeat another (those named, where any are), then make the merge again",
             "candidates": [],
             "ranking": [],
             "advice": null
