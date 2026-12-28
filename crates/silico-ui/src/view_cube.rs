@@ -430,16 +430,16 @@ mod tests {
     /// 0.8856 radians, its click taken from then.
     #[test]
     fn a_face_is_labelled_and_clicked_past_a_quarter_and_a_corner_past_a_tenth() {
-        let from = |angle: f64| {
-            let (s, c) = (libm::sin(angle), libm::cos(angle));
+        let seen = |eye: [f64; 3]| {
             ViewCube::seen_by(&Camera {
                 projection: silico_protocol::Projection::Orthographic { view_height: 80.0 },
-                eye: [0.0, -100.0 * c, 100.0 * s],
+                eye,
                 target: [0.0; 3],
                 up: [0.0, 0.0, 1.0],
             })
             .unwrap()
         };
+        let from = |angle: f64| seen([0.0, -100.0 * libm::cos(angle), 100.0 * libm::sin(angle)]);
         let top = |cube: &ViewCube| cube.faces().find(|f| f.view == NamedView::Top);
         let takes =
             |cube: &ViewCube, name: &str| cube.parts().iter().any(|part| part.view.name() == name);
@@ -451,6 +451,15 @@ mod tests {
         assert!(takes(&high, "top"));
         assert!(!takes(&from(0.88), "top_back"));
         assert!(takes(&from(0.89), "top_back"));
+        // At a tenth itself it isn't taken: from 7 back and 1 up, the top's edges with the sides,
+        // (±1, 0, 1)/√2, each face the view by 1/√50 · 1/√2 = 1/10, and at this eye by the double
+        // 0.1.
+        let (at, past) = (seen([0.0, -7.7, 1.1]), seen([0.0, -7.7, 1.100_001]));
+        for view in [NamedView::TopLeft, NamedView::TopRight] {
+            assert_eq!(at.facing(view.direction()), CUBE_CORNER_SHOWN);
+            assert!(!takes(&at, view.name()));
+            assert!(takes(&past, view.name()));
+        }
     }
 
     /// Each face's label reads from outside the cube (its right × up is its normal) and

@@ -821,6 +821,40 @@ mod tests {
     }
 
     #[test]
+    fn a_letters_quadratic_curve_is_a_curve_of_its_path() {
+        // The app's own font has none (CFF's curves are cubic), so no label shows this. The face
+        // is 8 points to a half side, its middle at (100, 100), and the font 8 units to one: a
+        // point to a unit, y up.
+        let on = OnFace {
+            middle: point(px(100.0), px(100.0)),
+            face: SeenFace {
+                view: NamedView::Front,
+                fill: theme::VIEW_CUBE_LABEL,
+                centre: [0.0, 0.0],
+                across: [8.0, 0.0],
+                down: [0.0, 8.0],
+                labelled: true,
+            },
+        };
+        let mut letters = Letters {
+            path: PathBuilder::fill(),
+            on: &on,
+            scale: 0.125,
+            from: [0.0, 0.0],
+        };
+        letters.move_to(0.0, 0.0);
+        letters.quad_to(2.0, 8.0, 8.0, 0.0);
+        letters.close();
+        let mut by_hand = PathBuilder::fill();
+        by_hand.move_to(point(px(100.0), px(100.0)));
+        by_hand.curve_to(point(px(108.0), px(100.0)), point(px(102.0), px(92.0)));
+        by_hand.close();
+        // GPUI's path isn't compared by `==`, but its `Debug` writes every number of its curves.
+        let written = |path: PathBuilder| format!("{:?}", path.build().unwrap());
+        assert_eq!(written(letters.path), written(by_hand));
+    }
+
+    #[test]
     fn what_is_written_over_the_view_stays_left_of_the_cube_and_its_buttons() {
         // The cube 16 in from the right and 92 wide, 4 to its buttons, 22 wide, and 8 more.
         assert_eq!(CUBE_COLUMN, 142.0);
