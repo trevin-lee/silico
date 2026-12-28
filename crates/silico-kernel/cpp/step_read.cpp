@@ -301,16 +301,12 @@ std::unique_ptr<std::string> StepReading::brep_there(uint32_t solid) const {
       brep_bytes(sound(shape_of(solid)).Located(placed_.at(solid).at)));
 }
 
-rust::Vec<uint32_t> StepReading::unread() const { return of(reading_->unread()); }
-
-uint32_t StepReading::triangulated() const { return reading_->triangulated(); }
-
 uint32_t StepReading::other_files() const { return reading_->other_files(); }
 
 std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most) {
   return std::make_unique<StepReading>(file, most);
 }
 
-bool is_short_name(rust::Str kind) { return silico_step::is_short_name(std::string(kind)); }
+rust::String step_name(rust::Str kind) { return silico_step::name_of(std::string(kind)); }
 
 } // namespace silico

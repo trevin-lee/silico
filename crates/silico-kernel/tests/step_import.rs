@@ -842,6 +842,24 @@ fn a_solid_of_triangles_is_counted_and_never_a_solid() {
     assert_eq!(entity, block);
     close(volume, 1000.0);
     assert_eq!((came.triangulated, came.left_out.total), (1, 0));
+
+    // Set elsewhere, as AP242 writes one, of several kinds at once, which OCCT doesn't know.
+    let mut moved = StepText::new();
+    let mesh = moved.triangles(&corners, &triangles, None);
+    let face = moved.of_kind("TRIANGULATED_FACE")[0];
+    let to = moved.placement([5.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    moved.replace(
+        mesh,
+        format!(
+            "( GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#{to}) \
+             REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SOLID((#{face}),$) )"
+        ),
+    );
+    let shape = moved.representation("TESSELLATED_SHAPE_REPRESENTATION", &[mesh]);
+    moved.product("Mesh", shape);
+    let came = read(moved.bytes());
+    assert_eq!((came.solids, came.triangulated), (vec![], 1));
+    assert_eq!((came.left_out.total, came.unknown.total), (0, 0));
 }
 
 #[test]

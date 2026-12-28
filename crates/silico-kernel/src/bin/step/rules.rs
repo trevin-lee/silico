@@ -23,8 +23,8 @@ const ONE_UNIT: f64 = 1e-9;
 /// B-spline's is or its knots are, which OCCT makes nothing of; and what is looked for itself, a
 /// representation's context and the units among a context's ([`Reached::units_fault`]). An
 /// item OCCT doesn't know in a plain `SHAPE_REPRESENTATION` may be a drawing's, so it's let by, and
-/// named ([`super::uses::Stated::items`]); a solid's own kinds of representation hold no such
-/// thing, and none holds nothing at all.
+/// named if it's a solid by its kind ([`super::uses::Stated::owed`]); a solid's own kinds of
+/// representation hold no such thing, and none holds nothing at all.
 pub(super) fn note_fault(note: &StepNote) -> Option<StepFault> {
     let StepNote {
         entity,

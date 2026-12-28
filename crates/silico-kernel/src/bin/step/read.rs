@@ -3,8 +3,9 @@
 //! OCCT from: its text gone through for what OCCT would misread; the file parsed; what its solids
 //! rest on, its points, its assembly, its units, and its frames checked, and its solids counted
 //! by where it puts them, before anything is transferred, since OCCT hangs or crashes on some
-//! and guesses at the rest; the whole transferred, healed; its solids counted again as they came, before any is measured, and held
-//! to where the file puts them; and what came of each checked, once however often it's placed.
+//! and guesses at the rest; the whole transferred, healed; its solids counted again as they came,
+//! before any is measured, and held to where the file puts them; and what came of each checked,
+//! once however often it's placed.
 //! What a file is refused for is decided in [`rules`] and [`places`], from facts the C++ gives.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,8 +16,8 @@ use silico_kernel::{KernelError, Shape};
 use silico_protocol::{
     Blob, Failure, FailureKind, LooseShapes, MAX_LENGTH, MAX_STEP_COORDINATE, MAX_STEP_PLACES,
     MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault,
-    StepCame, StepFault, StepLeftOut, StepPlace, StepRead, StepShape, StepSolid, StepUses,
-    check_step_file, unsound,
+    StepCame, StepFault, StepLeftOut, StepPlace, StepRead, StepShape, StepSolid, StepUnknown,
+    StepUses, check_step_file, unsound,
 };
 
 use super::ffi;
@@ -64,7 +65,7 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         Ok(left) => left,
         Err(fault) => return Err(refused(&reading, fault)),
     };
-    for entity in left.into_iter().chain(reading.unread().map_err(thrown)?) {
+    for entity in left {
         left_out.insert(reading.number(entity).map_err(thrown)?);
     }
     let shapes = (0..reading.shapes())
@@ -79,7 +80,8 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         loose: counts(&reading.counts().map_err(thrown)?).loose,
         uses,
         left_out: StepLeftOut::of(&left_out),
-        triangulated: reading.triangulated().map_err(thrown)?,
+        unknown: unknown(&stated)?,
+        triangulated: stated.triangulated,
         other_files: reading.other_files().map_err(thrown)?,
     })
 }
@@ -90,8 +92,9 @@ fn before(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
 ) -> Result<Result<Stands, StepFault>, Failure> {
-    for &kind in &stated.kinds {
-        if ffi::is_short_name(kind).map_err(thrown)? {
+    for &kind in stated.kinds.keys() {
+        let name = ffi::step_name(kind).map_err(thrown)?;
+        if !name.is_empty() && name != kind {
             let what = format!("it calls a kind of entity {kind}, STEP's short name for it");
             return Ok(Err(StepFault::Damaged { what }));
         }
@@ -126,7 +129,7 @@ fn before(
     if let Some(fault) = fault {
         return Ok(Err(fault));
     }
-    let facts = facts(stated, reading, &assembly, reached, &units)?;
+    let facts = facts(reading, &assembly, reached, &units)?;
     Ok(places::stands(&assembly, &facts).and_then(|stands| {
         let solids = stands.solids();
         if solids > u64::from(MAX_STEP_SOLIDS) {
@@ -136,9 +139,19 @@ fn before(
     }))
 }
 
-/// What the file, which states what's `stated`, says of where `assembly`'s solids stand.
+/// The kinds OCCT has no name for that statements are `stated` to be of.
+fn unknown(stated: &Stated) -> Result<StepUnknown, Failure> {
+    let mut all = BTreeMap::new();
+    for (&kind, &statements) in &stated.kinds {
+        if ffi::step_name(kind).map_err(thrown)?.is_empty() {
+            all.insert(kind, statements);
+        }
+    }
+    Ok(StepUnknown::of(&all))
+}
+
+/// What the file says of where `assembly`'s solids stand.
 fn facts(
-    stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
     assembly: &Assembly,
     reached: Reached,
@@ -157,15 +170,6 @@ fn facts(
         let of_it = reading.as_mut().frames_in(shape).map_err(thrown)?;
         frames.insert(shape, of_it);
     }
-    let uses = reading.uses().map_err(thrown)?;
-    let mut gone_through = BTreeSet::new();
-    let ends = uses.iter().flat_map(|one| [one.first, one.second]);
-    for end in ends.filter(|&end| end != 0) {
-        let number = reading.number(end).map_err(thrown)?;
-        if stated.gone_through.contains(&number) {
-            gone_through.insert(end);
-        }
-    }
     Ok(Facts {
         reached,
         units: units
@@ -174,15 +178,14 @@ fn facts(
             .collect(),
         placements,
         frames,
-        uses,
-        gone_through,
+        uses: reading.uses().map_err(thrown)?,
     })
 }
 
 /// What became of the uses of a shape that are `stated`, counted, and the numbers of those left
-/// out, one that isn't written as its kind is among them, and of what's a solid in the file's
-/// text, or may be one, and isn't one OCCT knows; refused if the text states a use that `stands`
-/// has no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
+/// out, one that isn't written as its kind is among them, and of what's owed ([`Stated::owed`])
+/// and isn't a solid OCCT knows; refused if the text states a use that `stands` has no account
+/// of, or it goes by one that the text doesn't state ([`uses`], the rule).
 fn account(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
@@ -212,7 +215,7 @@ fn account(
     let solids = solids
         .map(|entity| reading.number(entity).map_err(thrown))
         .collect::<Result<BTreeSet<u32>, Failure>>()?;
-    left.extend(stated.items.difference(&solids));
+    left.extend(stated.owed.difference(&solids));
     Ok((uses, left))
 }
 

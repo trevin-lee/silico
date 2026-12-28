@@ -1255,6 +1255,7 @@ fn step_read(file: &[u8]) -> Result<Reply, Error> {
         loose: silico_protocol::LooseShapes::default(),
         uses: silico_protocol::StepUses::default(),
         left_out: silico_protocol::StepLeftOut::default(),
+        unknown: silico_protocol::StepUnknown::default(),
         triangulated: 0,
         other_files: 0,
     })))

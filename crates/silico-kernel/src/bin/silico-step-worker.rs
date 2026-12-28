@@ -85,7 +85,7 @@ mod ffi {
         Shown,
         /// OCCT makes nothing of it, and it may be of a solid.
         Left,
-        /// There's no solid that OCCT knows in `first`, what it's of.
+        /// There's no solid that OCCT knows in what it's of.
         Bare,
         /// OCCT goes by it, wherever it comes to either of what it's between.
         Tied,
@@ -225,7 +225,7 @@ mod ffi {
 
         type StepReading<'a>;
         fn step_reading<'a>(file: &'a [u8], most: u64) -> Result<UniquePtr<StepReading<'a>>>;
-        fn is_short_name(kind: &str) -> Result<bool>;
+        fn step_name(kind: &str) -> Result<String>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
         fn statements(self: &StepReading) -> Result<Vec<u32>>;
@@ -260,8 +260,6 @@ mod ffi {
         fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
         fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;
         fn brep_there(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
-        fn unread(self: &StepReading) -> Result<Vec<u32>>;
-        fn triangulated(self: &StepReading) -> Result<u32>;
         fn other_files(self: &StepReading) -> Result<u32>;
     }
 }

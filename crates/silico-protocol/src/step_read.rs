@@ -4,7 +4,7 @@
 //! keep theirs; and what isn't a solid, counted. The STEP worker reads the file's bytes and
 //! says what came as data; the words are here, for the core.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,14 @@ pub const MAX_STEP_TOLERANCE: f64 = 1.0;
 /// ([`StepLeftOut::first`]).
 pub const MAX_STEP_NAMED: usize = 100;
 
+/// The most kinds a read names of those OCCT has no name for ([`StepUnknown::first`]). A file in
+/// another schema, as a tool's catalogue is, may have dozens, which say nothing of a solid.
+pub const MAX_STEP_UNKNOWN: usize = 20;
+
+/// The longest name such a kind is given, in characters, the rest cut off: longer than any that
+/// AP203, AP214, or AP242 has, the longest being 85.
+pub const MAX_STEP_KIND: usize = 100;
+
 /// How far a place may be from a turn and a move, as each entry of its turn's columns against
 /// each other: rounding, through as deep an assembly as is read.
 const RIGID: f64 = 1e-9;
@@ -85,6 +93,8 @@ pub struct StepRead {
     /// What of the file was left out: nothing if every solid it states came to each place it
     /// gives it.
     pub left_out: StepLeftOut,
+    /// The kinds of statement OCCT has no name for: a note, and no part of what's left out.
+    pub unknown: StepUnknown,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
     /// The other files it names, which are never opened.
@@ -102,8 +112,8 @@ pub struct StepUses {
     /// Those only a drawing or a style makes, or that say something else of two parts, which
     /// put nothing anywhere.
     pub shown: u32,
-    /// Those of what has no solid in it, as far as the worker went through it: none that OCCT
-    /// knows, and what may be one that it doesn't is named in [`StepRead::left_out`].
+    /// Those of what has no solid in it that OCCT knows. One that it doesn't know, or makes
+    /// nothing of, is named in [`StepRead::left_out`] by itself.
     pub bare: u32,
     /// Those left out, each named in [`StepRead::left_out`].
     pub left: u32,
@@ -111,10 +121,10 @@ pub struct StepUses {
 
 /// What a STEP file states and its read left out, by its entities' numbers in the file: a use of
 /// a shape that puts no solid where the file says one goes, or doesn't say where; a solid that
-/// came to none of the places the file gives it, or not to each, or that it gives none; an entity
-/// OCCT doesn't know that bounds a solid; and what OCCT makes nothing of and is a solid by its
-/// kind, whatever holds it, or an item of a shape that may be one, being of no kind known to be
-/// none. A copy lost may be named by its item and by its use, so this isn't a number of solids.
+/// came to none of the places the file gives it, or not to each, or that it gives none; one that
+/// OCCT doesn't know or makes nothing of, whatever holds it; a closed shell that a shape lists by
+/// itself; and what a part has for its shape that isn't one. A copy lost may be named by its item
+/// and by its use, so this isn't a number of solids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepLeftOut {
     pub total: u32,
@@ -140,6 +150,70 @@ impl StepLeftOut {
         ordered
             .filter(|(one, next)| one >= next)
             .map(|(one, next)| format!("#{next} is named left out after #{one}"))
+            .next()
+    }
+}
+
+/// The kinds of statement in a STEP file that OCCT has no name for, and so reads nothing of. Most
+/// have nothing to do with a solid, and one that does is named by itself where it's of a kind of
+/// solid STEP has ([`StepLeftOut`]); but a kind misspelt, or a program's own, may be one that
+/// nothing else says was in the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepUnknown {
+    /// How many kinds there are.
+    pub total: u32,
+    /// The first [`MAX_STEP_UNKNOWN`] of them, by name.
+    pub first: Vec<StepUnknownKind>,
+}
+
+/// A kind of statement that OCCT has no name for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepUnknownKind {
+    /// What the file calls it (`XBLOCK`), its first [`MAX_STEP_KIND`] characters.
+    pub kind: String,
+    /// How many statements are of it.
+    pub statements: u32,
+}
+
+impl StepUnknown {
+    /// `all` such kinds, each with how many statements are of it. Kinds alike as far as they're
+    /// named are one.
+    pub fn of(all: &BTreeMap<&str, u32>) -> Self {
+        let mut named: BTreeMap<String, u32> = BTreeMap::new();
+        for (kind, statements) in all {
+            let of = named.entry(kind.chars().take(MAX_STEP_KIND).collect());
+            let of = of.or_default();
+            *of = of.saturating_add(*statements);
+        }
+        Self {
+            total: u32::try_from(named.len()).unwrap_or(u32::MAX),
+            first: named
+                .into_iter()
+                .take(MAX_STEP_UNKNOWN)
+                .map(|(kind, statements)| StepUnknownKind { kind, statements })
+                .collect(),
+        }
+    }
+
+    /// What's wrong with it, if it isn't as [`Self::of`] makes one.
+    fn fault(&self) -> Option<String> {
+        let named = self.first.len();
+        if named != MAX_STEP_UNKNOWN.min(self.total as usize) {
+            return Some(format!("{named} kinds are named of {} unknown", self.total));
+        }
+        for one in &self.first {
+            let long = one.kind.chars().count();
+            if long == 0 || long > MAX_STEP_KIND || one.statements == 0 {
+                return Some(format!(
+                    "an unknown kind's name is {long} characters, and {} statements are of it",
+                    one.statements
+                ));
+            }
+        }
+        let ordered = self.first.iter().zip(self.first.iter().skip(1));
+        ordered
+            .filter(|(one, next)| one.kind >= next.kind)
+            .map(|(one, next)| format!("the unknown kind {} is after {}", next.kind, one.kind))
             .next()
     }
 }
@@ -642,13 +716,13 @@ impl StepRead {
     /// solids, each a turn and a move from its shape's own frame, the shapes in the order
     /// they're placed in and none unplaced, a shape that came as a solid sound as
     /// [`StepCame::Solid`] says, one that didn't not said to have, and each solid's tables
-    /// those of one shape ([`ReadSolid::validate`]); and what's left out named in order, each use
-    /// said to be among it.
+    /// those of one shape ([`ReadSolid::validate`]); what's left out named in order, each use
+    /// said to be among it; and the unknown kinds named in order, each of some statement.
     pub fn validate(&self) -> Result<(), String> {
         if self.solids.len() > MAX_STEP_SOLIDS as usize {
             return Err(format!("it has {} solids", self.solids.len()));
         }
-        if let Some(fault) = self.left_out.fault() {
+        if let Some(fault) = self.left_out.fault().or_else(|| self.unknown.fault()) {
             return Err(fault);
         }
         if self.uses.left > self.left_out.total {
@@ -1305,6 +1379,7 @@ mod tests {
             loose: LooseShapes::default(),
             uses: StepUses::default(),
             left_out: StepLeftOut::default(),
+            unknown: StepUnknown::default(),
             triangulated: 0,
             other_files: 0,
         }
@@ -1403,6 +1478,90 @@ mod tests {
             (read(2, &[9, 4], 0), "#4 is named left out after #9"),
             (read(2, &[4, 4], 0), "#4 is named left out after #4"),
             (read(2, &[4, 9], 3), "3 uses are left out, of 2 left out"),
+        ] {
+            assert_eq!(wrong.validate(), Err(says.to_owned()));
+        }
+    }
+
+    #[test]
+    fn unknown_kinds_are_named_in_order_each_once_and_past_twenty_counted() {
+        assert_eq!(StepUnknown::of(&BTreeMap::new()), StepUnknown::default());
+        let kind = |kind: &str, statements| StepUnknownKind {
+            kind: kind.to_owned(),
+            statements,
+        };
+        let some = BTreeMap::from([("XBLOCK", 2), ("TACTILE_NOTE", 1)]);
+        assert_eq!(
+            StepUnknown::of(&some),
+            StepUnknown {
+                total: 2,
+                first: vec![kind("TACTILE_NOTE", 1), kind("XBLOCK", 2)],
+            }
+        );
+        let names: Vec<String> = (10..31).map(|n| format!("KIND_{n}")).collect();
+        for (many, total) in [(20, 20), (21, 21)] {
+            let all = names.iter().take(many).map(|name| (name.as_str(), 3));
+            let unknown = StepUnknown::of(&all.collect());
+            assert_eq!((unknown.total, unknown.first.len()), (total, 20));
+            assert_eq!(unknown.first.last(), Some(&kind("KIND_29", 3)));
+        }
+        // A name of a hundred characters is whole, and two that differ only past them are one
+        // kind.
+        let long = "K".repeat(100);
+        let [one, other] = ["A", "B"].map(|end| format!("{long}{end}"));
+        let all = [(&long, 1), (&one, 2), (&other, u32::MAX)];
+        let all = all.map(|(name, statements)| (name.as_str(), statements));
+        assert_eq!(
+            StepUnknown::of(&BTreeMap::from(all)),
+            StepUnknown {
+                total: 1,
+                first: vec![kind(&long, u32::MAX)],
+            }
+        );
+
+        let read = |total, first: Vec<StepUnknownKind>| StepRead {
+            unknown: StepUnknown { total, first },
+            ..file(vec![], vec![])
+        };
+        let twenty = || names.iter().take(20).map(|name| kind(name, 1)).collect();
+        for good in [
+            read(1, vec![kind(&long, 1)]),
+            read(2, vec![kind("A", 1), kind("B", u32::MAX)]),
+            read(20, twenty()),
+            read(u32::MAX, twenty()),
+        ] {
+            assert_eq!(good.validate(), Ok(()));
+        }
+        for (wrong, says) in [
+            (read(1, vec![]), "0 kinds are named of 1 unknown"),
+            (
+                read(0, vec![kind("A", 1)]),
+                "1 kinds are named of 0 unknown",
+            ),
+            (
+                read(21, vec![kind("A", 1)]),
+                "1 kinds are named of 21 unknown",
+            ),
+            (
+                read(1, vec![kind(&one, 1)]),
+                "an unknown kind's name is 101 characters, and 1 statements are of it",
+            ),
+            (
+                read(1, vec![kind("", 1)]),
+                "an unknown kind's name is 0 characters, and 1 statements are of it",
+            ),
+            (
+                read(1, vec![kind("A", 0)]),
+                "an unknown kind's name is 1 characters, and 0 statements are of it",
+            ),
+            (
+                read(2, vec![kind("B", 1), kind("A", 1)]),
+                "the unknown kind A is after B",
+            ),
+            (
+                read(2, vec![kind("A", 1), kind("A", 1)]),
+                "the unknown kind A is after A",
+            ),
         ] {
             assert_eq!(wrong.validate(), Err(says.to_owned()));
         }

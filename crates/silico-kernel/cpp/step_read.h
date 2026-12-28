@@ -82,7 +82,6 @@
 #include <StepRepr_RepresentationRelationshipWithTransformation.hxx>
 #include <StepRepr_SpecifiedHigherUsageOccurrence.hxx>
 #include <StepRepr_SuppliedPartRelationship.hxx>
-#include <StepShape_ClosedShell.hxx>
 #include <StepShape_ContextDependentShapeRepresentation.hxx>
 #include <StepShape_PolyLoop.hxx>
 #include <StepShape_ShapeDefinitionRepresentation.hxx>
@@ -293,7 +292,7 @@ enum class Fate {
   Shown,
   // OCCT makes nothing of it, and it may be of a solid.
   Left,
-  // There's no solid that OCCT knows in `first`, what it's of.
+  // There's no solid that OCCT knows in what it's of.
   Bare,
   // OCCT goes by it, wherever it comes to either of what it's between.
   Tied,
@@ -700,34 +699,6 @@ public:
     return out;
   }
 
-  // The entities OCCT doesn't know that hold a closed shell nothing it knows does: solids, as
-  // like as not, which nothing else says were in the file.
-  std::vector<int> unread() const {
-    std::vector<int> all;
-    // Each shell, and whether only such entities hold it, asked once.
-    std::map<int, bool> shells;
-    for (int i = 1; i <= model()->NbEntities(); ++i) {
-      if (!model()->Value(i)->IsKind(STANDARD_TYPE(StepData_UndefinedEntity))) {
-        continue;
-      }
-      for (Interface_EntityIterator held = graph().Shareds(model()->Value(i)); held.More();
-           held.Next()) {
-        if (!held.Value()->IsKind(STANDARD_TYPE(StepShape_ClosedShell))) {
-          continue;
-        }
-        const auto [shell, is_new] = shells.emplace(at(held.Value()), false);
-        if (is_new) {
-          shell->second = only_unknown_hold(held.Value());
-        }
-        if (shell->second) {
-          all.push_back(i);
-          break;
-        }
-      }
-    }
-    return all;
-  }
-
   // The name and id of the product a stated solid is in, as the file's bytes give them (UTF-8
   // where the file keeps to the standard); empty if it's in none, by the links it was read with.
   Product product(int entity) const {
@@ -754,15 +725,6 @@ public:
       }
     }
     return {};
-  }
-
-  // The solids and shells the file holds as triangles.
-  uint32_t triangulated() const {
-    uint32_t n = 0;
-    for (int i = 1; i <= model()->NbEntities(); ++i) {
-      n += is_triangles(model()->Value(i)) ? 1 : 0;
-    }
-    return n;
   }
 
   // The other files it names, none of them opened.
@@ -943,16 +905,6 @@ private:
       }
     }
     return all;
-  }
-
-  // Whether nothing OCCT knows refers to `one`.
-  bool only_unknown_hold(const Handle(Standard_Transient) & one) const {
-    for (Interface_EntityIterator by = graph().Sharings(one); by.More(); by.Next()) {
-      if (!by.Value()->IsKind(STANDARD_TYPE(StepData_UndefinedEntity))) {
-        return false;
-      }
-    }
-    return true;
   }
 
   // Whether `item`, a frame that something in `representation` is placed by, is one of others'
@@ -1406,8 +1358,7 @@ private:
       // What isn't a shape, or isn't there.
       const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
                         !holds_solids(map->MappedRepresentation());
-      uses_.push_back(bare ? Use{at(one), Fate::Bare, at(map->MappedRepresentation())}
-                           : Use{at(one), Fate::Left});
+      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
     }
   }
 
@@ -1906,19 +1857,23 @@ private:
   Tally tally_;
 };
 
-// Whether `kind` is STEP's short name for a kind of entity OCCT knows (`NAUO`), which it reads as
-// one of that kind.
-inline bool is_short_name(const std::string &kind) {
+// OCCT's name for the kind of entity that a file calls `kind`: the same; or its long name where
+// that's STEP's short one (`NAUO`), which OCCT reads as one of that kind; or none, if it has none.
+inline std::string name_of(const std::string &kind) {
+  // The one it knows only among others, where an entity is of several kinds at once.
+  if (kind == "TESSELLATED_ITEM") {
+    return kind;
+  }
   const TCollection_AsciiString name(kind.c_str());
   Interface_ReaderLib known(StepAP214::Protocol());
   for (known.Start(); known.More(); known.Next()) {
     const auto kinds = Handle(StepData_ReadWriteModule)::DownCast(known.Module());
     const int number = kinds.IsNull() ? 0 : kinds->CaseStep(name);
     if (number != 0) {
-      return !kinds->StepType(number).IsEqual(name);
+      return kinds->StepType(number).ToCString();
     }
   }
-  return false;
+  return {};
 }
 
 // Whether every shell of `solid` is closed: no edge of it free.

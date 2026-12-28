@@ -9,15 +9,17 @@
 //!   put them ([`super::places`]);
 //! - **shown** ([`Fate::Shown`]): only a drawing or a style makes it, or it says something else
 //!   of two parts, or ties a shape to what isn't one, and it puts nothing anywhere;
-//! - **bare** ([`Fate::Bare`]): nothing under it is a solid, as far as what's under it was gone
-//!   through: OCCT knows none there, and the scan went through what it lists and names what may
-//!   be one ([`Stated::gone_through`]);
+//! - **bare** ([`Fate::Bare`]): nothing under it is a solid that OCCT knows;
 //! - **left out** ([`Fate::Left`]), and named in [`StepRead::left_out`](silico_protocol::StepRead):
 //!   OCCT passes it by, or it isn't written as its kind is, so that what it says isn't known.
 //!
-//! None is passed by, or stood at a default, in silence. And whatever holds it, or nothing, each
-//! statement of a kind of solid that ISO 10303-42 has ([`SOLIDS`]) comes in or is named, and so
-//! is what a representation lists that may be a solid of a kind not known ([`Stated::items`]).
+//! None is passed by, or stood at a default, in silence.
+//!
+//! **And every solid a file states comes in, is counted among the triangles, or is named**, be it
+//! under a use or not, whatever holds it. A statement states one if it writes the kind of one
+//! anywhere in it ([`Stated::owed`]): nothing is worked out of where it stands. A kind OCCT has no
+//! name for that is none of those, as a misspelt one is, is reported with how many statements have
+//! it ([`StepRead::unknown`](silico_protocol::StepRead)): only a reader can say what it is.
 //!
 //! [`stated`] finds the uses by a plain scan of the file's text, with none of what OCCT made of
 //! it: a use is known by how it's spelled or by what it refers to, so one that's misspelt, or of
@@ -99,12 +101,14 @@ pub(super) fn account(
 }
 
 /// One of the file's statements, `#12=KIND(…);`: its number, its kind, or each of its kinds
-/// where it's of several at once (`#12=(ONE(…) TWO(…));`), the entities it refers to itself, those
-/// in a list of its, however deep, and the first thing OCCT misreads in it.
+/// where it's of several at once (`#12=(ONE(…) TWO(…));`), those written further in, as a value's
+/// is, the entities it refers to itself, those in a list of its, however deep, and the first thing
+/// OCCT misreads in it.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Statement<'a> {
     number: u32,
     kinds: Vec<&'a str>,
+    within: Vec<&'a str>,
     refers_to: Vec<u32>,
     lists: Vec<u32>,
     misread: Option<Misread<'a>>,
@@ -129,7 +133,11 @@ enum Misread<'a> {
 impl fmt::Display for Misread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Misread::Number(number) => write!(f, "no entity's number is {number}"),
+            // However long it is.
+            Misread::Number(number) => {
+                let more = if number.len() > 20 { "…" } else { "" };
+                write!(f, "no entity's number is {number:.20}{more}")
+            }
             Misread::Scope => write!(f, "it has a &SCOPE, which STEP no longer does"),
             Misread::Text(0) => write!(f, "OCCT ends a text in its header where STEP doesn't"),
             Misread::Text(number) => {
@@ -158,30 +166,10 @@ impl Statement<'_> {
         self.kinds.iter().any(is_one) && !self.is_any(&["DRAUGHTING_MODEL"])
     }
 
-    /// Whether what it lists is what stands in a representation, of any kind but a drawing's, or
-    /// is together one item of one.
-    fn lists_items(&self) -> bool {
-        let is_one = |kind: &&str| {
-            kind.ends_with("REPRESENTATION") && !kind.ends_with("PRESENTATION_REPRESENTATION")
-                || kind.contains("REPRESENTATION_WITH_")
-                || *kind == "COMPOUND_REPRESENTATION_ITEM"
-        };
-        self.kinds.iter().any(is_one) && !self.is_any(&["DRAUGHTING_MODEL"])
-    }
-
-    /// Whether it's of a kind that's a solid, whatever holds it.
-    fn is_a_solid(&self) -> bool {
-        self.is_any(&SOLIDS)
-    }
-
-    /// Whether, an item, it's of a kind that's no solid, or triangles, which are counted by
-    /// themselves.
-    fn is_no_solid(&self) -> bool {
-        let ends = ["_CURVE", "_SURFACE"];
-        let is_one = |kind: &&str| {
-            ends.iter().any(|end| kind.ends_with(end)) || kind.starts_with("TESSELLATED_")
-        };
-        self.is_any(&NO_SOLIDS) || self.kinds.iter().any(is_one)
+    /// Whether it writes one of `kinds`, which are in order, anywhere in it.
+    fn writes(&self, kinds: &[&str]) -> bool {
+        let mut all = self.kinds.iter().chain(&self.within);
+        all.any(|kind| kinds.binary_search(kind).is_ok())
     }
 }
 
@@ -288,54 +276,8 @@ const SOLIDS: [&str; 97] = [
     "WEDGE_VOLUME",
 ];
 
-/// The kinds of item, but those [`Statement::is_no_solid`] knows by how they begin or end, that
-/// are no solid: frames, points, curves, surfaces, what's made of those and encloses nothing,
-/// measures, and several items together, which are gone through one by one. An item of any other
-/// kind may be one, a closed shell among them.
-const NO_SOLIDS: [&str; 42] = [
-    "ADVANCED_FACE",
-    "AXIS1_PLACEMENT",
-    "AXIS2_PLACEMENT_2D",
-    "AXIS2_PLACEMENT_3D",
-    "BOOLEAN_REPRESENTATION_ITEM",
-    "B_SPLINE_CURVE_WITH_KNOTS",
-    "B_SPLINE_SURFACE_WITH_KNOTS",
-    "CARTESIAN_POINT",
-    "CIRCLE",
-    "COMPLEX_TRIANGULATED_FACE",
-    "COMPLEX_TRIANGULATED_SURFACE_SET",
-    "COMPOUND_REPRESENTATION_ITEM",
-    "CONNECTED_EDGE_SET",
-    "CONNECTED_FACE_SET",
-    "COORDINATES_LIST",
-    "DESCRIPTIVE_REPRESENTATION_ITEM",
-    "DIRECTION",
-    "EDGE_BASED_WIREFRAME_MODEL",
-    "ELLIPSE",
-    "FACE_BASED_SURFACE_MODEL",
-    "GEOMETRIC_CURVE_SET",
-    "GEOMETRIC_SET",
-    "HYPERBOLA",
-    "INTEGER_REPRESENTATION_ITEM",
-    "LINE",
-    "MEASURE_REPRESENTATION_ITEM",
-    "OFFSET_CURVE_3D",
-    "OPEN_SHELL",
-    "ORIENTED_OPEN_SHELL",
-    "PARABOLA",
-    "PLANE",
-    "POLYLINE",
-    "REAL_REPRESENTATION_ITEM",
-    "SHELL_BASED_SURFACE_MODEL",
-    "SHELL_BASED_WIREFRAME_MODEL",
-    "SURFACE_OF_LINEAR_EXTRUSION",
-    "SURFACE_OF_REVOLUTION",
-    "TRIANGULATED_FACE",
-    "TRIANGULATED_SURFACE_SET",
-    "VALUE_REPRESENTATION_ITEM",
-    "VECTOR",
-    "VERTEX_POINT",
-];
+/// What's held as triangles, which are counted and never read.
+const TRIANGLES: [&str; 2] = ["TESSELLATED_SHELL", "TESSELLATED_SOLID"];
 
 /// The kinds of statement that are a use of a shape by what they're called: of a part in
 /// another (a `PRODUCT_DEFINITION_RELATIONSHIP` and all it's the general kind of), of a shape an
@@ -362,26 +304,22 @@ const USES: [&str; 13] = [
 pub(super) struct Stated<'a> {
     /// Its statements, in order.
     pub(super) statements: Vec<u32>,
-    /// What it calls their kinds, each once.
-    pub(super) kinds: BTreeSet<&'a str>,
+    /// What it calls their kinds, and how many are of each.
+    pub(super) kinds: BTreeMap<&'a str, u32>,
     /// The first thing in it that OCCT reads as something else, and says nothing of.
     pub(super) misread: Option<String>,
     /// The uses of a shape: a statement of one of [`USES`]; one of any other kind that refers to
     /// what only a use does, a map, a transformation between frames, two parts, or two shapes; and
     /// a map nothing refers to, whose item is gone.
     pub(super) uses: BTreeSet<u32>,
-    /// What's a solid, or may be one, and no use: a statement of one of [`SOLIDS`], whatever holds
-    /// it; an item of its representations, but a drawing's, that's of no kind known to be no
-    /// solid; and what a definition gives for a shape that's a drawing's, or of another kind that
-    /// isn't one's, of which OCCT makes nothing, whatever it holds. Those are more than the solids
-    /// OCCT knows. It passes by one of a kind it doesn't know, as `SWEPT_DISK_SOLID` is, or one
-    /// misspelt, and says nothing of one it knows and makes nothing of, as `BLOCK` is.
-    pub(super) items: BTreeSet<u32>,
-    /// What's gone through for its solids: the representations whose items those are of, and the
-    /// parts, whose shapes are named where they're none of those. What has no solid by the
-    /// reader's account has none if it's here, and may have one that nothing says if it isn't: a
-    /// drawing.
-    pub(super) gone_through: BTreeSet<u32>,
+    /// What comes in or is named: what writes one of [`SOLIDS`], whatever it is besides and
+    /// whatever holds it; a closed shell that a shape lists by itself; and what a definition gives
+    /// for a shape that's a drawing's, or of another kind that isn't one's, of which OCCT makes
+    /// nothing. OCCT passes by a solid of a kind it doesn't know, as `SWEPT_DISK_SOLID` is, and
+    /// says nothing of one it knows and makes nothing of, as `BLOCK` is.
+    pub(super) owed: BTreeSet<u32>,
+    /// How many write one of [`TRIANGLES`].
+    pub(super) triangulated: u32,
 }
 
 impl Stated<'_> {
@@ -426,14 +364,10 @@ pub(super) fn begins_as_step(file: &[u8]) -> bool {
 /// What `file` states ([`Stated`]).
 pub(super) fn stated(file: &[u8]) -> Stated<'_> {
     let [mut maps, mut moves, mut parts, mut shapes] = [const { BTreeSet::new() }; 4];
-    let [mut listed, mut defined, mut gone_through] = [const { BTreeSet::<u32>::new() }; 3];
+    let [mut listed, mut defined] = [const { BTreeSet::<u32>::new() }; 2];
     let mut misread = None;
     statements(file, |one| {
         misread = misread.or(one.misread);
-        if one.lists_items() {
-            listed.extend(&one.lists);
-            gone_through.insert(one.number);
-        }
         if one.is_any(&["SHAPE_DEFINITION_REPRESENTATION"]) {
             // What it defines the shape of, and by what.
             defined.extend(one.refers_to.get(1));
@@ -448,43 +382,50 @@ pub(super) fn stated(file: &[u8]) -> Stated<'_> {
         ]) {
             &mut parts
         } else if one.is_a_shape() {
+            listed.extend(&one.lists);
             &mut shapes
         } else {
             return;
         };
         of.insert(one.number);
     });
-    gone_through.extend(&parts);
     let mut all = Stated {
         misread: misread.map(|one| one.to_string()),
-        gone_through,
         ..Stated::default()
     };
     let mut gone_by = BTreeSet::new();
     statements(file, |one| {
         all.statements.push(one.number);
-        all.kinds.extend(&one.kinds);
+        for kind in one.kinds.iter().copied().collect::<BTreeSet<_>>() {
+            *all.kinds.entry(kind).or_default() += 1;
+        }
         let to = |some: &BTreeSet<u32>| one.refers_to.iter().filter(|at| some.contains(at)).count();
         gone_by.extend(one.refers_to.iter().filter(|at| maps.contains(at)));
         if one.is_any(&USES) || to(&maps) > 0 || to(&moves) > 0 || to(&parts) > 1 || to(&shapes) > 1
         {
             all.uses.insert(one.number);
-        } else if one.is_a_solid() || (listed.contains(&one.number) && !one.is_no_solid()) {
-            all.items.insert(one.number);
         }
+        let is_a_shell = one.is_any(&["CLOSED_SHELL", "ORIENTED_CLOSED_SHELL"]);
+        if one.writes(&SOLIDS) || (is_a_shell && listed.contains(&one.number)) {
+            all.owed.insert(one.number);
+        }
+        all.triangulated += u32::from(one.writes(&TRIANGLES));
     });
     all.uses.extend(maps.difference(&gone_by));
-    all.items.extend(defined.difference(&shapes));
+    all.owed.extend(defined.difference(&shapes));
     all
 }
 
 /// Gives `each` of the statements of `file`, an exchange structure of ISO 10303-21, in order, its
 /// texts, comments, and brackets as the standard's grammar has them. Text and comments say
-/// nothing, and what no number names is passed by.
+/// nothing, and what no number names is passed by. A kind is a word with a parenthesis after it:
+/// `.BLOCK.` is none, but a value.
 fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
     let mut at = 0;
     let mut one = Statement::default();
     let (mut depth, mut several) = (0usize, false);
+    // The word that nothing but blanks and comments has followed, a kind's if a parenthesis does.
+    let mut word: Option<&str> = None;
     // Past the run of bytes from `from` that `is` takes.
     let run = |from: usize, is: fn(&u8) -> bool| {
         let rest = file.get(from..).unwrap_or_default();
@@ -492,6 +433,7 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
     };
     while let Some(&byte) = file.get(at) {
         at += 1;
+        let before = word.take();
         match byte {
             b'\'' => {
                 let is_misread;
@@ -506,6 +448,7 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
                 if is_misread {
                     one.misread = one.misread.or(Some(Misread::Comment));
                 }
+                word = before;
             }
             b'#' => {
                 let end = run(at, u8::is_ascii_digit);
@@ -536,12 +479,18 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
                 }
             }
             b'&' => {
-                let word = file.get(at..run(at, is_of_a_word)).unwrap_or_default();
-                if word.to_ascii_uppercase().starts_with(b"SCOPE") {
+                let name = file.get(at..run(at, is_of_a_word)).unwrap_or_default();
+                if name.to_ascii_uppercase().starts_with(b"SCOPE") {
                     one.misread = one.misread.or(Some(Misread::Scope));
                 }
             }
             b'(' => {
+                let of = if depth == usize::from(several) {
+                    &mut one.kinds
+                } else {
+                    &mut one.within
+                };
+                of.extend(before);
                 several |= depth == 0 && one.kinds.is_empty();
                 depth += 1;
             }
@@ -555,12 +504,12 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
             }
             _ if is_of_a_word(&byte) => {
                 let end = run(at, is_of_a_word);
-                if depth == usize::from(several) {
-                    let word = file.get(at - 1..end).unwrap_or_default();
-                    one.kinds.extend(std::str::from_utf8(word));
-                }
+                word = file
+                    .get(at - 1..end)
+                    .and_then(|word| std::str::from_utf8(word).ok());
                 at = end;
             }
+            _ if byte == b' ' || byte.is_ascii_control() => word = before,
             _ => {}
         }
     }
@@ -742,6 +691,28 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_written_further_in_is_none_of_the_statements_own_and_a_value_is_no_kind() {
+        for (file, own, within) in [
+            ("#1=X(Y(1.),(Z (#2)),#3);", &["X"][..], &["Y", "Z"][..]),
+            ("#1=( A(Y(1.)) B(((Z(2.)))) );", &["A", "B"], &["Y", "Z"]),
+            // Whatever says nothing is between a kind and its parenthesis.
+            ("#1=X\r\n\t\0/* ( */ (Y /**//**/ (1.));", &["X"], &["Y"]),
+            // A value, a text, and a word that something else is after.
+            (
+                "#1=X(.BLOCK.,'BLOCK(',BLOCK,(1.),\"BLOCK\"(1.),BLOCK#2(1.),BLOCK''(1.));",
+                &["X"],
+                &[],
+            ),
+        ] {
+            let mut all = Vec::new();
+            statements(file.as_bytes(), |one| {
+                all.push((one.kinds.clone(), one.within.clone()));
+            });
+            assert_eq!(all, [(own.to_vec(), within.to_vec())], "{file}");
+        }
+    }
+
+    #[test]
     fn what_occt_would_misread_is_found_wherever_it_is() {
         let wrong = |data: &str| stated(format!("ISO-10303-21;DATA;{data}").as_bytes()).misread;
         for (data, number) in [
@@ -751,6 +722,7 @@ mod tests {
             ("#1=X('',((#2,#2147483648)));", "2147483648"),
             ("#1=X(LENGTH(#4294967396));", "4294967396"),
             ("#99999999999999999999=X(#0);", "99999999999999999999"),
+            ("#1=X(#123456789012345678901);", "12345678901234567890…"),
         ] {
             let says = format!("no entity's number is {number}");
             assert_eq!(wrong(data), Some(says), "{data}");
@@ -922,9 +894,10 @@ mod tests {
 
     #[test]
     fn the_statements_occt_read_are_those_the_file_has_each_in_its_place() {
-        let stated = stated(b"FILE_NAME('');#7=X();#5=X(#7);/*#6=X();*/#30=(A()B());");
+        let stated = stated(b"FILE_NAME('');#7=X();#5=X(#7,Y(1.));/*#6=X();*/#30=(A()B()A());");
         assert_eq!(stated.statements, [7, 5, 30]);
-        assert_eq!(stated.kinds, BTreeSet::from(["A", "B", "X"]));
+        // Each statement once, though it says a kind twice.
+        assert_eq!(stated.kinds, BTreeMap::from([("A", 1), ("B", 1), ("X", 2)]));
         for (read, from) in [
             (&[7, 5, 30][..], None),
             (&[7, 5], Some(30)),
@@ -965,59 +938,138 @@ mod tests {
             ] {
                 let file = format!("#1=PRODUCT_DEFINITION_SHAPE('','',#8);#2={kind};#3={of};");
                 let named = if is_named { &[2][..] } else { &[] };
-                let items = stated(file.as_bytes()).items;
-                assert_eq!(items, named.iter().copied().collect(), "{kind}, {of}");
+                assert_eq!(owed(&file), named, "{kind}, {of}");
             }
             // Another property's may be of any kind.
             let of = "PROPERTY_DEFINITION_REPRESENTATION(#1,#2)";
             let file = format!("#1=PROPERTY_DEFINITION('','',#8);#2={kind};#3={of};");
-            assert_eq!(stated(file.as_bytes()).items, BTreeSet::new(), "{kind}");
+            assert_eq!(owed(&file), [0; 0], "{kind}");
         }
     }
 
-    /// The [`Stated::items`] of `file`.
-    fn items(file: &str) -> Vec<u32> {
-        stated(file.as_bytes()).items.into_iter().collect()
-    }
-
-    /// The first statement alone, if `it_is`.
-    fn first(it_is: bool) -> Vec<u32> {
-        if it_is { vec![1] } else { vec![] }
+    /// The [`Stated::owed`] of `file`.
+    fn owed(file: &str) -> Vec<u32> {
+        stated(file.as_bytes()).owed.into_iter().collect()
     }
 
     #[test]
-    fn each_kind_of_solid_is_there_once_and_of_no_kind_that_isnt_one() {
+    fn a_statement_that_writes_a_kind_of_solid_is_owed_whatever_else_it_is() {
         assert!(SOLIDS.is_sorted_by(|one, next| one < next));
         for kind in SOLIDS {
-            let file = format!("#1={kind}('');");
-            assert_eq!(items(&file), [1], "{kind}");
-            let one = Statement {
-                kinds: vec![kind],
-                ..Statement::default()
-            };
-            assert!(!one.is_no_solid(), "{kind}");
+            // Whatever holds it, or nothing; of one kind or several, a use's among them; in
+            // another's place; and one written across lines.
+            for one in [
+                format!("{kind}('');"),
+                format!("( GEOMETRIC_REPRESENTATION_ITEM() {kind}(#9) REPRESENTATION_ITEM('') );"),
+                format!("( {kind}(#9) MAPPED_ITEM(#8,#9) REPRESENTATION_ITEM('') );"),
+                format!("SHAPE_REPRESENTATION('',({kind}('',#9,1.)),#9);"),
+                format!("X({kind}(#9));"),
+                format!("{kind}\r\n /* a solid */ ('');"),
+            ] {
+                for holder in [
+                    "",
+                    "#2=SHAPE_REPRESENTATION('',(#1),#9);",
+                    "#2=DRAUGHTING_MODEL('',(#1),#9);",
+                    "#2=X('',#1);",
+                ] {
+                    assert_eq!(owed(&format!("#1={one}{holder}")), [1], "{one} {holder}");
+                }
+            }
+            // Its name as a value, as text, in a comment, or as part of another's.
+            for none in [
+                format!("X(.{kind}.);"),
+                format!("X('{kind}(');"),
+                format!("X(/*{kind}*/(#9));"),
+                format!("X{kind}('');"),
+                format!("{kind}_X('');"),
+            ] {
+                assert_eq!(owed(&format!("#1={none}")), [0; 0], "{none}");
+            }
         }
-        // The flat ones of AP242, a frame, and triangles.
+        // The flat ones of AP242, a frame, triangles, and a kind misspelt or not known.
         for kind in [
             "CSG_SOLID_2D",
             "CIRCULAR_AREA",
             "AXIS2_PLACEMENT_3D",
             "TESSELLATED_SOLID",
+            "XBLOCK",
+            "block",
+            "TACTILE_ITEM",
         ] {
-            assert_eq!(items(&format!("#1={kind}('');")), [0; 0], "{kind}");
+            let file = format!("#1={kind}('');#2=SHAPE_REPRESENTATION('',(#1),#9);");
+            assert_eq!(owed(&file), [0; 0], "{kind}");
         }
     }
 
     #[test]
-    fn what_lists_its_items_and_a_part_are_gone_through_and_a_drawing_isnt() {
-        let file = format!(
-            "{HELD}#20=REPRESENTATION('',(),#95);#21=DRAUGHTING_MODEL('',(#90),#95);\
-             #22=PRESENTATION_VIEW('',(#90),#95);\
-             #23=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#90),#95);\
-             #24=X('',(#90),#95);#25=BLOCK('',#90,1.,2.,3.);"
-        );
-        let gone_through = stated(file.as_bytes()).gone_through;
-        assert_eq!(gone_through, BTreeSet::from([4, 5, 6, 7, 8, 9, 11, 13, 20]));
+    fn a_closed_shell_is_owed_where_a_shape_lists_it_by_itself() {
+        for shell in [
+            "CLOSED_SHELL('',(#9))",
+            "ORIENTED_CLOSED_SHELL('',*,#9,.T.)",
+        ] {
+            for (holder, is_owed) in [
+                ("SHAPE_REPRESENTATION('',(#1),#9)", true),
+                ("XSHAPE_REPRESENTATION('',(#8,#1),#9)", true),
+                (
+                    "( REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
+                    true,
+                ),
+                (
+                    "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('',(#1),#9,(1.))",
+                    true,
+                ),
+                // In its place, a solid's or a drawing's, and in no shape.
+                ("SHAPE_REPRESENTATION('',(),#1)", false),
+                ("BREP_WITH_VOIDS('',#8,(#1))", false),
+                ("DRAUGHTING_MODEL('',(#1),#9)", false),
+                (
+                    "( DRAUGHTING_MODEL() REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
+                    false,
+                ),
+                ("REPRESENTATION('',(#1),#9)", false),
+                ("X('',(#1),#9)", false),
+            ] {
+                let mut all = owed(&format!("#1={shell};#2={holder};"));
+                // The solid in its own right.
+                all.retain(|&one| one != 2);
+                let is = if is_owed { &[1][..] } else { &[] };
+                assert_eq!(all, is, "{shell}, {holder}");
+            }
+            // And an open one isn't.
+            let open = shell.replace("CLOSED", "OPEN");
+            let file = format!("#1={open};#2=SHAPE_REPRESENTATION('',(#1),#9);");
+            assert_eq!(owed(&file), [0; 0], "{open}");
+        }
+    }
+
+    #[test]
+    fn what_is_held_as_triangles_is_counted_once_a_statement_moved_or_not() {
+        for (file, triangulated) in [
+            ("#1=TESSELLATED_SOLID('',(#9),$);", 1),
+            (
+                "#1=TESSELLATED_SHELL('',(#9),$);#2=TESSELLATED_SOLID('',(#9),$);",
+                2,
+            ),
+            // Moved, as AP242 writes one: of several kinds at once.
+            (
+                "#1=( GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#8) \
+                 REPRESENTATION_ITEM('') TESSELLATED_ITEM() TESSELLATED_SHELL((#9),$) );",
+                1,
+            ),
+            (
+                "#1=( TESSELLATED_SHELL((#9),$) TESSELLATED_SOLID((#9),$) );",
+                1,
+            ),
+            ("#1=X(TESSELLATED_SOLID('',(#9),$));", 1),
+            (
+                "#1=TESSELLATED_FACE('',#9,3,(),$);#2=X('TESSELLATED_SOLID(');",
+                0,
+            ),
+        ] {
+            let stated = stated(file.as_bytes());
+            assert_eq!(stated.triangulated, triangulated, "{file}");
+            assert!(stated.owed.is_empty(), "{file}");
+        }
     }
 
     #[test]
@@ -1054,70 +1106,6 @@ mod tests {
             "{\"silico\": 1};",
         ] {
             assert!(!begins_as_step(other.as_bytes()), "{other:?}");
-        }
-    }
-
-    #[test]
-    fn an_item_of_a_shape_is_a_solid_unless_its_a_use_or_of_a_kind_that_isnt_one() {
-        // One of a kind that's a solid is one whatever holds it, or nothing; one of a kind not
-        // known may be one where it's an item.
-        for (may_be_one, is_a_solid) in [
-            ("MANIFOLD_SOLID_BREP('',#9)", true),
-            ("SWEPT_DISK_SOLID('',#9,5.,$,0.,100.)", true),
-            ("BLOCK('',#9,1.,2.,3.)", true),
-            ("BLOCK_VOLUME('',#9,1.,2.,3.)", true),
-            (
-                "( BLOCK(#9,1.,2.,3.) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
-                true,
-            ),
-            ("( SOLID_MODEL() XBLOCK(#9,1.,2.,3.) )", true),
-            ("XBLOCK('',#9,1.,2.,3.)", false),
-            ("CLOSED_SHELL('',(#9))", false),
-            ("ORIENTED_CLOSED_SHELL('',*,#9,.T.)", false),
-            ("TACTILE_ITEM('')", false),
-        ] {
-            assert_eq!(items(&format!("#1={may_be_one};")), first(is_a_solid));
-            let is = |shape: &str| items(&format!("#1={may_be_one};#2={shape};"));
-            for shape in [
-                "SHAPE_REPRESENTATION('',(#1),#9)",
-                "XSHAPE_REPRESENTATION('',(#8,#1),#9)",
-                "( REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
-                "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('',(#1),#9,(1.))",
-                // One of no shape too: a part's shape may be tied to it, or an item map it.
-                "REPRESENTATION('',(#1),#9)",
-                "CONSTRUCTIVE_GEOMETRY_REPRESENTATION('',(#1),#9)",
-                "XREPRESENTATION_WITH_PARAMETERS('',(#1),#9)",
-                // And one that's an item together with others.
-                "COMPOUND_REPRESENTATION_ITEM('',SET_REPRESENTATION_ITEM((#8,#1)))",
-            ] {
-                assert_eq!(is(shape), [1], "{may_be_one}, {shape}");
-            }
-            for no_shape in [
-                "DRAUGHTING_MODEL('',(#1),#9)",
-                "( DRAUGHTING_MODEL() REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
-                "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#1),#9)",
-                "SHAPE_REPRESENTATION('',(),#1)",
-                "REPRESENTATION_MAP(#8,(#1))",
-                "X('',(#1),#9)",
-            ] {
-                assert_eq!(is(no_shape), first(is_a_solid), "{may_be_one}, {no_shape}");
-            }
-        }
-        for is_none in [
-            "MAPPED_ITEM('',#8,#9)",
-            "XMAPPED_ITEM('',#3,#9)",
-            "AXIS2_PLACEMENT_3D('',#9,$,$)",
-            "TRIMMED_CURVE('',#9,(),(),.T.,.PARAMETER.)",
-            "( BOUNDED_CURVE() B_SPLINE_CURVE(3,(#9),.U.,.F.,.F.) CURVE() )",
-            "OPEN_SHELL('',(#9))",
-            "TRIANGULATED_FACE('',#9,3,(),$,(),((1,2,3)))",
-            "TESSELLATED_SOLID('',(#9),$)",
-            "( MEASURE_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
-            "COMPOUND_REPRESENTATION_ITEM('',LIST_REPRESENTATION_ITEM((#9)))",
-        ] {
-            let map = "#3=REPRESENTATION_MAP(#9,#7);";
-            let file = format!("#1={is_none};#2=SHAPE_REPRESENTATION('',(#1),#9);{map}");
-            assert_eq!(items(&file), [0; 0], "{is_none}");
         }
     }
 

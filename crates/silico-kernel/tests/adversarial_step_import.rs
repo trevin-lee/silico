@@ -68,6 +68,14 @@ fn stand(read: &StepRead) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// The kinds of statement OCCT has no name for, each with how many are of it.
+fn unknown(read: &StepRead) -> Vec<(&str, u32)> {
+    let kinds = read.unknown.first.iter();
+    kinds
+        .map(|one| (one.kind.as_str(), one.statements))
+        .collect()
+}
+
 /// The volume and the centre of the one solid that came, sound.
 #[track_caller]
 fn one(read: &StepRead) -> (f64, [f64; 3]) {
@@ -486,7 +494,9 @@ fn a_shell_that_many_entities_of_another_kind_hold_is_gone_through_once() {
     for _ in 0..150_000 {
         file.add(format!("TACTILE_SHELL('',#{shell})"));
     }
-    stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], &[]);
+    let read = try_read(&file.bytes()).unwrap();
+    stand_at(&read, &[[5.0; 3]], &[]);
+    assert_eq!(unknown(&read), [("TACTILE_SHELL", 150_000)]);
 }
 
 /// A cube in an assembly, that one in another, and so on, `deep` times.
@@ -1676,8 +1686,8 @@ fn what_is_past_the_files_end_is_refused_and_never_passed_by() {
 fn a_part_whose_solid_occt_makes_nothing_of_is_never_left_out_in_silence() {
     // Beside a cube used 100 along x: a cube's shell with no solid round it, a block, and a cube
     // less a ball, which OCCT reads and has no case for; a rod along a curve, which it doesn't
-    // know; and a block misspelt. In a part of its own, and in the cube's. A difference's block
-    // and ball are solids that don't come in too.
+    // know; and a block misspelt, of a kind nobody does, which is said. In a part of its own, and
+    // in the cube's. A difference's block and ball are solids that don't come in too.
     type Made = fn(&mut StepText) -> Id;
     let kinds: [(&str, Made); 5] = [
         ("a closed shell", |file| {
@@ -1737,11 +1747,15 @@ fn a_part_whose_solid_occt_makes_nothing_of_is_never_left_out_in_silence() {
             let read = try_read(&file.bytes());
             let read = read.unwrap_or_else(|error| panic!("{what}, {is_apart}: {error}"));
             assert!(is_there(&read, &[[105.0, 5.0, 5.0]]), "{what}, {is_apart}");
-            let mut left = vec![other];
-            if what == "a difference" {
-                left = [file.of_kind("BLOCK"), file.of_kind("SPHERE"), left].concat();
-            }
+            let [block, ball] = ["BLOCK", "SPHERE"].map(|kind| file.of_kind(kind));
+            let (left, kinds) = match what {
+                "a difference" => ([block, ball, vec![other]].concat(), vec![]),
+                "a rod" => (vec![other], vec![("SWEPT_DISK_SOLID", 1)]),
+                "a block misspelt" => (vec![], vec![("XBLOCK", 1)]),
+                _ => (vec![other], vec![]),
+            };
             assert_eq!(read.left_out.first, left, "{what}, {is_apart}");
+            assert_eq!(unknown(&read), kinds, "{what}, {is_apart}");
         }
     }
 }
@@ -1987,68 +2001,130 @@ fn a_part_whose_shape_is_of_another_kind_is_named() {
 
 #[test]
 fn a_solid_in_what_isnt_a_shape_is_named_where_an_item_maps_that() {
-    // Beside a cube, in an assembly's shape: a map of a representation that's no shape, with a
-    // block in it, or one misspelt, of which OCCT makes nothing, or with nothing, which loses
-    // nothing.
-    for kind in ["BLOCK", "XBLOCK", ""] {
-        let (read, of) = beside_a_map_of("REPRESENTATION", kind);
-        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], of.solid.as_slice());
-        let uses = StepUses {
-            placed: 1,
-            bare: 1,
-            ..StepUses::default()
-        };
-        assert_eq!(read.uses, uses, "{kind}");
-    }
-}
-
-/// What [`beside_a_map_of`] maps: the item that maps it, and the solid in it.
-struct Mapped {
-    item: Id,
-    solid: Option<Id>,
-}
-
-/// What came of a cube's part and an assembly of two items: one that maps the cube's shape 100
-/// along x, and one that maps a representation of the kind `holder` with a cube in it, as the
-/// kind `solid` has it (`BLOCK`), or nothing if that's empty.
-fn beside_a_map_of(holder: &str, solid: &str) -> (StepRead, Mapped) {
-    let (mut file, _) = cube();
-    let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
-    let at = unturned(&mut file, [0.0; 3]);
-    let solid = (!solid.is_empty()).then(|| file.add(format!("{solid}('',#{at},10.,10.,10.)")));
-    let held = file.representation(holder, solid.as_slice());
-    let to = unturned(&mut file, [100.0, 0.0, 0.0]);
-    let [cube, item] = [shape, held].map(|held| file.mapped(held, to));
-    file.part("Root", &[cube, item]);
-    let read = try_read(&file.bytes());
-    let read = read.unwrap_or_else(|error| panic!("{holder}, {solid:?}: {error}"));
-    (read, Mapped { item, solid })
-}
-
-#[test]
-fn a_solid_in_a_drawing_that_an_assemblys_item_maps_is_never_lost_in_silence() {
-    // A block is named itself, and so is the item, since a drawing's items aren't gone through:
-    // one misspelt is only in what the item maps, and nobody can say that nothing is.
+    // Beside a cube, in an assembly's shape: a map of a representation that's no shape, or of a
+    // drawing, with a block in it, of which OCCT makes nothing; with one misspelt, whose kind is
+    // said; or with nothing, which loses nothing.
     for holder in [
+        "REPRESENTATION",
         "DRAUGHTING_MODEL",
         "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
         "PRESENTATION_VIEW",
     ] {
-        for kind in ["BLOCK", "XBLOCK", ""] {
-            let (read, of) = beside_a_map_of(holder, kind);
-            let left = match of.solid {
-                Some(block) if kind == "BLOCK" => vec![block, of.item],
-                _ => vec![of.item],
-            };
-            stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], &left);
+        for (kind, is_named) in [("BLOCK", true), ("XBLOCK", false), ("", false)] {
+            let (mut file, _) = cube();
+            let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+            let at = unturned(&mut file, [0.0; 3]);
+            let solid =
+                (!kind.is_empty()).then(|| file.add(format!("{kind}('',#{at},10.,10.,10.)")));
+            let held = file.representation(holder, solid.as_slice());
+            let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+            let items = [shape, held].map(|held| file.mapped(held, to));
+            file.part("Root", &items);
+            let read = try_read(&file.bytes());
+            let read = read.unwrap_or_else(|error| panic!("{holder}, {kind}: {error}"));
+            let left = if is_named { solid.as_slice() } else { &[] };
+            stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], left);
             let uses = StepUses {
                 placed: 1,
-                left: 1,
+                bare: 1,
                 ..StepUses::default()
             };
             assert_eq!(read.uses, uses, "{holder}, {kind}");
+            let kinds = if kind == "XBLOCK" {
+                &[(kind, 1)][..]
+            } else {
+                &[]
+            };
+            assert_eq!(unknown(&read), kinds, "{holder}");
         }
     }
+}
+
+#[test]
+fn a_solid_whose_statement_is_a_mapped_item_too_is_named() {
+    // Beside a cube: a block that's an item too, one that maps a shape with nothing in it, held by
+    // a shape, by a drawing, or by nothing.
+    for holder in ["SHAPE_REPRESENTATION", "DRAUGHTING_MODEL", ""] {
+        let (mut file, _) = cube();
+        let frame = unturned(&mut file, [0.0; 3]);
+        let bare = file.representation("SHAPE_REPRESENTATION", &[]);
+        let map = file.map(bare);
+        let block = file.add(format!(
+            "( BLOCK(#{frame},10.,10.,10.) GEOMETRIC_REPRESENTATION_ITEM() \
+             MAPPED_ITEM(#{map},#{frame}) REPRESENTATION_ITEM('') )"
+        ));
+        if !holder.is_empty() {
+            file.representation(holder, &[block]);
+        }
+        let read = try_read(&file.bytes()).unwrap_or_else(|error| panic!("{holder}: {error}"));
+        stand_at(&read, &[[5.0; 3]], &[block]);
+        assert!(unknown(&read).is_empty(), "{holder}: {read:?}");
+    }
+}
+
+#[test]
+fn a_solid_written_in_a_shapes_list_is_named_by_that_shape() {
+    // Beside a cube, a part whose shape has a block written where a reference to one goes, which
+    // isn't STEP, and which OCCT passes by.
+    let (mut file, _) = cube();
+    let at = unturned(&mut file, [0.0; 3]);
+    let context = file.context();
+    let shape = file.add(format!(
+        "SHAPE_REPRESENTATION('',(BLOCK('',#{at},10.,10.,10.)),#{context})"
+    ));
+    file.product("Other", shape);
+    stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], &[shape]);
+}
+
+#[test]
+fn kinds_occt_has_no_name_for_are_a_note_and_never_a_fault() {
+    // Beside a cube: what a tool's catalogue has, and a solid's kind misspelt, held by nothing,
+    // each kind once with how many statements are of it. Not what a statement of a kind OCCT knows
+    // has in it, nor a kind it knows only among others.
+    let (mut file, _) = cube();
+    let at = unturned(&mut file, [0.0; 3]);
+    let known = [
+        "DESCRIPTIVE_REPRESENTATION_ITEM('','XTEXT(1.)')".to_owned(),
+        "MEASURE_REPRESENTATION_ITEM('',XCOUNT_MEASURE(4.),$)".to_owned(),
+        format!(
+            "( GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#{at}) \
+             REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET(()) TESSELLATED_ITEM() )"
+        ),
+    ];
+    for one in known {
+        file.add(one);
+    }
+    let read = try_read(&file.bytes()).unwrap();
+    stand_at(&read, &[[5.0; 3]], &[]);
+    assert_eq!((read.unknown.total, unknown(&read)), (0, vec![]));
+    for one in [
+        format!("XBLOCK('',#{at},10.,10.,10.)"),
+        "STRING_WITH_LANGUAGE('Drill',$)".to_owned(),
+        "STRING_WITH_LANGUAGE('Bohrer',$)".to_owned(),
+        format!(
+            "( GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') XBLOCK(#{at},1.,1.,1.) )"
+        ),
+        "LANGUAGE('en')".to_owned(),
+    ] {
+        file.add(one);
+    }
+    let read = try_read(&file.bytes()).unwrap();
+    stand_at(&read, &[[5.0; 3]], &[]);
+    let kinds = [("LANGUAGE", 1), ("STRING_WITH_LANGUAGE", 2), ("XBLOCK", 2)];
+    assert_eq!(unknown(&read), kinds);
+    assert_eq!((read.unknown.total, read.uses), (3, StepUses::default()));
+    // More than are named, and one whose name is longer than is given.
+    for n in 10..28 {
+        file.add(format!("A_KIND_{n}('')"));
+    }
+    file.add(format!("A{}('')", "B".repeat(150)));
+    let read = try_read(&file.bytes()).unwrap();
+    stand_at(&read, &[[5.0; 3]], &[]);
+    let all = unknown(&read);
+    assert_eq!((read.unknown.total, all.len()), (22, 20));
+    let long = format!("A{}", "B".repeat(99));
+    assert_eq!((all[0], all[1]), ((long.as_str(), 1), ("A_KIND_10", 1)));
+    assert_eq!((all[18], all[19]), (("A_KIND_27", 1), ("LANGUAGE", 1)));
 }
 
 #[test]
@@ -2113,8 +2189,8 @@ fn a_solid_that_occt_makes_nothing_of_is_named_whatever_holds_it() {
 #[test]
 fn a_solid_in_what_a_parts_shape_is_tied_to_is_named_though_that_is_no_shape() {
     // A cube's shape, tied to a representation that's no shape, or to one item of one made of
-    // several, of a block, which OCCT makes nothing of, or of a rod or a block misspelt, which it
-    // doesn't know.
+    // several, of a block, which OCCT makes nothing of, of a rod, which it doesn't know, or of a
+    // block misspelt, whose kind is said.
     for kind in [
         "SHAPE_REPRESENTATION_RELATIONSHIP",
         "REPRESENTATION_RELATIONSHIP",
@@ -2146,7 +2222,14 @@ fn a_solid_in_what_a_parts_shape_is_tied_to_is_named_though_that_is_no_shape() {
             file.add(format!("{kind}('','',#{shape},#{other})"));
             let read = try_read(&file.bytes());
             let read = read.unwrap_or_else(|error| panic!("{kind}, {what}: {error}"));
-            stand_at(&read, &[[5.0; 3]], &[solid]);
+            let left = if what == "XBLOCK" { &[][..] } else { &[solid] };
+            stand_at(&read, &[[5.0; 3]], left);
+            let kinds = if what == "BLOCK" {
+                &[][..]
+            } else {
+                &[(what, 1)]
+            };
+            assert_eq!(unknown(&read), kinds, "{kind}");
         }
     }
 }
@@ -2692,8 +2775,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
     // what says more of a place or a shape the file gives, and gives no other: a use of a use,
     // a camera's map and an image by one of a kind OCCT doesn't know, a map for how it looks,
     // the cube listed in inches in no part, and entities OCCT doesn't know, one of them a view's.
-    // Some say where a shape goes, and nothing goes by them, or are an item of one, and may be a
-    // solid, so each is named.
+    // Some say where a shape goes, and nothing goes by them, so each is named.
     let good = used_cube();
     let shape = good.of_kind("SHAPE_REPRESENTATION(")[0];
     let held = good.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
@@ -2751,7 +2833,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
                 "SHAPE_REPRESENTATION('',(@0),@context)",
                 "SHAPE_REPRESENTATION_RELATIONSHIP('','',@shape,@1)",
             ],
-            &[0],
+            &[],
         ),
         (
             "a curve cut short",
@@ -3435,16 +3517,12 @@ fn a_placement_no_use_goes_by_is_named() {
     let part = part_apart(&mut file, TIE, &[block]);
     let root = file.part("Root", &[]);
     unstated(&mut file, part.shape, root.shape, true);
-    // Where no solid OCCT knows is at either end it loses none, but where one's a drawing: its
-    // items, one a block misspelt, aren't gone through.
-    for (kind, is_named) in [("SHAPE_REPRESENTATION", false), ("DRAUGHTING_MODEL", true)] {
+    // Where no solid OCCT knows is at either end it loses none, be one a drawing.
+    for kind in ["SHAPE_REPRESENTATION", "DRAUGHTING_MODEL"] {
         let (mut file, _) = cube();
-        let bare = file.representation("SHAPE_REPRESENTATION", &[]);
-        let at = unturned(&mut file, [0.0; 3]);
-        let block = file.add(format!("XBLOCK('',#{at},10.,10.,10.)"));
-        let items = if is_named { &[block][..] } else { &[] };
-        let held = file.representation(kind, items);
-        unstated(&mut file, held, bare, is_named);
+        let [bare, held] =
+            ["SHAPE_REPRESENTATION", kind].map(|kind| file.representation(kind, &[]));
+        unstated(&mut file, held, bare, false);
     }
 
     // The second of two uses placed by the first's, so that both are where the first is, and
@@ -3745,7 +3823,7 @@ fn a_copy_lost_from_an_assembly_by_mapped_items_is_named() {
 }
 
 #[test]
-fn a_solid_misspelt_or_lost_from_a_part_by_itself_is_named() {
+fn a_solid_lost_from_a_part_by_itself_is_named_and_one_misspelt_by_its_kind() {
     // Nothing ties the second part to the first, so what OCCT couldn't take of it refuses
     // nothing.
     let mut file = StepText::new();
@@ -3755,14 +3833,21 @@ fn a_solid_misspelt_or_lost_from_a_part_by_itself_is_named() {
     let misspelt = format!("X{}", file.entity(block));
     let gone = file.entity(second.shape).replace(&format!("#{block}"), "$");
     let [misspelt, gone] = [(block, misspelt), (second.shape, gone)];
-    // With both, no shape lists it, and only the shell in it says it's a solid.
+    // Misspelt, it's a solid only to who reads its kind, whether its shape lists it or not.
+    let kind = ("XMANIFOLD_SOLID_BREP", 1);
     let both = [misspelt.clone(), gone.clone()];
-    for changes in [&[misspelt][..], &[gone], &both] {
+    for (changes, left, kinds) in [
+        (&[misspelt][..], &[][..], &[kind][..]),
+        (&[gone], &[block], &[]),
+        (&both, &[], &[kind]),
+    ] {
         let mut file = file.clone();
         for (id, instead) in changes {
             file.replace(*id, instead.clone());
         }
-        stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], &[block]);
+        let read = try_read(&file.bytes()).unwrap();
+        stand_at(&read, &[[5.0; 3]], left);
+        assert_eq!(unknown(&read), kinds, "{changes:?}");
     }
     // And a part's shape that maps another's: its kind, its item's, or what states it to be the
     // part's misspelt, and its kind that of a representation of nothing in particular; both the

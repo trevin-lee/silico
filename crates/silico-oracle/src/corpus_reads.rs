@@ -210,7 +210,7 @@ mod tests {
     use super::*;
     use silico_protocol::{
         Blob, Description, LooseShapes, ReadSolid, ShapeData, ShapeSummary, SolidFault,
-        StepLeftOut, StepPlace, StepShape, StepSolid, StepUses, Topology,
+        StepLeftOut, StepPlace, StepShape, StepSolid, StepUnknown, StepUses, Topology,
     };
 
     fn read(shapes: Vec<StepCame>, triangulated: u32) -> StepRead {
@@ -234,6 +234,7 @@ mod tests {
             loose: LooseShapes::default(),
             uses: StepUses::default(),
             left_out: StepLeftOut::default(),
+            unknown: StepUnknown::default(),
             triangulated,
             other_files: 0,
         }

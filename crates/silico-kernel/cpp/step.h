@@ -152,8 +152,6 @@ public:
   StepPlaced place(uint32_t solid) const;
   std::unique_ptr<std::string> brep_there(uint32_t solid) const;
 
-  rust::Vec<uint32_t> unread() const;
-  uint32_t triangulated() const;
   uint32_t other_files() const;
 
 private:
@@ -169,6 +167,6 @@ private:
 };
 
 std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most);
-bool is_short_name(rust::Str kind);
+rust::String step_name(rust::Str kind);
 
 } // namespace silico

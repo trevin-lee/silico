@@ -18,7 +18,8 @@ use silico_protocol::{
 use silico_protocol::{
     BrepDefect, Camera, EDGE_BIT, LooseShapes, Projection, ReadSolid, RenderBody, RenderScene,
     ShapeCounts, SolidFault, StepCame, StepCount, StepFault, StepFile, StepLeftOut, StepPart,
-    StepPlace, StepRead, StepShape, StepSolid, StepUnwritten, StepUses,
+    StepPlace, StepRead, StepShape, StepSolid, StepUnknown, StepUnknownKind, StepUnwritten,
+    StepUses,
 };
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
@@ -1164,6 +1165,13 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             left_out: StepLeftOut {
                 total: 101,
                 first: (1..=100).collect(),
+            },
+            unknown: StepUnknown {
+                total: 1,
+                first: vec![StepUnknownKind {
+                    kind: "XBLOCK".to_owned(),
+                    statements: u32::MAX,
+                }],
             },
             triangulated: 2,
             other_files: u32::MAX,
