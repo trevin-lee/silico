@@ -588,7 +588,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
         PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
-        false,
+        PatternStep::default(),
         None,
     )
     .unwrap();
@@ -641,7 +641,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         PatternFeature::Polar,
         &id("q0000006"),
         &cut,
-        false,
+        PatternStep::default(),
         None,
     )
     .unwrap();
@@ -660,7 +660,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         PatternFeature::Linear,
         &id("p0000012"),
         &fused,
-        false,
+        PatternStep::default(),
         Some([[-10.0, -10.0, 0.0], [10.0, 999_990.0, 7.0]]),
     )
     .unwrap();
@@ -689,7 +689,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
             PatternFeature::Linear,
             &id("b0000001"),
             &one,
-            false,
+            PatternStep::default(),
             None
         )
         .is_none()
@@ -887,12 +887,16 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
         Some(id("z0000001")),
         CopiesOp::Fuse,
     );
+    let z = id("z0000001");
     let several = solids_refused(
         &id("t0000005"),
         PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
-        true,
+        PatternStep {
+            copying: Some(&z),
+            later: false,
+        },
         None,
     )
     .unwrap();
@@ -907,7 +911,7 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
         PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
-        false,
+        PatternStep::default(),
         None,
     )
     .unwrap();
@@ -916,6 +920,55 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
             .contains(": the copy of instance 2 isn't in one solid"),
         "{}",
         one.message()
+    );
+}
+
+#[test]
+fn a_later_steps_solids_are_said_of_what_the_earlier_ones_built_never_of_the_base() {
+    // A pattern of two originals: the second's step is built on the base with the first's
+    // copies on it. A cut there can take off a copy the first one added, the base whole, so
+    // it isn't the base that's said to come apart; and its original is named, as it is in
+    // the first step.
+    let (z, all) = (id("z0000001"), vec![true; 3]);
+    let instances: Vec<Instance> = (1..=2).map(|k| Instance::new(&[k]).unwrap()).collect();
+    let h = history(
+        6,
+        &[all.clone(), all],
+        vec![vec![1, 2, 7, 8, 9], vec![3, 4, 10], vec![5, 6, 11, 12]],
+    );
+    let said = |op, later| {
+        let verdict = verdict(&h, &instances, &no_points(), Some(z.clone()), op);
+        let step = PatternStep {
+            copying: Some(&z),
+            later,
+        };
+        solids_refused(
+            &id("t0000006"),
+            PatternFeature::Polar,
+            &id("q0000006"),
+            &verdict,
+            step,
+            None,
+        )
+        .unwrap()
+        .message()
+        .to_owned()
+    };
+    assert_eq!(
+        said(CopiesOp::Cut, false),
+        "polar_pattern t0000006, copying z0000001, cuts its base q0000006 in three: the result is 3 solids"
+    );
+    assert_eq!(
+        said(CopiesOp::Cut, true),
+        "polar_pattern t0000006, copying z0000001, cuts the solid it had built on its base q0000006 in three: the result is 3 solids"
+    );
+    assert_eq!(
+        said(CopiesOp::Fuse, false),
+        "polar_pattern t0000006, copying z0000001, makes 3 solids of its base q0000006 and its copies, not one: the base's faces lie in 3 of them"
+    );
+    assert_eq!(
+        said(CopiesOp::Fuse, true),
+        "polar_pattern t0000006, copying z0000001, makes 3 solids of the solid it had built on its base q0000006 and its copies, not one: that solid's faces lie in 3 of them"
     );
 }
 
@@ -1008,7 +1061,7 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
         PatternFeature::Linear,
         &id("p0000012"),
         &verdict,
-        false,
+        PatternStep::default(),
         None,
     )
     .unwrap();

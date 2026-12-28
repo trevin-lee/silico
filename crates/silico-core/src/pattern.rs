@@ -24,6 +24,7 @@ use crate::error::{article, listed_first};
 use crate::kernel::ElementKind;
 use crate::naming::Instance;
 use crate::references::cut_short;
+use crate::sketch_feature::PatternStep;
 use crate::{Error, ErrorCode};
 
 /// Nanometres in a millimetre.
@@ -914,16 +915,16 @@ fn about(value: f64) -> String {
 /// the base, named, for a fuse whose base's faces lie in one solid; a base cut in pieces; or
 /// a base a fuse leaves in pieces, with how near faces are joined at this size, from the
 /// result's tight box `bounds` (the copies' and the base's, which the boolean's fuzzy value
-/// is a millionth of). `several` says whether the pattern copies more than one original, so
-/// the message names whose copies. None for a result of one solid. Whether a copy off the
-/// base touches it isn't measured, only which solids their faces are in, so the message
-/// doesn't say.
+/// is a millionth of). `step` says whose copies they are, where the pattern copies several
+/// originals, and whether they're on the base itself or on what an earlier step made of it.
+/// None for a result of one solid. Whether a copy off the base touches it isn't measured,
+/// only which solids their faces are in, so the message doesn't say.
 pub(crate) fn solids_refused(
     id: &FeatureId,
     kind: PatternFeature,
     base: &FeatureId,
     verdict: &StepVerdict,
-    several: bool,
+    step: PatternStep<'_>,
     bounds: Option<[[f64; 3]; 2]>,
 ) -> Option<Error> {
     let n = verdict.solids;
@@ -931,24 +932,20 @@ pub(crate) fn solids_refused(
         return None;
     }
     let word = kind.word();
+    let (who, onto) = (step.who(word, id.as_str()), step.onto(base.as_str()));
     let failed =
         |message: String| Error::new(ErrorCode::KernelFailed, message).with_feature(id.as_str());
     if verdict.op == CopiesOp::Cut {
         return Some(
             failed(format!(
-                "{word} {id} cuts its base {base} in {}: the result is {n} solids",
+                "{who} cuts {onto} in {}: the result is {n} solids",
                 pieces(n)
             ))
             .with_suggestion("shorten or move the copies so the base stays one piece"),
         );
     }
     if verdict.base_solids == 1 && !verdict.off_base.is_empty() {
-        let original = if several {
-            verdict.original.as_ref()
-        } else {
-            None
-        };
-        let (copies, plural) = copies_of(&verdict.off_base, original);
+        let (copies, plural) = copies_of(&verdict.off_base, step.copying);
         let (are, apart) = if plural {
             ("aren't", "they don't touch the base, or meet it")
         } else {
@@ -981,7 +978,8 @@ pub(crate) fn solids_refused(
         );
     }
     let mut error = failed(format!(
-        "{word} {id} makes {n} solids of its base {base} and its copies, not one: the base's faces lie in {} of them",
+        "{who} makes {n} solids of {onto} and its copies, not one: {} faces lie in {} of them",
+        step.whose(),
         verdict.base_solids
     ))
     .with_suggestion(boolean_advice(Some(

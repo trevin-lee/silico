@@ -866,14 +866,21 @@ pub fn check_result(
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
-    judged(feature.as_str(), kind.into(), base.as_str(), before, after)
+    judged(
+        feature.as_str(),
+        kind.into(),
+        base.as_str(),
+        PatternStep::default(),
+        before,
+        after,
+    )
 }
 
 /// Whether [`check_result`] passes a result, whatever feature it's for: the verdict is the
 /// measures', the same for every feature sharing the step (only the words are each
 /// feature's), so the scheduler stops the work only a refused feature's users need by it.
 pub fn result_holds(kind: impl Into<Sketched>, before: &Measured, after: &Measured) -> bool {
-    judged("", kind.into(), "", before, after).is_ok()
+    judged("", kind.into(), "", PatternStep::default(), before, after).is_ok()
 }
 
 /// A feature made of sketches whose result S5 and S7 judge: a pad, pocket, revolve, or
@@ -970,7 +977,14 @@ pub fn check_boolean_change(
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
-    judged(feature.as_str(), op, base.as_str(), before, after)
+    judged(
+        feature.as_str(),
+        op,
+        base.as_str(),
+        PatternStep::default(),
+        before,
+        after,
+    )
 }
 
 /// Whether [`check_boolean_change`] passes a result, as [`result_holds`] is for a sketch
@@ -980,7 +994,7 @@ pub fn boolean_change_holds(
     before: &Measured,
     after: &Measured,
 ) -> bool {
-    judged("", op, "", before, after).is_ok()
+    judged("", op, "", PatternStep::default(), before, after).is_ok()
 }
 
 /// What a linear pattern's, polar pattern's, or mirror's step must be, once its result is
@@ -989,12 +1003,13 @@ pub fn boolean_change_holds(
 /// [`check_result`] judges a sketch feature's (decisions 6 and 9): a fuse step adds, a cut
 /// step removes. A mirror about its original's own plane of symmetry, or copies all inside
 /// the base or all missing it, change nothing, and are refused, `kernel_failed`, naming the
-/// feature.
+/// feature, and saying which step it is (`step`).
 pub fn check_pattern_change(
     feature: &FeatureId,
     kind: crate::document::PatternFeature,
     op: silico_protocol::CopiesOp,
     base: &FeatureId,
+    step: PatternStep<'_>,
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
@@ -1002,9 +1017,50 @@ pub fn check_pattern_change(
         feature.as_str(),
         PatternChange { kind, op },
         base.as_str(),
+        step,
         before,
         after,
     )
+}
+
+/// Which of a pattern's steps a refusal is of, for its words. A pattern makes one step for
+/// each original, each built on the one before, so a later step's result is judged against
+/// the base with the earlier steps' copies on it: that's no longer the base, and isn't
+/// called it. The default is a pattern's only step, or a feature that has no others.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PatternStep<'a> {
+    /// The original it copies, where the pattern copies several.
+    pub copying: Option<&'a FeatureId>,
+    /// Whether another step comes before it.
+    pub later: bool,
+}
+
+impl PatternStep<'_> {
+    /// Feature `id`, a `word`, and whose copies this step makes: a sentence's subject.
+    pub(crate) fn who(self, word: &str, id: &str) -> String {
+        match self.copying {
+            Some(original) => format!("{word} {id}, copying {original},"),
+            None => format!("{word} {id}"),
+        }
+    }
+
+    /// What this step is built on, for a feature on `base`.
+    pub(crate) fn onto(self, base: &str) -> String {
+        if self.later {
+            format!("the solid it had built on its base {base}")
+        } else {
+            format!("its base {base}")
+        }
+    }
+
+    /// What this step is built on again, as the owner of its volume, its faces, and so on.
+    pub(crate) fn whose(self) -> &'static str {
+        if self.later {
+            "that solid's"
+        } else {
+            "the base's"
+        }
+    }
 }
 
 /// Whether [`check_pattern_change`] passes a step's result, as [`result_holds`] is for a
@@ -1015,7 +1071,8 @@ pub fn pattern_change_holds(
     before: &Measured,
     after: &Measured,
 ) -> bool {
-    judged("", PatternChange { kind, op }, "", before, after).is_ok()
+    let step = PatternStep::default();
+    judged("", PatternChange { kind, op }, "", step, before, after).is_ok()
 }
 
 /// What a hole's result must be, once its cut is built (docs/ports/hole.md, 7.4): one solid
@@ -1030,13 +1087,20 @@ pub fn check_hole_result(
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
-    judged(feature.as_str(), HoleChange, base.as_str(), before, after)
+    judged(
+        feature.as_str(),
+        HoleChange,
+        base.as_str(),
+        PatternStep::default(),
+        before,
+        after,
+    )
 }
 
 /// Whether [`check_hole_result`] passes a result, as [`result_holds`] is for a sketch
 /// feature's.
 pub fn hole_result_holds(before: &Measured, after: &Measured) -> bool {
-    judged("", HoleChange, "", before, after).is_ok()
+    judged("", HoleChange, "", PatternStep::default(), before, after).is_ok()
 }
 
 /// A hole, as S5 and S7 judge its cut.
@@ -1230,9 +1294,10 @@ fn lost(id: &str, kind: impl Changes, base_id: &str) -> Error {
 
 /// `error`, why the kernel didn't make the boolean of `feature`, a `kind` built on `base`, in
 /// that feature's words: one with nothing in it as [`check_result`] words a result of no
-/// solid, and one that isn't valid, or that OCCT couldn't build, saying so. Its code, its
-/// cause (OCCT's words, where it threw), and its advice are the kernel's, and it names no
-/// elements, as the kernel's names none. Any other error, as it is.
+/// solid, with the feature's advice; and one that isn't valid, or that OCCT couldn't build,
+/// saying so, with the kernel's. Its code and its cause (OCCT's words, where it threw) are
+/// the kernel's, and it names no elements, as the kernel's names none. Any other error, as
+/// it is.
 pub(crate) fn boolean_refused(
     error: &Error,
     feature: &FeatureId,
@@ -1267,15 +1332,19 @@ pub(crate) fn boolean_refused(
     }
 }
 
-/// [`check_result`] and [`check_boolean_change`], the feature and base by ID.
+/// [`check_result`], [`check_boolean_change`], and [`check_pattern_change`], the feature and
+/// base by ID. Any of a pattern's steps that leaves nothing leaves nothing of its base, so
+/// that's said of the base whichever step it is.
 fn judged(
     id: &str,
     kind: impl Changes,
     base_id: &str,
+    step: PatternStep<'_>,
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
     let word = kind.word();
+    let (who, onto, whose) = (step.who(word, id), step.onto(base_id), step.whose());
     let failed = |message: String, suggestion: &str| {
         Err(Error::new(ErrorCode::KernelFailed, message)
             .with_feature(id)
@@ -1288,7 +1357,7 @@ fn judged(
             return if kind.adds() {
                 // Whether it touches its base isn't measured: only how many solids came out.
                 failed(
-                    format!("{word} {id} makes {n} solids with its base {base_id}, not one"),
+                    format!("{who} makes {n} solids with {onto}, not one"),
                     &boolean_advice(Some(&format!(
                         "if it doesn't touch its base, or meets it only along an edge or at a point, {}",
                         kind.when_parted()
@@ -1297,7 +1366,7 @@ fn judged(
             } else {
                 failed(
                     format!(
-                        "{word} {id} cuts its base {base_id} in {}: the result is {n} solids",
+                        "{who} cuts {onto} in {}: the result is {n} solids",
                         pieces(n)
                     ),
                     &kind.when_parted(),
@@ -1305,14 +1374,14 @@ fn judged(
             };
         }
     }
-    for (whose, volume, least) in [
-        ("its base's", before.volume, f64::MIN_POSITIVE),
-        ("its result's", after.volume, 0.0),
+    for (of, volume, least) in [
+        (whose, before.volume, f64::MIN_POSITIVE),
+        ("the result's", after.volume, 0.0),
     ] {
         if !(volume.is_finite() && volume >= least) {
             return failed(
                 format!(
-                    "{word} {id} can't be told to change its base {base_id}: {whose} volume measured {}, which no solid has",
+                    "{who} can't be told to change {onto}: {of} volume measured {}, which no solid has",
                     format_number(volume)
                 ),
                 &format!("a shape that measures so is broken: change the base, or the {word}"),
@@ -1332,7 +1401,7 @@ fn judged(
             ("removes", "from")
         };
         let counts = format!(
-            "{} faces, {} edges, and {} vertices, against the base's {}, {}, and {}",
+            "{} faces, {} edges, and {} vertices, against {whose} {}, {}, and {}",
             after.faces, after.edges, after.vertices, before.faces, before.edges, before.vertices
         );
         if change > 0.0 {
@@ -1340,7 +1409,7 @@ fn judged(
             // against its part (S11), or OCCT's thin-wall loss measured a hair off nothing.
             return failed(
                 format!(
-                    "{word} {id} {verb} nothing {preposition} its base {base_id} that its volume can tell: the {} mm³ it {verb} is no more than the {} mm³ (1e-9 of the base's volume) the volume is measured to ({counts})",
+                    "{who} {verb} nothing {preposition} {onto} that its volume can tell: the {} mm³ it {verb} is no more than the {} mm³ (1e-9 of {whose} volume) the volume is measured to ({counts})",
                     format_number(significant(change)),
                     format_number(significant(limit))
                 ),
@@ -1359,13 +1428,13 @@ fn judged(
                 "more"
             };
             format!(
-                "the result's volume, {} mm³, is {than} than the base's, {} mm³",
+                "the result's volume, {} mm³, is {than} than {whose}, {} mm³",
                 format_number(after.volume),
                 format_number(before.volume)
             )
         } else {
             format!(
-                "the result's volume is the base's, {} mm³",
+                "the result's volume is {whose}, {} mm³",
                 format_number(after.volume)
             )
         };
@@ -1373,7 +1442,7 @@ fn judged(
         // (a pad reversed into its base splits its top).
         let changed = if kind.adds() { "larger" } else { "smaller" };
         return failed(
-            format!("{word} {id} leaves its base {base_id} no {changed}: {said} ({counts})"),
+            format!("{who} leaves {onto} no {changed}: {said} ({counts})"),
             &boolean_advice(Some(&kind.when_unchanged())),
         );
     }
@@ -1960,7 +2029,7 @@ mod tests {
                 "pad p0000001 makes no valid solid with its base b0000001",
                 None,
                 advice(
-                    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart",
+                    "if the shapes only just touch, move one so they clearly overlap or stay clearly apart",
                 ),
             ),
             (
@@ -2017,7 +2086,9 @@ mod tests {
         };
         let base = measured(1000.0, 1);
         let refused = |op, after: Measured| {
-            check_pattern_change(&t, PatternFeature::Linear, op, &q, &base, &after).unwrap_err()
+            let step = PatternStep::default();
+            check_pattern_change(&t, PatternFeature::Linear, op, &q, step, &base, &after)
+                .unwrap_err()
         };
         let lost = refused(CopiesOp::Cut, measured(0.0, 0));
         assert_eq!(
@@ -2051,6 +2122,47 @@ mod tests {
         assert!(
             none.message()
                 .starts_with("linear_pattern t0000001 leaves its base q0000001 no larger: ")
+        );
+        // Of a pattern of several originals, whose copies; and a later step's, against what
+        // the earlier ones built, 1125 here, which is never called the base.
+        let p = FeatureId::new("p0000001").unwrap();
+        let of_step = |later, before: Measured, after: Measured| {
+            let step = PatternStep {
+                copying: Some(&p),
+                later,
+            };
+            let (kind, op) = (PatternFeature::Linear, CopiesOp::Fuse);
+            check_pattern_change(&t, kind, op, &q, step, &before, &after)
+                .unwrap_err()
+                .message()
+                .to_owned()
+        };
+        let built = measured(1125.0, 1);
+        let counts = "10 faces, 24 edges, and 16 vertices";
+        assert_eq!(
+            of_step(false, base, base),
+            format!(
+                "linear_pattern t0000001, copying p0000001, leaves its base q0000001 no larger: the result's volume is the base's, 1000 mm³ ({counts}, against the base's 10, 24, and 16)"
+            )
+        );
+        assert_eq!(
+            of_step(true, built, built),
+            format!(
+                "linear_pattern t0000001, copying p0000001, leaves the solid it had built on its base q0000001 no larger: the result's volume is that solid's, 1125 mm³ ({counts}, against that solid's 10, 24, and 16)"
+            )
+        );
+        assert_eq!(
+            of_step(true, built, measured(1124.5, 1)),
+            format!(
+                "linear_pattern t0000001, copying p0000001, leaves the solid it had built on its base q0000001 no larger: the result's volume, 1124.5 mm³, is less than that solid's, 1125 mm³ ({counts}, against that solid's 10, 24, and 16)"
+            )
+        );
+        let hair = of_step(true, measured(1e9, 1), measured(1e9 + 0.5, 1));
+        assert_eq!(
+            hair,
+            format!(
+                "linear_pattern t0000001, copying p0000001, adds nothing to the solid it had built on its base q0000001 that its volume can tell: the 0.5 mm³ it adds is no more than the 1 mm³ (1e-9 of that solid's volume) the volume is measured to ({counts}, against that solid's 10, 24, and 16)"
+            )
         );
         // Held as it's checked: a change past the limit passes, one within it doesn't.
         assert!(pattern_change_holds(

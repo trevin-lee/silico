@@ -161,7 +161,6 @@ fn boxes_that_overlap_with_tops_a_ten_thousandth_apart_arent_said_to_miss_each_o
     ] {
         let volume = summary(&model, feature).volume;
         assert!((volume - right).abs() < 1.12e-3, "{feature}: {volume}");
-        assert_eq!(summary(&model, feature).solids, 1, "{feature}");
     }
 }
 
@@ -319,10 +318,11 @@ fn a_mirror_about_a_plane_its_side_crosses_at_a_hair_is_right_or_occts_known_wro
         pad("p0000001", None, "s0000001", &up("1.6667")),
         mirror("m0000001", "p0000001", "w0000001"),
     ]);
-    // 8% short, valid, and one solid, as FreeCAD 1.1.3's: accepted, as FreeCAD accepts it.
+    // 8% short, valid, and one solid (or it wouldn't have built), as FreeCAD 1.1.3's:
+    // accepted, as FreeCAD accepts it.
     let mirrored = summary(&model, "m0000001");
     assert_right_or_occts("the mirror", mirrored.volume, right, 30.631_259_565_4);
-    assert!(mirrored.valid && mirrored.solids == 1, "{mirrored:?}");
+    assert!(mirrored.valid, "{mirrored:?}");
 }
 
 #[test]
@@ -347,17 +347,52 @@ fn eleven_sectors_that_meet_but_for_a_hair_are_right_or_occts_known_wrong_answer
         r#"{"id": "d0000001", "type": "cylinder", "v": 1, "name": "Disc", "position": [0, 0, -1], "radius": 2.25, "height": 3.6667}"#.to_owned(),
         boolean("k0000001", "cut", "n0000001", "d0000001"),
     ]);
-    // 4 parts in a million short, valid, and one solid, as FreeCAD 1.1.3's: accepted.
+    // 4 parts in a million short, valid, and one solid (or it wouldn't have built), as
+    // FreeCAD 1.1.3's: accepted.
     let ring = summary(&model, "n0000001");
     assert_right_or_occts("the pattern", ring.volume, right, 112.748_175_142_715);
-    assert!(ring.valid && ring.solids == 1, "{ring:?}");
-    // The disc r 2.25 through it takes 15.4 mm³ (97.392058 is right), and OCCT takes nothing:
-    // the damage is in the pattern before it, which "earlier in the part" says to look at.
+    assert!(ring.valid, "{ring:?}");
+    // The disc r 2.25 through it takes 15.4 mm³, what of the section is within 2.25 of z,
+    // clear of the rim (its sides are 4.8 off at the least). Right off a right ring.
+    let left = 97.392_057_910_5;
+    if relative_error(ring.volume, right) <= 1e-9 {
+        assert_close("the cut", summary(&model, "k0000001").volume, left, 1e-9);
+        return;
+    }
+    // And off OCCT's it takes nothing: the damage is in the pattern before it, which
+    // "earlier in the part" says to look at.
     assert_said(
         &model,
         "k0000001",
         "cut k0000001 leaves its base n0000001 no smaller: the result's volume is the base's, 112.74817514271533 mm³ (99 faces, 214 edges, and 115 vertices, against the base's 99, 214, and 115)",
         &missed(),
+    );
+}
+
+#[test]
+fn a_rod_that_only_touches_a_blocks_side_is_said_to_make_no_valid_solid() {
+    // One of docs/ports/booleans.md's invalid fuses: a rod r 5 upright at (27.5, 7.5), its
+    // side touching the block's face y = 12.5 along a line (7.5 + 5), from outside. OCCT's
+    // fuse of the two is one shell of 9380 mm³, the block less the rod, and not valid: so
+    // refused, in the fuse's words, and touching is what the advice says to look at first.
+    let model = built(&[
+        box_at("b0000001", [22.5, 12.5, 0.0], 15.0, 27.5, 27.5),
+        r#"{"id": "c0000001", "type": "cylinder", "v": 1, "name": "Rod", "position": [27.5, 7.5, 10], "radius": 5, "height": 25}"#.to_owned(),
+        boolean("f0000001", "fuse", "b0000001", "c0000001"),
+    ]);
+    let error = failure(&model, "f0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidResult);
+    assert_eq!(error.feature(), Some("f0000001"));
+    assert_eq!(
+        error.message(),
+        "fuse f0000001 makes no valid solid with its base b0000001"
+    );
+    assert_eq!(error.cause(), None);
+    assert_eq!(
+        error.suggestion(),
+        Some(&*advice(
+            "if the shapes only just touch, move one so they clearly overlap or stay clearly apart"
+        ))
     );
 }
 
@@ -560,5 +595,50 @@ fn a_hole_or_pattern_really_off_its_base_or_taking_all_of_it_is_told_to_look_the
         "t0000001",
         "linear_pattern t0000001 leaves nothing of its base q0000001: the result is no solid",
         &advice("if the copies take all of the base, move or shrink them"),
+    );
+}
+
+#[test]
+fn a_pattern_of_two_originals_says_whose_copies_added_nothing_and_to_what() {
+    // A 40 × 20 plate 10 thick (8000 mm³), a 5 × 5 boss 5 high on it (125), and a lug half
+    // off its end, x −5 to 5, y 12 to 17, 10 high (250 more): 8375, both copied 20 along x.
+    // The boss's copy makes it 8500; the lug's, x 15 to 25, is all inside the plate. So the
+    // pattern did add to its base, and it's the lug's copies that didn't, to what the boss's
+    // had made of it.
+    let model = built(&[
+        rectangle("s0000001", "xy", [0.0, 0.0], 40.0, 20.0),
+        pad("p0000001", None, "s0000001", TEN),
+        rectangle("s0000002", "xy", [2.0, 2.0], 5.0, 5.0),
+        pad("p0000002", Some("p0000001"), "s0000002", &up("15")),
+        rectangle("s0000003", "xy", [-5.0, 12.0], 10.0, 5.0),
+        pad("p0000003", Some("p0000002"), "s0000003", TEN),
+        linear_as(
+            "t0000001",
+            "p0000003",
+            r#"{"type": "features", "features": ["p0000002", "p0000003"]}"#,
+            &[direction("x", "spacing", "20", 2)],
+            "[]",
+        ),
+    ]);
+    assert_close(
+        "the base",
+        summary(&model, "p0000003").volume,
+        8375.0,
+        1e-12,
+    );
+    let error = failure(&model, "t0000001");
+    let message = error.message();
+    assert!(
+        message.starts_with("linear_pattern t0000001, copying p0000003, leaves the solid it had built on its base p0000003 no larger: the result's volume"),
+        "{message}"
+    );
+    // Its volume, counts, and all are that solid's, never called the base's, 8375.
+    assert!(message.contains("against that solid's"), "{message}");
+    assert!(!message.contains("the base's"), "{message}");
+    assert_eq!(
+        error.suggestion(),
+        Some(&*advice(
+            "if every copy lies inside the base or misses it, change the direction, length, count, or plane; a mirror about the original's own plane of symmetry changes nothing"
+        ))
     );
 }

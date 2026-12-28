@@ -294,7 +294,7 @@ mod tests {
     fn refused_invalid() -> Outcome {
         Outcome::Failed(
             "invalid_result: Cut gave an invalid result, which was refused: the cut's result \
-             isn't a valid solid. Suggestion: if the two shapes only just touch, move one so they \
+             isn't a valid solid. Suggestion: if the shapes only just touch, move one so they \
              clearly overlap or stay clearly apart. This can also happen where two faces are \
              nearly level with each other, here or earlier in the part. If they're meant to be \
              level, give both the same value: one parameter, expression, or dimension, or \

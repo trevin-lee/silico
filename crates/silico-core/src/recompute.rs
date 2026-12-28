@@ -10489,9 +10489,13 @@ fn pattern_checked(
     };
     let mut before = measured(&base)?;
     let several = check.steps.len() > 1;
-    for (step, key) in check.steps.iter().zip(&planned.steps) {
+    for (n, (step, key)) in check.steps.iter().zip(&planned.steps).enumerate() {
         let Some(Ok(built)) = done.get(key) else {
             return Err(unbuilt());
+        };
+        let which = crate::sketch_feature::PatternStep {
+            copying: step.original.as_ref().filter(|_| several),
+            later: n > 0,
         };
         let op = &step.op;
         if let Some(history) = &built.history {
@@ -10503,14 +10507,9 @@ fn pattern_checked(
                 step.op,
             );
             let bounds = built.summary().and_then(|summary| summary.bounds);
-            if let Some(error) = crate::pattern::solids_refused(
-                id,
-                check.kind,
-                &check.base,
-                &verdict,
-                several,
-                bounds,
-            ) {
+            if let Some(error) =
+                crate::pattern::solids_refused(id, check.kind, &check.base, &verdict, which, bounds)
+            {
                 return Err(error);
             }
         }
@@ -10520,6 +10519,7 @@ fn pattern_checked(
             check.kind,
             *op,
             &check.base,
+            which,
             &before,
             &after,
         )?;
@@ -14306,6 +14306,46 @@ mod tests {
         ]);
         unbuilt.remove(&steps[1]);
         assert_eq!(plan.verdict(pattern, &unbuilt), None);
+    }
+
+    #[test]
+    fn a_patterns_step_the_kernel_refused_is_said_with_that_steps_own_advice() {
+        // The boss's copies are fused, then the hole's are cut. Whichever comes out empty is
+        // the pattern's to say, never the request's name; but only a cut's copies can have
+        // taken all of the base, so only it is told to try that.
+        use silico_protocol::{BooleanOp, Failure, Refusal};
+        let (plan, pattern, base, steps) = two_originals_plan();
+        for (n, op, first) in [
+            (0, BooleanOp::Fuse, "this can happen where two faces"),
+            (
+                1,
+                BooleanOp::Cut,
+                "if the copies take all of the base, move or shrink them. This can also happen",
+            ),
+        ] {
+            let empty = Failure::new(Refusal::BooleanResultEmpty { op });
+            let mut done: BTreeMap<Key, StepResult> = [
+                (base, solid_of(Some(1000.0), None)),
+                (steps[0], solid_of(Some(1010.0), Some(1))),
+            ]
+            .into();
+            done.insert(
+                steps[n],
+                Err(crate::worker::failure_error("CutCopies", empty)),
+            );
+            let outcome = feature_outcome(&plan.features[pattern], &done, &BTreeMap::new());
+            let FeatureOutcome::Failed(error) = &outcome else {
+                panic!("{op:?}: {outcome:?}");
+            };
+            assert_eq!(error.code(), ErrorCode::KernelFailed);
+            assert_eq!(error.feature(), Some("t0000001"));
+            assert_eq!(
+                error.message(),
+                "linear_pattern t0000001 leaves nothing of its base q0000001: the result is no solid"
+            );
+            let advice = error.suggestion().unwrap();
+            assert!(advice.starts_with(first), "{op:?}: {advice}");
+        }
     }
 
     #[test]

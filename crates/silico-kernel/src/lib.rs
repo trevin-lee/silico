@@ -3648,7 +3648,7 @@ mod tests {
         assert_eq!(
             invalid.suggestion(),
             Some(&*format!(
-                "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
             ))
         );
         let failed = KernelError::new(Refusal::Occt {

@@ -2402,7 +2402,7 @@ mod tests {
                 "CutCopies gave an invalid result, which was refused",
                 Some("the cut's result isn't a valid solid"),
                 format!(
-                    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                    "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
                 ),
             ),
         ] {

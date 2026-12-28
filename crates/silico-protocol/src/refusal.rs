@@ -392,7 +392,7 @@ const UNUSABLE_GEOMETRY: &str = "the shape's geometry is broken (a value too lar
 const REBUILD: &str = "rebuild the shape from its inputs";
 /// What to try first when a boolean's result was refused as invalid ([`boolean_advice`]).
 const ONLY_TOUCH: &str =
-    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart";
+    "if the shapes only just touch, move one so they clearly overlap or stay clearly apart";
 /// What to try when OCCT couldn't make a profile's faces.
 const FACES_FAILED: &str = "OCCT couldn't build the profile's curves as edges: move each arc's ends onto its circle, and its curves' ends further apart";
 /// What to try when a profile's faces were refused as invalid.
@@ -2356,7 +2356,7 @@ mod tests {
         assert_eq!(
             said(invalid(Operation::Boolean { op: BooleanOp::Cut })),
             format!(
-                "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
             )
         );
         assert_eq!(

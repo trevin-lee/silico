@@ -575,6 +575,49 @@ fn a_change_under_the_precision_is_said_as_the_change_and_the_limit() {
     // No change at all keeps the words it had: the volume is the base's.
     let same = check(SketchFeature::Pocket, base, result(8e15)).unwrap_err();
     assert!(same.message().contains("the result's volume is the base's"));
+    // A larger tool takes more in a cut, and less in a common: what's outside it is taken.
+    use silico_core::sketch_feature::check_boolean_change;
+    use silico_protocol::BooleanOp;
+    for (op, size) in [(BooleanOp::Cut, "larger"), (BooleanOp::Common, "smaller")] {
+        let (f, b, after) = (fid(FEATURE), fid(BASE), result(8e15 - 1.6e6));
+        let refused = check_boolean_change(&f, op, &b, &base, &after).unwrap_err();
+        assert_eq!(
+            refused.suggestion(),
+            Some(&*advice(&format!(
+                "if it really removes so little, make the tool {size}, or the {} on a smaller part",
+                op.word()
+            )))
+        );
+    }
+}
+
+#[test]
+fn a_volume_no_solid_has_is_said_with_whose_it_is_and_what_to_change() {
+    // A volume that isn't a number, or that's below none, is a broken shape's: of the base,
+    // or of the result, and nothing more is known, so neither is blamed on the other.
+    for (before, after, said) in [
+        (f64::NAN, 900.0, "the base's volume measured NaN"),
+        (-1000.0, 900.0, "the base's volume measured -1000"),
+        (1000.0, -5.0, "the result's volume measured -5"),
+    ] {
+        let base = Measured {
+            volume: before,
+            ..cube()
+        };
+        let refused = check(SketchFeature::Pocket, base, result(after)).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::KernelFailed);
+        assert_eq!(refused.feature(), Some(FEATURE));
+        assert_eq!(
+            refused.message(),
+            format!(
+                "pocket p0000001 can't be told to change its base b0000001: {said}, which no solid has"
+            )
+        );
+        assert_eq!(
+            refused.suggestion(),
+            Some("a shape that measures so is broken: change the base, or the pocket")
+        );
+    }
 }
 
 #[test]
