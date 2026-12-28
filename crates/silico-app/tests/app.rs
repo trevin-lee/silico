@@ -50,7 +50,8 @@ use ui::{
     save_as_of, select, selected_names, settled, shapes_painted, sketch_mode, sketch_read,
     sorted_fields, stand_in_sessions, step, step_until, tab_named, tessellated, text_of,
     the_viewport, tooltip_title, triad_origin, type_in, type_name, undo_by_key, up, view,
-    view_direction, view_label, view_label_node, view_mut, wheel, window_told, written,
+    view_direction, view_label, view_label_node, view_mut, wheel, window_step, window_told,
+    written,
 };
 
 type Fake = Arc<FakeKernel>;
@@ -3559,7 +3560,7 @@ fn step_until_showing(
 /// timeout (.config/nextest.toml).
 fn step_until_event(h: &mut AppHarness, done: impl Fn(&AppHarness) -> bool) {
     while !done(h) {
-        step(h);
+        window_step(h);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -4086,23 +4087,9 @@ fn save_comes_on(h: &mut AppHarness, asks: &str, waits: &str, save: &str) {
 }
 
 /// The close's question `asks` up, its `save` on, once what was typed is in: whether that
-/// comes before the question or after it, a window's close asked for again meanwhile given
-/// back to the app, as eframe gives a window's close it was told.
+/// comes before the question or after it.
 fn asked_once_in(h: &mut AppHarness, asks: &str, save: &str) {
-    let deadline = Instant::now() + WAIT;
-    while !anywhere(h, asks) || off(h, save) {
-        assert!(
-            Instant::now() < deadline,
-            "never asked: {:?}",
-            everything(h)
-        );
-        if window_told(h, ViewportCommand::Close) {
-            close_window(h);
-        } else {
-            step(h);
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    step_until(h, asks, |h| anywhere(h, asks) && !off(h, save));
 }
 
 /// Everything sent to the tab `at` so far answered, its answers there to be taken by the next
@@ -4271,22 +4258,31 @@ fn the_windows_close_goes_on_though_a_tabs_is_asked_for_while_it_waits() {
 
 #[test]
 fn a_change_answered_within_the_wait_is_asked_about_with_nothing_said_of_waiting() {
-    let f = fixture();
-    let (mut h, _) = pin_typed_over(&f, "Dowel");
-    assert!(f.kernel.wait_idle(WAIT));
-    let (hold, check) = hold_queue(&f, &h, 0);
-    // No time passes, however long the answer takes.
-    time_stopped(&mut h);
-    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-    no_close_asked(&mut h);
-    hold.release();
-    let _ = check.wait();
-    step_until(&mut h, "the question, its Save on", |h| {
-        let mut waits = h.query_all_by_label_contains("finished yet");
-        assert!(waits.next().is_none(), "said to wait");
-        anywhere(h, CLOSE_ASKS) && !off(h, "Save")
-    });
-    assert_eq!(never_waits::waits(), 0);
+    // A tab's close, and the window's, which the app asks its window for again.
+    for window in [false, true] {
+        let f = fixture();
+        let (mut h, _) = pin_typed_over(&f, "Dowel");
+        assert!(f.kernel.wait_idle(WAIT));
+        let (hold, check) = hold_queue(&f, &h, 0);
+        // No time passes, however long the answer takes.
+        time_stopped(&mut h);
+        let (asks, save) = if window {
+            close_window(&mut h);
+            (QUIT_ASKS, "Save all")
+        } else {
+            h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+            (CLOSE_ASKS, "Save")
+        };
+        no_close_asked(&mut h);
+        hold.release();
+        let _ = check.wait();
+        step_until(&mut h, "the question, its Save on", |h| {
+            let mut waits = h.query_all_by_label_contains("finished yet");
+            assert!(waits.next().is_none(), "said to wait");
+            anywhere(h, asks) && !off(h, save)
+        });
+        assert_eq!(never_waits::waits(), 0);
+    }
 }
 
 #[test]
