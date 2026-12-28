@@ -22,7 +22,7 @@ use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
 use silico_core::bolted::stack::{Cut, Entry, Fault, Foot, HoleEnd, Holes, Reading, Stack, stacks};
 use silico_core::document::{Angle, Length};
-use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism};
+use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism, translate};
 use silico_protocol::vec3::{dot, norm, sub};
 use silico_protocol::{
     Axis, AxisLine, Curve, Description, EdgeCurve, FaceRegions, Region, SketchPlane, Surface,
@@ -284,6 +284,17 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<bool>)> {
     let under = rod([26.0, 60.0, -75.0], [20.0, 60.0, -15.0], 100.0);
     let leaning = Part::of(round).less(&milled.shape).less(&under);
     let leaning = leaning.less(&drill(60.0).shape);
+    // Relieved 14 across from 10 down to 20, then half a ball as wide with a bore 10 across on
+    // through it: and from 21 down all of that on one side of the hole's axis cut away, so two of
+    // the ball's edges are arcs in a plane that has the axis in it.
+    let ball = make(&Primitive::Sphere { radius: 7.0 }).unwrap();
+    let ball = translate(&ball, [20.0, 20.0, -20.0]).unwrap();
+    let seated = block()
+        .bored(AT, 3.4, -11.0, 1.0)
+        .bored(AT, 7.0, -20.0, -10.0)
+        .less(&ball.shape)
+        .bored(AT, 5.0, -41.0, -20.0)
+        .less(&Part::block([20.0, -1.0, -41.0], [41.0, 42.0, 20.0]).shape);
     // The nearest the lid of its lengths, or the farthest from it.
     let length = |part: &Part, is_first: bool| {
         let up = |face: &u32| part.description.faces[*face as usize - 1].centroid[2];
@@ -303,6 +314,7 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<bool>)> {
         (lipped, true, Some(false)),
         (stepped, true, None),
         (leaning, true, Some(false)),
+        (seated, true, Some(false)),
     ]
     .map(|(part, is_first, closed)| {
         let its = length(&part, is_first);

@@ -1201,16 +1201,21 @@ impl<'a> Read<'a> {
         let about = self.edge(edge)?;
         let to = [about.start, about.middle, about.end].map(|at| sub(at, axis.origin));
         let [from, middle, end] = to.map(|to| angle(axis, to));
-        // From the middle of a curve about `its` to where the axis goes through its plane.
+        // From the middle of a curve about `its` to where the axis goes through its plane, which
+        // it does nowhere if it runs along that.
         let through = |its: &Axis| {
+            let leaning = line_plane_angle(axis.direction, its.direction);
+            leaning.filter(|by| by.ndeg() != 0)?;
             let far = dot(sub(its.origin, axis.origin), its.direction);
             let far = far / dot(axis.direction, its.direction);
-            sub(on_axis(axis, axis.direction, far), its.origin)
+            Some(sub(on_axis(axis, axis.direction, far), its.origin))
         };
         let is_inside = match &about.curve {
-            EdgeCurve::Circle { axis: its, radius } => Some(norm(through(its)) < *radius),
+            EdgeCurve::Circle { axis: its, radius } => {
+                Some(through(its).is_some_and(|at| norm(at) < *radius))
+            }
             EdgeCurve::Ellipse { axis: its, .. } if !self.close(&[edge]) => {
-                Some(is_in_ellipse(about, its, through(its)))
+                Some(through(its).is_some_and(|at| is_in_ellipse(about, its, at)))
             }
             _ => None,
         };

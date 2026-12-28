@@ -1776,7 +1776,7 @@ fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
 
 #[test]
 fn a_round_plates_leaning_back_is_across_no_hole_beside_it() {
-    // Those plates' backs lean, 25 down at the hole's middle and rising 1 in 10 along x: so the
+    // Those plates' backs lean, 15 thick at the hole's middle and rising 1 in 10 along x: so the
     // round one's outline there is an ellipse's arc. The hole's wall is whole to where the slope
     // first cuts it, 0.34 above its middle.
     let under = rod([26.0, 60.0, -85.0], [20.0, 60.0, -25.0], 100.0);
@@ -1786,7 +1786,7 @@ fn a_round_plates_leaning_back_is_across_no_hole_beside_it() {
     let arcs = arcs.filter(|edge| matches!(edge.curve, EdgeCurve::Ellipse { .. }));
     assert_eq!(arcs.count(), 1);
     // And a bar 200 across that leans by 45°, cut off level under the lid. Its end's outline is a
-    // whole circle, and the hole comes out of that 75 down and 76 off its middle: seen from there
+    // whole circle, and the hole comes out of that 75 long and 76 off its middle: seen from there
     // the circle's narrower than it's long, and where it starts and its middle are less than a
     // quarter turn apart. The end rises 1 in 1 along x, and first cuts the wall 3.4 above.
     let above = Part::block([-400.0, -200.0, -10.0], [600.0, 300.0, 250.0]);
