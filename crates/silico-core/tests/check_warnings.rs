@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use silico_core::cache::Cache;
 use silico_core::command::logs::{LogLevel, LogQuery};
 use silico_core::command::wire::{Layout, ToWire, write};
-use silico_core::command::{CheckAnswer, CheckModel, Revision, SessionId, Sessions};
+use silico_core::command::{CheckAnswer, CheckModel, ModelChoice, Revision, SessionId, Sessions};
 use silico_core::document::json::{self, Node};
 use silico_core::fake::{FakeKernel, FakeSketches, Hold};
 use silico_core::kernel::{Op, Primitive};
@@ -2298,6 +2298,28 @@ fn a_union_of_two_materials_warns_of_its_tools_word_for_word() {
             WarningCode::ToolMaterialDropped
         ]
     );
+}
+
+#[test]
+fn the_timeline_counts_a_dropped_material_as_check_does() {
+    let f = opened(&of_materials(
+        None,
+        &[
+            block_of("b0000001", 0, ALUMINIUM),
+            block_of("b0000002", 2, STEEL),
+            boolean("f0000003", "fuse", "b0000001", "b0000002"),
+        ],
+    ));
+    let read = answer(f.sessions.timeline(&s1(), ModelChoice::Current))
+        .result
+        .unwrap();
+    let features = read.features.unwrap();
+    let counted: Vec<(&str, u64)> = features
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.warnings))
+        .collect();
+    // By hand: none has a fingerprint, and the union drops the steel too.
+    assert_eq!(counted, [("b0000001", 1), ("b0000002", 1), ("f0000003", 2)]);
 }
 
 #[test]
