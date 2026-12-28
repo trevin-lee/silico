@@ -20,7 +20,9 @@ use super::bolted_parts::{
 };
 use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{Cut, Entry, Fault, Foot, Holes, Reading, Stack, stacks};
+use silico_core::bolted::stack::{
+    Cut, Entry, Fault, Foot, HoleEnd, Holes, Reading, Stack, stacks,
+};
 use silico_core::document::{Angle, Length};
 use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism};
 use silico_protocol::vec3::{dot, norm, sub};
@@ -192,12 +194,13 @@ fn sunk_shimmed_and_tapped() -> ([Part; 3], [u32; 3]) {
     ([cover, shim, base], walls)
 }
 
-/// What's read of a tapped hole that isn't of where it is: how far its wall goes and how deep
-/// it is, what cuts it, the parts before it, and its faces and edges.
+/// What's read of a tapped hole that isn't of where it is: how far its wall goes, what cuts it,
+/// what ends it, the parts before it, and its faces and edges.
 #[derive(Debug, Clone, PartialEq)]
 struct Ended {
-    lengths: [Option<Length>; 3],
-    cuts: Vec<Cut>,
+    lengths: (Length, Option<Length>),
+    cuts: [Vec<Cut>; 2],
+    closed: bool,
     parts: Vec<HolePart>,
     hole: [Vec<u32>; 3],
 }
@@ -208,8 +211,9 @@ fn ended(seen: &[Seen], walls: &[u32]) -> Result<Ended, Vec<Fault>> {
     let foot = tapped(&read[0]);
     let hole = foot.hole.clone();
     Ok(Ended {
-        lengths: [Some(foot.from), foot.to, foot.deep],
-        cuts: foot.cuts.clone(),
+        lengths: (foot.from, foot.to),
+        cuts: [&foot.cuts, &foot.far].map(Clone::clone),
+        closed: foot.closed,
         parts: foot.parts.clone(),
         hole: [hole.own, hole.opens, hole.toe],
     })
@@ -226,14 +230,13 @@ fn clamped_there(seen: &[Seen], walls: &[u32]) -> Result<Through, Vec<Fault>> {
 }
 
 /// Blocks under a lid whose underside is z = 0, each tapped 6.8 across and with a wall of the
-/// hole, or one with a slot's end there; and how deep each is, if a screw goes in it.
-fn unevenly_ended() -> Vec<(Part, u32, Option<Option<f64>>)> {
+/// hole, or one with a slot's end there; and whether each is closed, if a screw goes in it.
+fn unevenly_ended() -> Vec<(Part, u32, Option<bool>)> {
     let block = || Part::block([0.0, 0.0, -40.0], [60.0, 40.0, 40.0]);
     let drill = |deep: f64| Part::rod([20.0, 20.0, 1.0], [20.0, 20.0, -deep], 3.4);
     let along = |z: f64, radius: f64| rod([-1.0, 20.0, z], [61.0, 20.0, z], radius);
     let blind = |deep: f64| block().less(&drill(deep).shape);
-    // A flat bottom 30° off square, a slot taking its nearer side as far as x = 19, so it's
-    // 16 + 2.4 tan 30° down.
+    // A flat bottom 30° off square, a slot taking its nearer side as far as x = 19.
     let low = |x: f64| -16.0 - (x - 16.6) * 3f64.sqrt() / 3.0;
     let corners = [
         [0.0, -60.0],
@@ -259,7 +262,7 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<Option<f64>>)> {
     let tilted = block().less(&drill(25.0).less(&under).shape);
     let tilted = tilted.less(&slot.shape);
     // An oil hole across a flat bottom; a port 10 across, so that the wall's in two lengths; a
-    // relief round it, the length past that listed; and a lip it goes on past.
+    // relief round it, the length past that listed; and a slot with a lip under it.
     let oiled = blind(16.0).less(&along(-16.0, 1.5));
     let ported = blind(32.0).less(&along(-25.0, 5.0));
     let relieved = blind(25.0).bored(AT, 4.5, -11.0, -8.0);
@@ -282,18 +285,17 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<Option<f64>>)> {
             walls[walls.len() - 1]
         }
     };
-    let tilted_deep = 16.0 + 2.4 * 3f64.sqrt() / 3.0;
     [
-        (tilted, true, Some(Some(tilted_deep))),
-        (oiled, true, Some(Some(16.0))),
-        (ported, true, Some(Some(32.0))),
-        (relieved, false, Some(Some(25.0))),
-        (lipped, true, Some(None)),
+        (tilted, true, Some(true)),
+        (oiled, true, Some(true)),
+        (ported, true, Some(false)),
+        (relieved, false, Some(false)),
+        (lipped, true, Some(false)),
         (stepped, true, None),
     ]
-    .map(|(part, is_first, deep)| {
+    .map(|(part, is_first, closed)| {
         let its = length(&part, is_first);
-        (part, its, deep)
+        (part, its, closed)
     })
     .into()
 }
@@ -316,12 +318,12 @@ proptest! {
                 let lid = bar(0.0, 10.0, 4.5);
                 let over = lid.round(AT, 4.5);
                 let lid = Seen::of(&lid);
-                let bases = unevenly_ended().into_iter().map(|(base, its, deep)| {
+                let bases = unevenly_ended().into_iter().map(|(base, its, closed)| {
                     let base = Seen::of(&base);
                     let seen = [lid.clone(), base.clone()];
                     let still = ended(&seen, &[over, its]);
-                    let its_deep = still.as_ref().ok().map(|ended| ended.lengths[2]);
-                    assert_eq!(its_deep, deep.map(|deep| deep.map(mm)), "{still:?}");
+                    let is_closed = still.as_ref().ok().map(|ended| ended.closed);
+                    assert_eq!(is_closed, closed, "{still:?}");
                     let clamped = clamped_there(&seen, &[over, its]);
                     (base, its, (still, clamped))
                 });
@@ -374,7 +376,7 @@ proptest! {
             let tapped = tapped(stack);
             prop_assert_eq!((tapped.from, tapped.to), (mm(1.0), Some(mm(22.0))));
             prop_assert_eq!(&tapped.parts, &[hole_part(8.5, 10.5, 1.0)]);
-            prop_assert_eq!(tapped.deep, Some(mm(22.0)));
+            prop_assert_eq!(tapped.end(&[]), Some(HoleEnd::Closed { at: mm(22.0) }));
             prop_assert!(tapped.cuts.is_empty());
             // A grip of 16.1. Screws 50 and 30 long, threaded for 26: one's thread starts at
             // 7.9, and the wall ends at 22; the other's starts above it, so the thread takes
@@ -517,7 +519,9 @@ proptest! {
                         edges.reach(&vec![(f64::MAX, [0.0; 3]); edges.curved.len()]);
                     }
                     let huge = Length::from_nm(i64::MAX);
-                    tapped.whole_to(&vec![f64::MAX; tapped.asks().len()]);
+                    let far = vec![f64::MAX; tapped.asks().len()];
+                    tapped.whole_to(&far);
+                    tapped.end(&far);
                     stack.engaged(huge, huge, Length::from_nm(i64::MIN), huge);
                 }
             }
@@ -754,7 +758,7 @@ fn a_face_whose_pieces_run_opposite_ways_is_one_all_the_same() {
     assert_eq!(head.parts, parts);
     let foot = tapped(&read[0]);
     assert_eq!((foot.from, foot.to), (mm(1.0), Some(mm(22.0))));
-    assert_eq!((&foot.cuts[..], foot.deep), (&[][..], Some(mm(22.0))));
+    assert_eq!(foot.end(&[]), Some(HoleEnd::Closed { at: mm(22.0) }));
 }
 
 #[test]

@@ -12,7 +12,7 @@ use super::bolted_parts::{
 };
 use silico_core::bolted::hole::{Hole, Wall};
 use silico_core::bolted::reach::{Bound, Edges};
-use silico_core::bolted::stack::{Entry, Fault, Foot, Near, Over, Side, Stack};
+use silico_core::bolted::stack::{Entry, Fault, Foot, HoleEnd, Near, Over, Side, Stack};
 use silico_core::document::Angle;
 use silico_kernel::{boolean, make_faces, point_distance, prism, translate};
 use silico_protocol::{BooleanOp, Curve, ElementRef, FaceRegions, Region, SketchPlane, Surface};
@@ -69,8 +69,8 @@ fn a_tapped_hole_gives_its_thread_from_where_its_plate_starts() {
     let stack = one(&[(&cover, 4.5), (&base, 3.4)], 8.0, true).unwrap();
     assert_eq!(thicknesses(&stack), [mm(10.0)]);
     let foot = tapped(&stack);
-    let bottom = Some(mm(16.0));
-    assert_eq!((foot.from, foot.to, foot.deep), (mm(0.0), bottom, bottom));
+    assert_eq!((foot.from, foot.to), (mm(0.0), Some(mm(16.0))));
+    assert_eq!(foot.end(&[]), Some(HoleEnd::Closed { at: mm(16.0) }));
     assert_eq!((&foot.cuts, &foot.parts), (&vec![], &vec![]));
     assert_eq!(foot.opening.face, base.flat(2, 20.0));
     assert!((foot.opening.radius - 3.4).abs() < 1e-12);
@@ -102,8 +102,12 @@ fn a_tapped_hole_that_goes_through_or_starts_past_a_chamfer_says_so() {
     let through = bar(0.0, 10.0, 3.4);
     let stack = one(&[(&cover, 4.5), (&through, 3.4)], 8.0, true).unwrap();
     let foot = tapped(&stack);
-    let ends = (foot.from, foot.to, foot.deep);
-    assert_eq!(ends, (mm(0.0), Some(mm(10.0)), None));
+    assert_eq!((foot.from, foot.to), (mm(0.0), Some(mm(10.0))));
+    let open = HoleEnd::Open {
+        at: mm(10.0),
+        into: through.flat(2, 0.0),
+    };
+    assert_eq!(foot.end(&[]), Some(open));
     assert_eq!(engaged(&stack, 25.0, 25.0, 1.6), mm(10.0));
 
     // Its mouth opened to ⌀8.8 over 1 mm, 45°: 1 mm of it isn't wall, and the cover still
