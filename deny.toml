@@ -85,6 +85,7 @@ allow-git = ["https://github.com/trevin-lee/gpui-essentials"]
 # network; M5 decision 13c): a new advisory fails that run, and is fixed by a follow-up
 # that ignores it here with its reason, or replaces the crate.
 ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "fixed in both zbus versions in Cargo.lock, 5.19.1 and 6.9.0, but the advisory lists only >= 6.9.0 as patched; 5.19.1's changelog names the fix (it ignores header fields it doesn't know), and it comes in only through eframe's Linux screen-reader bridge (accesskit_unix); drop this once the advisory lists 5.19.1, when cargo-deny warns that it matches nothing" },
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, not vulnerable; it comes in through the rerun crate (silico-view only)" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained (as a crate of its own), reached only through eframe's Linux screen-reader bridge (accesskit_unix); not a vulnerability" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained (as a crate of its own), reached only through eframe's Linux screen-reader bridge (accesskit_unix); not a vulnerability" },
