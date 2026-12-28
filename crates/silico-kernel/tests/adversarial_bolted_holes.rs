@@ -16,7 +16,9 @@
 //! between the end of its thread and that of its wall's first length.
 //!
 //! One that OCCT makes no body of is turned away, and never counted as read: 10 of 58,829 in the
-//! longest run there's been, each with a port near its bottom, most of those a ball.
+//! longest run there's been, each with a port near its bottom, most of those a ball. So is one it
+//! makes a wrong body of, the hole's side still standing where a port's own line crosses it: that's
+//! asked of the body, by where the kernel has that place, and never of a reading.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::Debug;
@@ -30,8 +32,8 @@ use super::bolted_parts::{
 use silico_core::bolted::hole::{HolePart, Wall};
 use silico_core::bolted::stack::{Entry, Fault, Foot, HoleEnd, Over, Reading, Side, Stack};
 use silico_core::document::Length;
-use silico_kernel::{Primitive, Shape, boolean, make, translate};
-use silico_protocol::{BooleanOp, Surface};
+use silico_kernel::{Primitive, Shape, boolean, classify, make, translate};
+use silico_protocol::{BooleanOp, PointPlace, Surface};
 
 /// The hole's radius, and how thick its plate is, its top at z = 0.
 const R: f64 = 3.4;
@@ -113,6 +115,16 @@ impl Port {
     /// Whether it goes through all of that circle.
     fn takes(&self, radius: f64, level: f64) -> bool {
         self.through && self.spare(radius, level) > 0.0
+    }
+
+    /// The place `along` its line, out from beside the hole's axis.
+    fn place(&self, along: f64) -> [f64; 3] {
+        let (sin, cos) = (libm::sin(self.way), libm::cos(self.way));
+        let across = [
+            cos * along - sin * self.aside,
+            sin * along + cos * self.aside,
+        ];
+        [AT[0] + across[0], AT[1] + across[1], self.level]
     }
 
     /// Whether a place is in it: `off` the hole's axis, `turn` round that, and at `level`.
@@ -471,7 +483,7 @@ impl Made {
         }
     }
 
-    /// None where OCCT can't.
+    /// None where OCCT can't, or makes a wrong one.
     fn build(&self) -> Option<Part> {
         let [x, y] = AT;
         let levels = self.levels();
@@ -512,16 +524,8 @@ impl Made {
             }
         };
         for port in &self.ports {
-            let (sin, cos) = (libm::sin(port.way), libm::cos(port.way));
-            let at = |along: f64| {
-                let across = [
-                    cos * along - sin * port.aside,
-                    sin * along + cos * port.aside,
-                ];
-                [x + across[0], y + across[1], port.level]
-            };
             let from = if port.through { -80.0 } else { 0.0 };
-            let port = rod(at(from), at(80.0), port.radius);
+            let port = rod(port.place(from), port.place(80.0), port.radius);
             part = Part::of(boolean(BooleanOp::Cut, &part.shape, &port).ok()?);
         }
         if let Some(its) = self.ledge {
@@ -537,7 +541,27 @@ impl Made {
             let ledge = ledge(at, size, its.wide, its.root)?;
             part = Part::of(boolean(BooleanOp::Fuse, &part.shape, &ledge).ok()?);
         }
-        Some(part)
+        self.is_ported(&part).then_some(part)
+    }
+
+    /// Whether each port has taken the hole's side, in `part`, where the port's own line crosses
+    /// that: the place is in the open. OCCT can miss that two round faces cross.
+    fn is_ported(&self, part: &Part) -> bool {
+        let levels = self.levels();
+        let is_open = |port: &Port| {
+            let n = levels.iter().skip(1).position(|&foot| port.level > foot);
+            // None where it's in the bottom.
+            n.is_none_or(|n| {
+                let wide = self.lengths[n].radius(levels[n] - port.level);
+                let along = (wide * wide - port.aside * port.aside).sqrt();
+                let ways = [Some(along), port.through.then_some(-along)];
+                ways.into_iter().flatten().all(|along| {
+                    let place = classify(&part.shape, port.place(along)).unwrap();
+                    place == PointPlace::Outside
+                })
+            })
+        };
+        self.ports.iter().all(is_open)
     }
 }
 
@@ -1215,6 +1239,49 @@ fn a_port_level_with_a_reliefs_end_or_all_but_lets_a_nut_in_to_its_floor() {
         let known = (part.flat(2, -10.0), mm(2.0 * R));
         assert_eq!((nut.face, nut.inner), known, "{off}");
     }
+}
+
+#[test]
+fn a_body_whose_wall_still_stands_in_a_port_is_turned_away() {
+    // Found at random: its wall ends 10.1 down, a port 1 across over that end, and another 9.7
+    // across takes the foot of its ball, 16.6 lower. With the lower one cut first, OCCT misses
+    // that the upper crosses the wall, and gives all of the wall back: a reading of that has its
+    // thread whole past the port. With the upper alone the wall is cut, and whole to its top.
+    let length = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    let port = |level: f64, radius: f64, aside: f64, way: f64| Port {
+        level,
+        radius,
+        aside,
+        way,
+        through: true,
+    };
+    let over = port(
+        -9.809_826_692_733_694,
+        0.515_914_187_898_333_7,
+        -0.842_135_914_118_102_3,
+        PI,
+    );
+    let mut made = Made {
+        lengths: vec![
+            length(3.1, 7.0, R),
+            length(1.5, 5.0, 5.0),
+            length(5.5, R, R),
+            length(4.3, 4.5, R),
+            length(4.0, R, R),
+        ],
+        bottom: Bottom::Ball,
+        ports: vec![over],
+        ledge: None,
+    };
+    judge(&made, &made.build().unwrap(), 16.0).unwrap();
+    let low = port(
+        -26.374_001_884_738_234,
+        4.856_576_947_196_201,
+        1.644_580_956_784_310_6,
+        1.5 * PI,
+    );
+    made.ports = vec![low, over];
+    assert!(made.build().is_none());
 }
 
 #[test]
