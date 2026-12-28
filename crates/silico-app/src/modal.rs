@@ -16,7 +16,7 @@ use eframe::egui::{
     StrokeKind, TextFormat, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::properties;
 use crate::theme;
 

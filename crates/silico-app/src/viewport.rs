@@ -36,12 +36,14 @@ use silico_core::command::{
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::recompute::Key;
-use silico_core::views::{NAMED_VIEWS, NamedView, half_pixel_at, meshing_depth};
+use silico_core::views::{NamedView, half_pixel_at, meshing_depth};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
 use silico_ui::navigate::{self, HOME};
 use silico_ui::transition::{Motion, Transition};
 pub use silico_ui::view_camera::ViewAsk;
 use silico_ui::view_camera::{ViewCamera, extent};
+use silico_ui::view_cube::{Offset, ViewCube};
+pub use silico_ui::words::CUBE_MENU;
 
 use crate::bar;
 use crate::icons::Icon;
@@ -2423,206 +2425,6 @@ pub fn end_unshown<P: Clients + 'static>(
     overlaid(tab, sessions, &painter, &frame, remembered);
 }
 
-/// A face of the ViewCube: its named view, its outward normal, and the way its label's
-/// words run across it and the way their tops point, each a unit axis of the cube.
-#[derive(Debug, Clone, Copy)]
-struct CubeFace {
-    view: NamedView,
-    normal: [f64; 3],
-    right: [f64; 3],
-    up: [f64; 3],
-}
-
-/// The ViewCube's faces, each label lying as the prototype's textures do (viewport.js's
-/// `buildCube`: three.js's `BoxGeometry` turned a quarter about x, so its +y face is the
-/// top and its +z the front), read from outside the cube and upright from the face's own
-/// view: the sides' words z up, the top's tops toward the back. The prototype's bottom view
-/// looks with −y up, and its bottom's words read upright there, their tops toward the
-/// front; the app's (`NamedView::up`) looks with +y up, so the bottom's tops are toward the
-/// back here, or Bottom would show its own word upside down. Each face's `right × up` is
-/// its normal.
-const FACES: [CubeFace; 6] = [
-    CubeFace {
-        view: NamedView::Front,
-        normal: [0.0, -1.0, 0.0],
-        right: [1.0, 0.0, 0.0],
-        up: [0.0, 0.0, 1.0],
-    },
-    CubeFace {
-        view: NamedView::Back,
-        normal: [0.0, 1.0, 0.0],
-        right: [-1.0, 0.0, 0.0],
-        up: [0.0, 0.0, 1.0],
-    },
-    CubeFace {
-        view: NamedView::Left,
-        normal: [-1.0, 0.0, 0.0],
-        right: [0.0, -1.0, 0.0],
-        up: [0.0, 0.0, 1.0],
-    },
-    CubeFace {
-        view: NamedView::Right,
-        normal: [1.0, 0.0, 0.0],
-        right: [0.0, 1.0, 0.0],
-        up: [0.0, 0.0, 1.0],
-    },
-    CubeFace {
-        view: NamedView::Top,
-        normal: [0.0, 0.0, 1.0],
-        right: [1.0, 0.0, 0.0],
-        up: [0.0, 1.0, 0.0],
-    },
-    CubeFace {
-        view: NamedView::Bottom,
-        normal: [0.0, 0.0, -1.0],
-        right: [-1.0, 0.0, 0.0],
-        up: [0.0, 1.0, 0.0],
-    },
-];
-
-/// How far a face must face the view to be drawn: an edge-on face isn't.
-const CUBE_FACE_SHOWN: f64 = 1e-9;
-
-/// How far a face must face the view for its label to be drawn and its click taken.
-const CUBE_FACE_LABELLED: f64 = 0.25;
-
-/// How far a corner's view, or an edge's, must face the view for its click to be taken, and
-/// the side of the square about it that takes it.
-const CUBE_CORNER_SHOWN: f64 = 0.1;
-const CUBE_CORNER_SIDE: f32 = 12.0;
-
-/// The cube's half side as a part of the ViewCube's side: the prototype's cube camera spans
-/// 3.5 of the cube's units across the square it's drawn in, the cube 2 of them
-/// (viewport.js's `buildCube`: `OrthographicCamera(-1.75, 1.75, 1.75, -1.75, …)` and
-/// `BoxGeometry(2, 2, 2)`).
-const CUBE_HALF_SIDE: f64 = 1.0 / 3.5;
-
-/// The cube's axis stubs (viewport.js's `buildCube`, `ax`): from just outside its bottom
-/// front left corner, 1.02 half sides from its centre on each axis, 1.4 half sides along x,
-/// y, and z, each in its axis's colour, in the document's axes as the cube's faces are.
-const CUBE_STUB_FROM: [f64; 3] = [-1.02, -1.02, -1.02];
-const CUBE_STUB_LENGTH: f64 = 1.4;
-
-/// Narrows `s`, an interval of s, to where c + m·s ≤ 0: false if nothing's left.
-fn keep_where_not_above_zero(s: &mut [f64; 2], c: f64, m: f64) -> bool {
-    if m > 0.0 {
-        s[1] = s[1].min(-c / m);
-    } else if m < 0.0 {
-        s[0] = s[0].max(-c / m);
-    } else if c > 0.0 {
-        return false;
-    }
-    s[0] <= s[1]
-}
-
-/// The part of the segment from `from` to `from + along` (s from 0 to 1 along it) the cube
-/// hides from a view looking along −`back`, as the cube is drawn, orthographic: where the
-/// ray from the point toward the eye, along `back`, meets the cube (its points at most 1
-/// from its centre on each axis). The cube is convex, so that's one interval of s, or none:
-/// the s for which some t ≥ 0 puts `from + s·along + t·back` in the cube, each axis
-/// bounding t from below and above by a line in s (or s itself, an axis the view is square
-/// to), and every lower bound at most every upper one.
-fn hidden_by_cube(from: [f64; 3], along: [f64; 3], back: [f64; 3]) -> Option<[f64; 2]> {
-    let mut s = [0.0, 1.0];
-    // t ≥ c + m·s, and t ≤ c + m·s, each as (c, m): t ≥ 0 first.
-    let mut lower = vec![(0.0, 0.0)];
-    let mut upper = Vec::new();
-    for k in 0..3 {
-        let (a, d, b) = (from[k], along[k], back[k]);
-        if b == 0.0 {
-            // −1 ≤ a + d·s ≤ 1.
-            if !keep_where_not_above_zero(&mut s, a - 1.0, d)
-                || !keep_where_not_above_zero(&mut s, -1.0 - a, -d)
-            {
-                return None;
-            }
-        } else {
-            // a + d·s + t·b from −1 to 1: t between (−1 − a − d·s)/b and (1 − a − d·s)/b,
-            // the lesser below, two lines in s of one slope.
-            let slope = -d / b;
-            let (one, other) = ((-1.0 - a) / b, (1.0 - a) / b);
-            lower.push((one.min(other), slope));
-            upper.push((one.max(other), slope));
-        }
-    }
-    if upper.is_empty() {
-        // No way to look along: nothing's hidden.
-        return None;
-    }
-    for &(lc, lm) in &lower {
-        for &(uc, um) in &upper {
-            if !keep_where_not_above_zero(&mut s, lc - uc, lm - um) {
-                return None;
-            }
-        }
-    }
-    Some(s)
-}
-
-/// The parts of the segment from `from` to `from + along` the cube doesn't hide from a view
-/// looking along −`back` ([`hidden_by_cube`]), each by its s from 0 to 1: the whole, or what's
-/// before and after the part it hides, each only if it's of some length.
-fn seen_past_cube(from: [f64; 3], along: [f64; 3], back: [f64; 3]) -> Vec<[f64; 2]> {
-    match hidden_by_cube(from, along, back) {
-        None => vec![[0.0, 1.0]],
-        Some([start, end]) => [[0.0, start], [end, 1.0]]
-            .into_iter()
-            .filter(|[a, b]| a < b)
-            .collect(),
-    }
-}
-
-/// A face's fill (viewport.js's `buildCube`).
-fn cube_face_fill(view: NamedView) -> egui::Color32 {
-    match view {
-        NamedView::Top => theme::VIEW_CUBE_TOP_FILL,
-        NamedView::Bottom => theme::VIEW_CUBE_BOTTOM_FILL,
-        NamedView::Front => theme::VIEW_CUBE_FRONT_FILL,
-        NamedView::Back => theme::VIEW_CUBE_BACK_FILL,
-        _ => theme::VIEW_CUBE_SIDE_FILL,
-    }
-}
-
-/// An edge of the ViewCube: its two ends, corners of the cube (each coordinate ±1), and the
-/// outward normals of the two faces it joins.
-#[derive(Debug, Clone, Copy)]
-struct CubeEdge {
-    ends: [[f64; 3]; 2],
-    faces: [[f64; 3]; 2],
-}
-
-/// The cube's twelve edges: for each axis, the four along it, from −1 to 1 on it.
-fn cube_edges() -> impl Iterator<Item = CubeEdge> {
-    (0..3).flat_map(|k| {
-        let (a, b) = ((k + 1) % 3, (k + 2) % 3);
-        [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)]
-            .into_iter()
-            .map(move |(sa, sb)| {
-                let mut start = [0.0; 3];
-                start[a] = sa;
-                start[b] = sb;
-                let mut end = start;
-                start[k] = -1.0;
-                end[k] = 1.0;
-                let (mut one, mut other) = ([0.0; 3], [0.0; 3]);
-                one[a] = sa;
-                other[b] = sb;
-                CubeEdge {
-                    ends: [start, end],
-                    faces: [one, other],
-                }
-            })
-    })
-}
-
-/// The named views the ViewCube's edges and corners give, the edges' first: each between
-/// two of its faces or three ([`NamedView::faces`]), in [`NAMED_VIEWS`]' order within each.
-fn cube_points() -> impl Iterator<Item = NamedView> {
-    let edges = NAMED_VIEWS.into_iter().filter(|view| view.faces() == 2);
-    let corners = NAMED_VIEWS.into_iter().filter(|view| view.faces() == 3);
-    edges.chain(corners)
-}
-
 /// Where a point of the cube's face lands: the face's centre on screen, and how far one of
 /// the face's units (its half side) across it and down it move on screen.
 #[derive(Debug, Clone, Copy)]
@@ -2780,10 +2582,6 @@ fn cube_part(ui: &mut Ui, rect: Rect, label: &str) -> egui::Response {
     response.on_hover_text(label)
 }
 
-/// The ViewCube's menu's name: its ▾'s tooltip's title (app.js's `cubeMenu` button), and
-/// what a screen reader finds the ▾ and the menu by.
-pub const CUBE_MENU: &str = "View cube options";
-
 /// The display settings' name: its button's tooltip's title (app.js's `displayMenu`
 /// button), and what a screen reader finds the button and its menu by.
 pub const DISPLAY_SETTINGS: &str = "Display settings";
@@ -2826,11 +2624,11 @@ fn cube_menu(ui: &mut Ui, perspective: bool) -> Option<CubeAct> {
         lines.push(menu::Line::Item(item, CubeAct::View(*ask)));
         if home {
             lines.push(menu::Line::Separator);
-            lines.push(menu::Line::Head("Views"));
+            lines.push(menu::Line::Head(silico_ui::words::VIEWS));
         }
     }
     lines.push(menu::Line::Separator);
-    lines.push(menu::Line::Head("Camera"));
+    lines.push(menu::Line::Head(silico_ui::words::CAMERA));
     for (word, wanted) in [
         (silico_ui::words::ORTHOGRAPHIC, false),
         (silico_ui::words::PERSPECTIVE, true),
@@ -2882,7 +2680,7 @@ fn display_menu(ui: &mut Ui, perspective: bool, grid: bool) -> Option<DisplayAct
             DisplayAct::Style,
         ),
         menu::Line::Separator,
-        menu::Line::Head("Camera"),
+        menu::Line::Head(silico_ui::words::CAMERA),
         menu::Line::Item(
             item(
                 Some(Icon::Ortho),
@@ -2946,21 +2744,22 @@ fn view_cube_buttons(cube: Rect) -> [Rect; 2] {
 /// the ▾ opens its menu (Home view, the named views, and the projection, which the views it
 /// gives keep), as a right click on the cube does.
 fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
-    let side = theme::VIEW_CUBE_SIDE;
     let rect = view_cube_rect(viewport);
     let [home, options] = view_cube_buttons(rect);
-    let Ok(frame) = view.camera().frame() else {
+    let Some(drawn) = ViewCube::seen_by(view.camera()) else {
         return;
     };
     ui.scope_builder(UiBuilder::new().id_salt("viewcube"), |ui| {
         ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
             node.set_role(egui::accesskit::Role::Group);
-            node.set_label("ViewCube");
+            node.set_label(silico_ui::words::VIEW_CUBE);
             // A group that senses nothing gets no bounds of egui's: the cube and its buttons.
             node.set_bounds(crate::panes::bounds(rect.union(home).union(options)));
         });
         let cube = ui.interact(rect, ui.id().with("cube"), Sense::click_and_drag());
-        cube.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Orbit the view"));
+        cube.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Other, true, silico_ui::words::ORBIT_THE_VIEW)
+        });
         if cube.dragged_by(PointerButton::Primary) {
             // Not settled while it's held, even where the pointer pauses.
             view.drag = Some(Drag::Cube);
@@ -2971,77 +2770,34 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             view.drag = None;
         }
         let mut parts = vec![cube];
-        let scale = f64::from(side) * CUBE_HALF_SIDE;
-        let offset = |v: [f64; 3]| Vec2::from(navigate::screen_offset(&frame, v, scale));
-        let at = |v: [f64; 3]| rect.center() + offset(v);
-        let facing = |normal: [f64; 3]| silico_protocol::vec3::dot(normal, frame.back);
+        let at = |offset: Offset| rect.center() + Vec2::from(offset);
         let painter = ui.painter_at(rect);
-        let mut chosen = None;
-        for face in FACES {
-            let faced = facing(face.normal);
-            if faced <= CUBE_FACE_SHOWN {
-                continue;
-            }
+        for face in drawn.faces() {
             let on = OnFace {
-                centre: at(face.normal),
-                across: offset(face.right),
-                down: offset(face.up.map(|c| -c)),
+                centre: at(face.centre),
+                across: face.across.into(),
+                down: face.down.into(),
             };
-            paint_cube_face(&painter, on, cube_face_fill(face.view));
-            if faced > CUBE_FACE_LABELLED {
-                let label = silico_ui::words::view_words(face.view);
-                label_cube_face(&painter, on, scale as f32, &label.to_uppercase());
-                let part = Rect::from_center_size(on.centre, Vec2::splat(side * 0.3));
-                let response = cube_part(ui, part, &label);
-                if response.clicked() {
-                    chosen = Some(ViewAsk::Named(face.view));
-                }
-                parts.push(response);
+            paint_cube_face(&painter, on, theme::color32(face.fill));
+            if face.labelled {
+                let label = silico_ui::words::view_words(face.view).to_uppercase();
+                label_cube_face(&painter, on, ViewCube::HALF_SIDE as f32, &label);
             }
         }
-        // Each edge of a face drawn, once, over the faces: so one shared by two is no wider.
-        for edge in cube_edges() {
-            if edge
-                .faces
-                .iter()
-                .any(|normal| facing(*normal) > CUBE_FACE_SHOWN)
-            {
-                let [start, end] = edge.ends;
-                painter.line_segment([at(start), at(end)], theme::VIEW_CUBE_EDGE);
-            }
+        for ends in drawn.edges() {
+            painter.line_segment(ends.map(at), theme::VIEW_CUBE_EDGE);
         }
-        // The axis stubs at its corner, over its edges, each but where the cube is in front
-        // of it (the prototype's are depth tested), and none seen end on, a point.
-        for (k, colour) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z]
-            .into_iter()
-            .enumerate()
-        {
-            let mut along = [0.0; 3];
-            along[k] = CUBE_STUB_LENGTH;
-            let point = |s: f64| {
-                let mut p = CUBE_STUB_FROM;
-                p[k] += s * along[k];
-                at(p)
-            };
+        for (ends, colour) in drawn.stubs() {
             let stroke = Stroke::new(theme::VIEW_CUBE_STUB_WIDTH, theme::color32(colour));
-            for [a, b] in seen_past_cube(CUBE_STUB_FROM, along, frame.back) {
-                let ends = [point(a), point(b)];
-                if ends[0] != ends[1] {
-                    painter.line_segment(ends, stroke);
-                }
-            }
+            painter.line_segment(ends.map(at), stroke);
         }
-        // Each edge's view and each corner's whose direction faces the view more than a
-        // tenth, clickable at its point on the cube (an edge's middle, a corner), by its
-        // words: the edges first, so a corner keeps its own square where they meet.
-        for named in cube_points() {
-            if facing(named.direction()) <= CUBE_CORNER_SHOWN {
-                continue;
-            }
-            let point = Rect::from_center_size(at(named.axes()), Vec2::splat(CUBE_CORNER_SIDE));
-            let response = cube_part(ui, point, &silico_ui::words::view_words(named));
+        // Each part clickable, by its words.
+        let mut chosen = None;
+        for part in drawn.parts() {
+            let square = Rect::from_center_size(at(part.middle), Vec2::splat(part.side));
+            let response = cube_part(ui, square, &silico_ui::words::view_words(part.view));
             if response.clicked() {
-                chosen = Some(ViewAsk::Named(named));
+                chosen = Some(ViewAsk::Named(part.view));
             }
             parts.push(response);
         }
@@ -3065,7 +2821,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             options,
             CUBE_MENU,
             None,
-            Some("Orthographic or perspective"),
+            Some(silico_ui::words::CUBE_MENU_DOES),
         );
         // Its menu: under the ▾, or at a right click anywhere on the cube; the ▾ again
         // closes it.
@@ -3245,8 +3001,10 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
 
 #[cfg(test)]
 mod tests {
+    use silico_core::views::NAMED_VIEWS;
     use silico_protocol::Projection;
     use silico_ui::navigate::NO_BOX;
+    use silico_ui::view_cube::{FACES, cube_edges, cube_points};
 
     use super::*;
 
@@ -5145,62 +4903,6 @@ mod tests {
         assert!(left_click(&mut clicks, at, 60.15));
     }
 
-    /// Each face's label reads from outside the cube (its right × up is its normal) and
-    /// upright from the face's own named view as the core gives it: its normal the view's
-    /// way, its up the view's up, its right the view's right (the up × that way).
-    #[test]
-    fn each_cube_faces_label_reads_upright_from_its_own_view() {
-        use silico_protocol::vec3::cross;
-        let mut views: Vec<NamedView> = FACES.iter().map(|face| face.view).collect();
-        for face in FACES {
-            let view = face.view;
-            assert_eq!(cross(face.right, face.up), face.normal, "{view:?}");
-            assert_eq!(view.direction(), face.normal, "{view:?}");
-            assert_eq!(view.up(), face.up, "{view:?}");
-            assert_eq!(cross(view.up(), view.direction()), face.right, "{view:?}");
-        }
-        // The six faces, each once.
-        views.sort_by_key(|view| view.name());
-        views.dedup();
-        assert_eq!(views.len(), 6);
-    }
-
-    /// The cube's edges: its twelve, each once, along one axis from −1 to 1 at two corners,
-    /// between the two faces whose normals are its other two coordinates.
-    #[test]
-    fn the_cubes_edges_are_its_twelve_each_once_between_the_faces_it_joins() {
-        let mut seen = BTreeSet::new();
-        let mut along = [0; 3];
-        for CubeEdge {
-            ends: [start, end],
-            faces: [one, other],
-        } in cube_edges()
-        {
-            let moving: Vec<usize> = (0..3).filter(|&k| start[k] != end[k]).collect();
-            assert_eq!(moving.len(), 1, "{start:?} {end:?}");
-            let k = moving[0];
-            along[k] += 1;
-            assert_eq!((start[k], end[k]), (-1.0, 1.0));
-            assert!(start.iter().chain(&end).all(|c| c.abs() == 1.0));
-            assert_ne!(one, other);
-            for normal in [one, other] {
-                let nonzero: Vec<usize> = (0..3).filter(|&a| normal[a] != 0.0).collect();
-                assert_eq!(nonzero.len(), 1, "{normal:?}");
-                let a = nonzero[0];
-                assert_ne!(a, k);
-                assert_eq!(normal[a], start[a], "{normal:?} at {start:?}");
-            }
-            assert!(seen.insert((start.map(f64::to_bits), end.map(f64::to_bits))));
-            // The midpoint of its ends, their mean: on the axis it runs along 0, and on the
-            // others its faces' ±1, their normals' sum.
-            let midpoint: [f64; 3] = std::array::from_fn(|a| (start[a] + end[a]) / 2.0);
-            let sum: [f64; 3] = std::array::from_fn(|a| one[a] + other[a]);
-            assert_eq!(sum, midpoint, "{start:?} {end:?}");
-        }
-        assert_eq!(seen.len(), 12);
-        assert_eq!(along, [4, 4, 4]);
-    }
-
     /// The canvas's gradient: a mesh of two triangles over the rectangle, its top corners
     /// #141517 and its bottom ones #2a2c30 (styles.css's `--canvas-top` and
     /// `--canvas-bottom`).
@@ -5225,120 +4927,6 @@ mod tests {
         );
         assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
         assert_eq!(mesh.texture_id, egui::TextureId::default());
-    }
-
-    /// `got` is the interval `want`, each end to 1e-12.
-    #[track_caller]
-    fn same_interval(got: Option<[f64; 2]>, want: [f64; 2]) {
-        let got = got.unwrap_or_else(|| panic!("nothing hidden, against {want:?}"));
-        assert!(
-            (got[0] - want[0]).abs() < 1e-12 && (got[1] - want[1]).abs() < 1e-12,
-            "{got:?} against {want:?}"
-        );
-    }
-
-    /// The axis stubs, from (−1.02, −1.02, −1.02), 1.4 along each axis, hidden where the
-    /// ray from a point toward the eye meets the cube, by hand. From the home view's way,
-    /// (1, −1, 1)/√3, the x stub's point (−1.02 + 1.4·s, −1.02, −1.02) moves to y < −1 toward
-    /// the eye, never in the cube: seen whole, as is the z stub. The y stub's (−1.02, y,
-    /// −1.02) moves by u = t/√3 to (−1.02 + u, y − u, −1.02 + u): in the cube for u from 0.02
-    /// to 2.02 and from y − 1 to y + 1, some u for y + 1 ≥ 0.02, so hidden from y = −0.98,
-    /// s = 0.04/1.4 = 1/35, to its end, and seen from 0 to 1/35. From the back and above,
-    /// (0, 1, 1)/√2, the x stub moves by u = t/√2 to (x, −1.02 + u, −1.02 + u), in the cube
-    /// for u from 0.02 to 2.02 if its x is too, from s = 0.02/1.4 = 1/70: seen from 0 to
-    /// 1/70. Square on from the front, (0, −1, 0), each stub's point moves away from the
-    /// cube, or stays 0.02 outside it: none hidden.
-    #[test]
-    fn the_cubes_axis_stubs_are_hidden_where_the_cube_is_in_front_of_them() {
-        let third = 1.0 / 3f64.sqrt();
-        let home = [third, -third, third];
-        let stub = |k: usize| {
-            let mut along = [0.0; 3];
-            along[k] = CUBE_STUB_LENGTH;
-            along
-        };
-        assert_eq!(CUBE_STUB_FROM, [-1.02; 3]);
-        assert_eq!(CUBE_STUB_LENGTH, 1.4);
-        assert_eq!(hidden_by_cube(CUBE_STUB_FROM, stub(0), home), None);
-        assert_eq!(hidden_by_cube(CUBE_STUB_FROM, stub(2), home), None);
-        same_interval(
-            hidden_by_cube(CUBE_STUB_FROM, stub(1), home),
-            [1.0 / 35.0, 1.0],
-        );
-        assert_eq!(seen_past_cube(CUBE_STUB_FROM, stub(0), home), [[0.0, 1.0]]);
-        let seen = seen_past_cube(CUBE_STUB_FROM, stub(1), home);
-        assert_eq!(seen.len(), 1, "{seen:?}");
-        assert_eq!(seen[0][0], 0.0);
-        assert!((seen[0][1] - 1.0 / 35.0).abs() < 1e-12, "{seen:?}");
-        let half = 1.0 / 2f64.sqrt();
-        let back_above = [0.0, half, half];
-        same_interval(
-            hidden_by_cube(CUBE_STUB_FROM, stub(0), back_above),
-            [1.0 / 70.0, 1.0],
-        );
-        for k in 0..3 {
-            assert_eq!(
-                hidden_by_cube(CUBE_STUB_FROM, stub(k), [0.0, -1.0, 0.0]),
-                None,
-                "{k}"
-            );
-        }
-        // A segment through the cube's middle, along x at y = z = 0 from −2 to 2, seen from
-        // the front: hidden where it's in the cube, x from −1 to 1, s from 1/4 to 3/4, and
-        // seen either side of that.
-        let through = ([-2.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
-        same_interval(
-            hidden_by_cube(through.0, through.1, [0.0, -1.0, 0.0]),
-            [0.25, 0.75],
-        );
-        assert_eq!(
-            seen_past_cube(through.0, through.1, [0.0, -1.0, 0.0]),
-            [[0.0, 0.25], [0.75, 1.0]]
-        );
-        // The same segment 0.5 in front of the cube: never hidden.
-        assert_eq!(
-            hidden_by_cube([-2.0, -1.5, 0.0], [4.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
-            None
-        );
-        // And 0.5 behind it: hidden where the cube's in front, s from 1/4 to 3/4.
-        same_interval(
-            hidden_by_cube([-2.0, 1.5, 0.0], [4.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
-            [0.25, 0.75],
-        );
-    }
-
-    /// The cube's far face and its own faces, by hand. Along y at x = z = 0, from y = 1.5
-    /// to 5, seen from (0.6, −0.8, 0): a point (0, y, 0) moves to (0.6t, y − 0.8t, 0) toward
-    /// the eye, reaching the cube's far face, y = 1, at t = (y − 1)/0.8, and leaving it by
-    /// its side, x = 1, at t = 1/0.6: hidden while (y − 1)/0.8 ≤ 5/3, to y = 7/3, s =
-    /// (7/3 − 3/2)/3.5 = 5/21, and seen past that. The cube is closed: behind it from the
-    /// front, along x from −2 to 2 at y = 1.5, a segment in the plane of its top face, z = 1,
-    /// or its bottom's, z = −1, is hidden where the cube's in front, s from 1/4 to 3/4; one
-    /// 0.5 above it or below it, never.
-    #[test]
-    fn the_cube_hides_a_segment_as_far_as_its_far_face_and_its_closed_faces_reach() {
-        same_interval(
-            hidden_by_cube([0.0, 1.5, 0.0], [0.0, 3.5, 0.0], [0.6, -0.8, 0.0]),
-            [0.0, 5.0 / 21.0],
-        );
-        let seen = seen_past_cube([0.0, 1.5, 0.0], [0.0, 3.5, 0.0], [0.6, -0.8, 0.0]);
-        assert_eq!(seen.len(), 1, "{seen:?}");
-        assert!((seen[0][0] - 5.0 / 21.0).abs() < 1e-12, "{seen:?}");
-        assert_eq!(seen[0][1], 1.0);
-        let front = [0.0, -1.0, 0.0];
-        for z in [1.0, -1.0] {
-            same_interval(
-                hidden_by_cube([-2.0, 1.5, z], [4.0, 0.0, 0.0], front),
-                [0.25, 0.75],
-            );
-        }
-        for z in [1.5, -1.5] {
-            assert_eq!(
-                hidden_by_cube([-2.0, 1.5, z], [4.0, 0.0, 0.0], front),
-                None,
-                "{z}"
-            );
-        }
     }
 
     /// A label left waiting by a run that never ended a pass for it is dropped, not drawn

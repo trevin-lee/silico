@@ -20,7 +20,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use silico_ui::wake::Wake;
 
-use crate::icons::{Icon, IconSize};
+use crate::icons::{Icon, IconImage as _, IconSize};
 use crate::recent::{Recent, Recents};
 use crate::shortcuts::Command;
 use crate::theme;

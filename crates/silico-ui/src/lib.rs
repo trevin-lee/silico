@@ -6,18 +6,23 @@
 //! `pane_widths`, in the app-data folder, `app_data`) and what a document's path says
 //! (`files`), who to ask for a frame (`wake`), the viewport's camera controls (`navigate`), how a
 //! view eases to another (`transition`), and the camera they move, with the views asked of it
-//! (`view_camera`), an element's own read (`element`), and a sketch's geometry and box
-//! (`sketch`). The rest of `silico-app`'s shared logic moves here as each pane is ported.
+//! (`view_camera`), what's drawn over the viewport (the ViewCube, `view_cube`, and the triad and
+//! the view label, `triad`), the icons (`icons`), an element's own read (`element`), and a
+//! sketch's geometry and box (`sketch`). The rest of `silico-app`'s shared logic moves here as
+//! each pane is ported.
 
 pub mod app_data;
 pub mod element;
 pub mod files;
+pub mod icons;
 pub mod navigate;
 pub mod pane_widths;
 pub mod sketch;
 pub mod theme;
 pub mod timeline;
 pub mod transition;
+pub mod triad;
 pub mod view_camera;
+pub mod view_cube;
 pub mod wake;
 pub mod words;

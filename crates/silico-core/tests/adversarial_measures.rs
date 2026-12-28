@@ -821,10 +821,11 @@ fn the_vertex_two_edges_meet_at_is_named_by_its_own_name_though_unstable() {
     // code it replaced took the first stable name, falling back to the own name, and no
     // test told the two apart, since every test vertex's own name was stable. Here one
     // isn't, and it has a stable alias. The cut keeps all of `aaaaaaaa` but its Vertex1,
-    // and nothing of the tool, so its Vertex1 is named by its number, `rrrrrrrr.cut.Vertex1`,
-    // unstable (N3). The fuse keeps all of the cut, and the third box's Vertex1 as its
-    // Vertex1 too: that vertex's names are the cut's (its own, unstable, kept so) and then
-    // `cccccccc.box.Vertex1` (stable). Edge2 and Edge3, kept from `aaaaaaaa` throughout, are
+    // and of the tool only a face, on its Face6 (a cut that left none would be refused), so
+    // its Vertex1 is named by its number, `rrrrrrrr.cut.Vertex1`, unstable (N3). The fuse
+    // keeps all of the cut, and the third box's Vertex1 as its Vertex1 too: that vertex's
+    // names are the cut's (its own, unstable, kept so) and then `cccccccc.box.Vertex1`
+    // (stable). Edge2 and Edge3, kept from `aaaaaaaa` throughout, are
     // forged straight: both from the fake's Vertex1 point, (1, 0, 0), one to (2, 0, 0) and
     // one to (0, 1, 0): directions (1, 0, 0) and (-1, 1, 0), 135 degrees apart at the vertex
     // (45 between the lines, which a lost shared vertex would read).
@@ -862,7 +863,7 @@ fn the_vertex_two_edges_meet_at_is_named_by_its_own_name_though_unstable() {
                 vertices: none(1).into_iter().chain((2..=8).map(kept)).collect(),
             },
             InputHistory {
-                faces: none(6),
+                faces: std::iter::once(kept(6)).chain(none(5)).collect(),
                 edges: none(12),
                 vertices: none(8),
             },

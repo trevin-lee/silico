@@ -16,7 +16,7 @@ use proptest::test_runner::RngSeed;
 use silico_core::document::sketch_edit::{Edited, Split, Trim, join, merge, split, trim};
 use silico_core::document::{
     Coordinate, Direction, Document, ElementId, Form, Operation, Reference, Sketch,
-    SketchConstraint, TangentSide, read, validate,
+    SketchConstraint, SketchPoint, TangentSide, read, validate,
 };
 use silico_core::{Error, ErrorCode};
 
@@ -618,6 +618,1111 @@ fn a_circle_split_at_two_held_points_is_refused_at_the_one_thats_wrong() {
             ["k0000000", "a0000000", "y0000000"],
             "k0000001",
         );
+    }
+}
+
+// ---- a held contact the solve left the end beside (#844)
+
+/// s, and the points of the arcs that start there, m and [`any_of`]'s n.
+const WITH_S: [&str; 5] = ["s0000000", "m0000001", "m0000002", "n0000001", "n0000002"];
+
+/// `before` with s, and the arcs that start there whole, `d` mm along a: along the line, or
+/// turned about (0, −10), the centre of a's round, clockwise. So s is on a, those arcs touch a
+/// there and nowhere else, and y still touches it at the origin, as a solve leaves an end held
+/// on both, about √(2r · 1e-10) mm along from where they touch.
+fn slid(mut before: Document, a: Kind, d: f64) -> Document {
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    for p in &mut sketch.points {
+        if WITH_S.contains(&p.id.as_str()) {
+            let (x, y) = (p.x.mm(), p.y.mm());
+            let (x, y) = if a == Kind::Line {
+                (x + d, y)
+            } else {
+                let (sin, cos, up) = (libm::sin(d / 10.0), libm::cos(d / 10.0), y + 10.0);
+                (x * cos + up * sin, up * cos - x * sin - 10.0)
+            };
+            (p.x, p.y) = (Coordinate::new(x).unwrap(), Coordinate::new(y).unwrap());
+        }
+    }
+    gated(&before, sketch_of(&before));
+    before
+}
+
+/// Fails unless every point of `before` still in `after` is where it was, bit for bit.
+#[track_caller]
+fn nothing_moved(before: &Document, after: &Sketch) {
+    for was in &sketch_of(before).points {
+        if let Some(now) = after.points.iter().find(|p| p.id == was.id) {
+            let bits = |p: &SketchPoint| (p.x.mm().to_bits(), p.y.mm().to_bits());
+            assert_eq!(bits(was), bits(now), "{} moved", was.id);
+        }
+    }
+}
+
+/// How far along a from where y touches it the held end is drawn, either way: past the
+/// 1e-7 mm of one place, at a solve's most (3.2e-4 mm at a radius of 500), and as a file no
+/// solve has met.
+const ALONG: [f64; 6] = [3e-5, -3e-5, 3e-4, -3e-4, 0.5, -0.5];
+
+#[test]
+fn a_trim_back_to_a_held_contact_ends_at_the_held_end_from_either_side() {
+    // y is held tangent to a, so the two touch at one place, and s, which m starts at, is held
+    // on both, so s is that place, wherever it's drawn. A trim from either side ends a there,
+    // and at no new point beside it: what it gives where s is drawn on the contact exactly.
+    for (a, y) in PAIRS {
+        for hold in [held_by_m(), MIDPOINT.to_owned()] {
+            if hold == MIDPOINT && y != Kind::Line {
+                continue;
+            }
+            for d in ALONG {
+                let before = slid(touching(a, y, true, Some(&hold), false), a, d);
+                for (_, _, direction, result) in cut_at_s(&before, a).into_iter().skip(1) {
+                    let case = format!("{a:?} with {y:?}, {d} along, {direction:?}, {hold}");
+                    let done = result.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    gated(&before, &done.sketch);
+                    nothing_moved(&before, &done.sketch);
+                    assert_eq!(
+                        form(&done.sketch, "k0000000"),
+                        &tangent_there("a0000000", "s0000000", "y0000000", direction),
+                        "{case}"
+                    );
+                    assert_eq!(
+                        form(&done.sketch, "k0000001"),
+                        form(sketch_of(&before), "k0000001"),
+                        "{case}"
+                    );
+                    assert!(done.removed.contains(&id("h0000000")), "{case}");
+                    // The circle's other end is a new point, on j; a line and an arc have none.
+                    let new = if a == Kind::Circle { 2 } else { 0 };
+                    assert_eq!(done.added.len(), new, "{case}: {:?}", done.added);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trim_back_to_a_contact_an_on_holds_the_end_at_is_refused_from_either_side() {
+    // The same with an `on` holding s on y: from either side the piece ends at s, where that
+    // `on` and the tangency are one tangent_on, in the words of the exact drawing.
+    for (a, y) in PAIRS {
+        let held = on("k0000001", "s0000000", "y0000000");
+        for d in ALONG {
+            let before = slid(touching(a, y, true, Some(&held), false), a, d);
+            for (edit, parameter, _, result) in cut_at_s(&before, a).into_iter().skip(1) {
+                refused(
+                    &before,
+                    &result.unwrap_err(),
+                    edit,
+                    parameter,
+                    ["k0000000", "a0000000", "y0000000"],
+                    "k0000001",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_trimmed_back_to_its_own_middle_held_on_its_tangent_ends_there() {
+    // s at the middle of a, the line trimmed, by a midpoint, and held on y by m. The midpoint
+    // holds s on a as an `on` does, so s is where y touches a. It goes with the end trimmed
+    // away, as a midpoint does (`f0d30cb570`).
+    for d in ALONG {
+        let mut before = touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false);
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        sketch.constraints.retain(|c| c.id != id("h0000000"));
+        let middle = MIDPOINT
+            .replace("k0000001", "h0000000")
+            .replace("y0000000", "a0000000");
+        insert(&mut before, 0, &middle);
+        let before = slid(before, Kind::Line, d);
+        for (_, _, direction, result) in cut_at_s(&before, Kind::Line).into_iter().skip(1) {
+            let done = result.unwrap_or_else(|e| panic!("{d} along: {e:?}"));
+            gated(&before, &done.sketch);
+            nothing_moved(&before, &done.sketch);
+            assert_eq!(
+                form(&done.sketch, "k0000000"),
+                &tangent_there("a0000000", "s0000000", "y0000000", direction),
+                "{d} along"
+            );
+            assert!(done.removed.contains(&id("h0000000")), "{d} along");
+            assert!(done.added.is_empty(), "{d} along: {:?}", done.added);
+        }
+    }
+}
+
+#[test]
+fn a_circle_whose_one_cut_is_a_held_contact_is_removed_whole() {
+    // Circle a touches y at one place, where m starts, held on both: one cut, so a goes whole
+    // (`testTrimCircleEnd`), and isn't left as the arc between the end and the contact.
+    for y in [Kind::Line, Kind::Arc, Kind::Circle] {
+        for d in ALONG {
+            let mut before = touching(Kind::Circle, y, true, Some(&held_by_m()), false);
+            let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                panic!("not a sketch");
+            };
+            sketch.lines.retain(|l| l.id != id("j0000000"));
+            let before = slid(before, Kind::Circle, d);
+            let done = trim_at(&before, [0.0, -20.0], &[]).unwrap();
+            assert!(
+                done.pieces.is_empty(),
+                "{y:?}, {d} along: {:?}",
+                done.pieces
+            );
+            assert!(
+                done.edited
+                    .sketch
+                    .circles
+                    .iter()
+                    .all(|c| c.id != id("a0000000"))
+            );
+            gated(&before, &done.edited.sketch);
+        }
+    }
+}
+
+/// `before` trimmed back to y from the side of a where the contact, the origin, is nearer the
+/// pick than s, `d` along: the new end's place, which is the one new point, and the edited
+/// sketch, in which that end is a's, tangent on y.
+#[track_caller]
+fn ends_at_the_contact(before: &Document, a: Kind, d: f64) -> ([f64; 2], Sketch) {
+    let y = if a == Kind::Line { 0.0 } else { -2.0 };
+    let x = if a == Kind::Line { 10.0 } else { 6.0 };
+    let done = trim_at(before, [-x * d.signum(), y], &["w0000000"]).unwrap();
+    let sketch = done.edited.sketch;
+    gated(before, &sketch);
+    nothing_moved(before, &sketch);
+    let Form::TangentOn {
+        a: piece, at, b, ..
+    } = form(&sketch, "k0000000")
+    else {
+        panic!("{:?}", form(&sketch, "k0000000"));
+    };
+    assert_eq!(
+        (piece, at, b),
+        (
+            &element("a0000000"),
+            &element("w0000000"),
+            &element("y0000000")
+        )
+    );
+    let new = sketch
+        .points
+        .iter()
+        .find(|p| p.id == id("w0000000"))
+        .unwrap();
+    ([new.x.mm(), new.y.mm()], sketch.clone())
+}
+
+#[test]
+fn a_point_no_curve_ends_at_or_an_end_held_on_one_curve_alone_ends_no_piece_at_the_contact() {
+    // Without all three, that s ends a curve, is held on a, and is held on y, nothing says s is
+    // where the two touch: the trim ends at the contact, the origin, at a new point, tangent on
+    // y there, and s is as it was.
+    let held = on("k0000001", "s0000000", "y0000000");
+    for (a, y) in [
+        (Kind::Line, Kind::Circle),
+        (Kind::Arc, Kind::Line),
+        (Kind::Arc, Kind::Circle),
+    ] {
+        for d in ALONG {
+            for case in ["no curve ends there", "not on y", "not on a"] {
+                let hold = (case != "not on y").then_some(held.as_str());
+                let mut before = touching(a, y, true, hold, false);
+                let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                    panic!("not a sketch");
+                };
+                match case {
+                    "no curve ends there" => sketch.arcs.retain(|c| c.id != id("m0000000")),
+                    "not on a" => sketch.constraints.retain(|c| c.id != id("h0000000")),
+                    _ => {}
+                }
+                let before = slid(before, a, d);
+                let (at, after) = ends_at_the_contact(&before, a, d);
+                assert!(
+                    libm::hypot(at[0], at[1]) < 1e-12,
+                    "{a:?} with {y:?}, {d} along, {case}: {at:?}"
+                );
+                for k in ["h0000000", "k0000001"] {
+                    let was = sketch_of(&before)
+                        .constraints
+                        .iter()
+                        .find(|c| c.id == id(k));
+                    let now = after.constraints.iter().find(|c| c.id == id(k));
+                    assert_eq!(was, now, "{a:?} with {y:?}, {d} along, {case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_end_held_on_both_but_drawn_off_the_trimmed_curve_leaves_the_contacts_cut() {
+    // s is drawn 2e-7 mm off the line, past the 1e-7 mm of an end's cut, so it's no cut as
+    // drawn: ending a there would draw the piece elsewhere. The contact's cut stands.
+    for d in ALONG {
+        let mut before = slid(
+            touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false),
+            Kind::Line,
+            d,
+        );
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        for p in &mut sketch.points {
+            if WITH_S.contains(&p.id.as_str()) {
+                p.y = Coordinate::new(p.y.mm() - 2e-7).unwrap();
+            }
+        }
+        let (at, _) = ends_at_the_contact(&before, Kind::Line, d);
+        assert_eq!(at, [0.0, 0.0], "{d} along");
+    }
+}
+
+#[test]
+fn an_end_held_on_both_but_drawn_past_the_trimmed_lines_end_leaves_the_contacts_cut() {
+    // s is drawn at (25, 0), 5 mm past the line's end: no cut as drawn, so not where the two
+    // touch, and the contact, the origin, is the cut.
+    let before = slid(
+        touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false),
+        Kind::Line,
+        25.0,
+    );
+    let (at, _) = ends_at_the_contact(&before, Kind::Line, 25.0);
+    assert_eq!(at, [0.0, 0.0]);
+}
+
+#[test]
+fn an_end_of_an_arc_with_no_sweep_doesnt_take_the_contacts_cut_away() {
+    // Arc b about (0, −3) from s, the origin, to (0, 2): both ends straight up from its centre,
+    // so it has no circle, and cuts nothing. s is held on the line and on y all the same. The
+    // line still ends where y touches it, at the origin, and isn't removed whole, whether the
+    // two are held tangent or only drawn touching.
+    let holds = [
+        on("k0000001", "s0000000", "a0000000"),
+        on("k0000002", "s0000000", "y0000000"),
+    ];
+    let edge = tangent("k0000000", "y0000000", "a0000000", "left");
+    for constraints in [holds.to_vec(), [vec![edge], holds.to_vec()].concat()] {
+        let before = doc(
+            &[
+                point("p0000001", -20.0, 0.0),
+                point("p0000002", 20.0, 0.0),
+                point("q0000000", 0.0, 5.0),
+                point("s0000000", 0.0, 0.0),
+                point("b0000001", 0.0, -3.0),
+                point("b0000002", 0.0, 2.0),
+            ],
+            &[line("a0000000", "p0000001", "p0000002")],
+            &[circle("y0000000", "q0000000", 5.0)],
+            &[arc("b0000000", "b0000001", "s0000000", "b0000002")],
+            &constraints,
+        );
+        for (pick, end) in [([10.0, 0.0], 1), ([-10.0, 0.0], 0)] {
+            let left = left_of(&before, "a0000000", pick);
+            assert_eq!(left.len(), 2, "gone whole: {pick:?}, {constraints:?}");
+            assert_eq!(left[end].1, [0.0, 0.0], "{pick:?}, {constraints:?}");
+        }
+    }
+}
+
+/// Where the circle of radius 5 about (0, 5) is, `x` along from its lowest point, the origin.
+fn on_circle(x: f64) -> [f64; 2] {
+    [x, 5.0 - libm::sqrt(25.0 - x * x)]
+}
+
+#[test]
+fn a_held_tangent_arcs_own_end_drawn_on_the_line_gives_way_to_the_held_end() {
+    // y, an arc held tangent to the line, ends 2e-4 mm past the contact, 4e-9 mm off the line,
+    // nothing holding it there; s, held on both, is at 3e-4. The trim ends at s, not where y
+    // ends.
+    let mut before = touching(Kind::Line, Kind::Arc, true, Some(&held_by_m()), false);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let end = on_circle(2e-4);
+    let last = sketch.points.iter_mut().find(|p| p.id == id("q0000002"));
+    let last = last.unwrap();
+    (last.x, last.y) = (
+        Coordinate::new(end[0]).unwrap(),
+        Coordinate::new(end[1]).unwrap(),
+    );
+    let before = slid(before, Kind::Line, 3e-4);
+    assert_eq!(left_of(&before, "a0000000", [-10.0, 0.0])[0].0, "s0000000");
+}
+
+/// Line a from (0, 0) to (40, 0), touched from above by the circle c about (10, 5), radius 5,
+/// at (10, 0) (`k0000000`), and from below by the circle e about (30, −4), radius 4, at (30, 0)
+/// (`k0000001`). m, an arc a quarter turn from s, (`s` , 0), about (`s`, −3), is tangent on c
+/// at s; n, one from t, (`t`, 0), about (`t`, 3), is tangent on e at t; s and t are held on a.
+fn two_contacts(s: f64, t: f64) -> Document {
+    doc(
+        &[
+            point("p0000000", 0.0, 0.0),
+            point("p0000001", 40.0, 0.0),
+            point("q0000000", 10.0, 5.0),
+            point("q0000001", 30.0, -4.0),
+            point("s0000000", s, 0.0),
+            point("m0000001", s, -3.0),
+            point("m0000002", s - 3.0, -3.0),
+            point("t0000000", t, 0.0),
+            point("n0000001", t, 3.0),
+            point("n0000002", t + 3.0, 3.0),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &[
+            circle("c0000000", "q0000000", 5.0),
+            circle("e0000000", "q0000001", 4.0),
+        ],
+        &[
+            arc("m0000000", "m0000001", "s0000000", "m0000002"),
+            arc("n0000000", "n0000001", "t0000000", "n0000002"),
+        ],
+        &[
+            on("h0000000", "s0000000", "a0000000"),
+            on("h0000001", "t0000000", "a0000000"),
+            tangent("k0000000", "c0000000", "a0000000", "left"),
+            tangent("k0000001", "a0000000", "e0000000", "right"),
+            tangent_on("k0000002", "m0000000", "s0000000", "c0000000", "opposite"),
+            tangent_on("k0000003", "n0000000", "t0000000", "e0000000", "opposite"),
+        ],
+    )
+}
+
+#[test]
+fn each_of_two_tangent_cutters_gives_way_to_its_own_held_end_alone() {
+    // Picked at (20, 0), a is cut back to s on one side and t on the other. c runs along +x at
+    // s, where a's first piece leaves it back along −x: opposite; e runs along −x at t (it's
+    // about a centre below), where the second piece leaves t along +x: opposite too.
+    for (s, t) in [
+        (10.00003, 29.99997),
+        (9.9997, 30.0003),
+        (10.5, 29.5),
+        (9.5, 30.5),
+    ] {
+        let before = two_contacts(s, t);
+        let done = trim_at(&before, [20.0, 0.0], &["w0000000"]).unwrap();
+        let sketch = &done.edited.sketch;
+        gated(&before, sketch);
+        nothing_moved(&before, sketch);
+        assert_eq!(done.pieces, ids(&["a0000000", "w0000000"]), "{s}, {t}");
+        for (k, piece, at, b) in [
+            ("k0000000", "a0000000", "s0000000", "c0000000"),
+            ("k0000001", "w0000000", "t0000000", "e0000000"),
+        ] {
+            assert_eq!(
+                form(sketch, k),
+                &tangent_there(piece, at, b, Direction::Opposite),
+                "{s}, {t}"
+            );
+        }
+        // Without t on e, e gives way to nothing: its contact, (30, 0), is its cut, where that's
+        // nearer the pick than t; and c still gives way to s.
+        if t > 30.0 {
+            let mut before = before;
+            let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                panic!("not a sketch");
+            };
+            sketch.constraints.retain(|c| c.id != id("k0000003"));
+            let done = trim_at(&before, [20.0, 0.0], &["w0000000", "w0000001"]).unwrap();
+            let sketch = &done.edited.sketch;
+            gated(&before, sketch);
+            assert_eq!(
+                form(sketch, "k0000000"),
+                &tangent_there("a0000000", "s0000000", "c0000000", Direction::Opposite),
+                "{s}, {t}"
+            );
+            assert_eq!(
+                form(sketch, "k0000001"),
+                &tangent_there("w0000001", "w0000000", "e0000000", Direction::Opposite),
+                "{s}, {t}"
+            );
+            let new = sketch
+                .points
+                .iter()
+                .find(|p| p.id == id("w0000000"))
+                .unwrap();
+            assert_eq!((new.x.mm(), new.y.mm()), (30.0, 0.0), "{s}, {t}");
+        }
+    }
+}
+
+#[test]
+fn of_two_ends_held_on_both_the_nearer_the_pick_is_the_end() {
+    // s and t both held on a and on c, tangent there: each is a cut, the contact between them
+    // none. A trim from the left ends at s, one from the right at t, and one between, on either
+    // side of the contact, takes a's part between them out. (e, which would cut a at (30, 0), goes.)
+    let mut before = two_contacts(9.99997, 10.00003);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    sketch
+        .constraints
+        .retain(|c| !["k0000001", "k0000003"].contains(&c.id.as_str()));
+    sketch.circles.retain(|c| c.id != id("e0000000"));
+    insert(
+        &mut before,
+        3,
+        &tangent_on("k0000003", "n0000000", "t0000000", "c0000000", "same"),
+    );
+    gated(&before, sketch_of(&before));
+    for (pick, ends) in [
+        (5.0, vec![("s0000000", "p0000001")]),
+        (20.0, vec![("p0000000", "t0000000")]),
+        (
+            9.99999,
+            vec![("p0000000", "s0000000"), ("t0000000", "p0000001")],
+        ),
+        (
+            10.00001,
+            vec![("p0000000", "s0000000"), ("t0000000", "p0000001")],
+        ),
+    ] {
+        let new: &[&str] = if ends.len() == 2 { &["w0000000"] } else { &[] };
+        let done = trim_at(&before, [pick, 0.0], new).unwrap();
+        let sketch = &done.edited.sketch;
+        gated(&before, sketch);
+        nothing_moved(&before, sketch);
+        for (piece, (from, to)) in done.pieces.iter().zip(&ends) {
+            let line = sketch.lines.iter().find(|l| &l.id == piece).unwrap();
+            assert_eq!(
+                (line.from.as_str(), line.to.as_str()),
+                (*from, *to),
+                "{pick}"
+            );
+        }
+        assert_eq!(done.pieces.len(), ends.len(), "{pick}");
+    }
+}
+
+#[test]
+fn a_cutter_held_tangent_but_drawn_crossing_gives_way_to_the_held_end_too() {
+    // y's centre drawn at (0, 4.9), so it crosses the line at (±0.995, 0), as a file no solve has
+    // met can; s is drawn between them, at (0.5, 0). The file says the two touch, at s.
+    let mut before = touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let centre = sketch
+        .points
+        .iter_mut()
+        .find(|p| p.id == id("q0000000"))
+        .unwrap();
+    centre.y = Coordinate::new(4.9).unwrap();
+    let before = slid(before, Kind::Line, 0.5);
+    assert_eq!(left_of(&before, "a0000000", [-10.0, 0.0])[0].0, "s0000000");
+    assert_eq!(left_of(&before, "a0000000", [10.0, 0.0])[1].0, "s0000000");
+}
+
+#[test]
+fn an_arc_trimmed_in_two_beside_an_on_is_refused_though_its_second_piece_starts_at_the_held_end() {
+    // Line d up x = 8 crosses a at (8, −4). Picked between it and s, at x = 4, a's second piece
+    // starts at s, which an `on` holds on y: that and the tangency are one tangent_on.
+    for d in ALONG {
+        let held = on("k0000001", "s0000000", "y0000000");
+        let mut before = touching(Kind::Arc, Kind::Circle, true, Some(&held), false);
+        let upright = doc(
+            &[point("d0000001", 8.0, -6.0), point("d0000002", 8.0, 4.0)],
+            &[line("d0000000", "d0000001", "d0000002")],
+            &[],
+            &[],
+            &[],
+        );
+        let upright = sketch_of(&upright).clone();
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        sketch.points.extend(upright.points);
+        sketch.lines.extend(upright.lines);
+        let before = slid(before, Kind::Arc, d);
+        let pick = [4.0, libm::sqrt(84.0) - 10.0];
+        let error =
+            with_ids(|ids| trim(sketch_of(&before), &id("a0000000"), pick, ids)).unwrap_err();
+        refused(
+            &before,
+            &error,
+            "trim",
+            "pick",
+            ["k0000000", "a0000000", "y0000000"],
+            "k0000001",
+        );
+    }
+}
+
+#[test]
+fn a_trim_back_to_a_held_end_that_removes_another_tangencys_contact_is_refused() {
+    // Arc a, the half of the circle of radius 10 about (0, −10); m starts at s, the origin, held
+    // on a. t, along (0.8, −0.6) from (14, −8), touches a's circle at (6, −2), short of its own
+    // start. Picked at (8, −4), a keeps s to (−10, −10), which t doesn't touch.
+    let before = doc(
+        &[
+            point("s0000000", 0.0, 0.0),
+            point("m0000001", 0.0, -3.0),
+            point("m0000002", -3.0, -3.0),
+            point("p0000000", 0.0, -10.0),
+            point("p0000001", 10.0, -10.0),
+            point("p0000002", -10.0, -10.0),
+            point("t0000001", 14.0, -8.0),
+            point("t0000002", 22.0, -14.0),
+        ],
+        &[line("t0000000", "t0000001", "t0000002")],
+        &[],
+        &[
+            arc("m0000000", "m0000001", "s0000000", "m0000002"),
+            arc("a0000000", "p0000000", "p0000001", "p0000002"),
+        ],
+        &[
+            on("h0000000", "s0000000", "a0000000"),
+            tangent("k0000000", "a0000000", "t0000000", "right"),
+        ],
+    );
+    assert_eq!(
+        trim_at(&before, [8.0, -4.0], &[]).unwrap_err().message(),
+        "trimming arc a0000000 there would leave constraint k0000000, an edge tangency with t0000000, on no piece of it"
+    );
+}
+
+#[test]
+fn rounds_drawn_on_one_circle_touch_at_no_one_place_so_the_cutters_ends_still_cut() {
+    // Arc a, the half of the circle of radius 10 about (0, −10) over the origin, and arc y, of
+    // the same circle about the same centre, from (10 sin θ, 10 cos θ − 10) at θ = −0.3 round to
+    // (−10, −10), said to be tangent. s, held on both, is on the circle anywhere, so it isn't
+    // where they touch, and y's end on a cuts it, as an overlap's does.
+    let end = [-10.0 * libm::sin(0.3), 10.0 * libm::cos(0.3) - 10.0];
+    let mut before = touching(Kind::Arc, Kind::Arc, true, Some(&held_by_m()), false);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    for (p, at) in [
+        ("q0000000", [0.0, -10.0]),
+        ("q0000001", end),
+        ("q0000002", [-10.0, -10.0]),
+    ] {
+        let p = sketch.points.iter_mut().find(|q| q.id == id(p)).unwrap();
+        (p.x, p.y) = (
+            Coordinate::new(at[0]).unwrap(),
+            Coordinate::new(at[1]).unwrap(),
+        );
+    }
+    // Picked between y's end and (−10, −10): a runs up to y's end, not on to s.
+    let at = [-10.0 * libm::sin(0.8), 10.0 * libm::cos(0.8) - 10.0];
+    let done = with_ids(|ids| trim(sketch_of(&before), &id("a0000000"), at, ids)).unwrap();
+    let a = done
+        .edited
+        .sketch
+        .arcs
+        .iter()
+        .find(|c| c.id == id("a0000000"))
+        .unwrap();
+    assert_ne!(a.end, id("s0000000"));
+    let new = done
+        .edited
+        .sketch
+        .points
+        .iter()
+        .find(|p| p.id == a.end)
+        .unwrap();
+    assert!(
+        libm::hypot(new.x.mm() - end[0], new.y.mm() - end[1]) < 1e-12,
+        "{new:?}"
+    );
+}
+
+// ---- an end held on the other curve, drawn touching it beside their contact
+
+/// Line a from (−20, 0) to (20, 0), and arc m about `centre` from `start` to `end`,
+/// counter-clockwise, s one of its two ends, held on a by `hold`, if it is.
+fn arc_at_a_line(
+    centre: [f64; 2],
+    start: &str,
+    end: &str,
+    at: [[f64; 2]; 2],
+    hold: Option<&str>,
+) -> Document {
+    doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("m0000001", centre[0], centre[1]),
+            point(start, at[0][0], at[0][1]),
+            point(end, at[1][0], at[1][1]),
+        ],
+        &[line("a0000000", "p0000001", "p0000002")],
+        &[],
+        &[arc("m0000000", "m0000001", start, end)],
+        &hold.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+    )
+}
+
+/// The ends of `curve`, a line's or an arc's, and where each is; none if it's gone.
+fn ends_of(sketch: &Sketch, curve: &str) -> Vec<(String, [f64; 2])> {
+    let lines = sketch.lines.iter().map(|c| (&c.id, &c.from, &c.to));
+    let arcs = sketch.arcs.iter().map(|c| (&c.id, &c.start, &c.end));
+    let Some((_, first, second)) = lines.chain(arcs).find(|(c, ..)| **c == id(curve)) else {
+        return Vec::new();
+    };
+    [first, second]
+        .map(|end| {
+            let p = sketch.points.iter().find(|p| p.id == *end).unwrap();
+            (end.as_str().to_owned(), [p.x.mm(), p.y.mm()])
+        })
+        .to_vec()
+}
+
+/// `curve` of `before` trimmed at `pick`, what's left of it gated and nothing moved: its ends.
+#[track_caller]
+fn left_of(before: &Document, curve: &str, pick: [f64; 2]) -> Vec<(String, [f64; 2])> {
+    let done = with_ids(|ids| trim(sketch_of(before), &id(curve), pick, ids))
+        .unwrap_or_else(|e| panic!("{curve} at {pick:?}: {e:?}"));
+    gated(before, &done.edited.sketch);
+    nothing_moved(before, &done.edited.sketch);
+    ends_of(&done.edited.sketch, curve)
+}
+
+/// Fails unless `end` is a point the trim added, at `at` to a 1e-9 mm.
+#[track_caller]
+fn new_at(end: &(String, [f64; 2]), at: [f64; 2]) {
+    assert!(
+        !["s0000000", "p0000001", "p0000002"].contains(&end.0.as_str()),
+        "{end:?}"
+    );
+    assert!(
+        libm::hypot(end.1[0] - at[0], end.1[1] - at[1]) < 1e-9,
+        "{end:?} isn't {at:?}"
+    );
+}
+
+#[test]
+fn a_cutter_held_on_the_line_at_its_end_and_drawn_touching_it_cuts_at_that_end_alone() {
+    // m, about (−0.001, −9.99999995), radius √(0.001² + 9.99999995²) = 10, starts at s, the
+    // origin, and rises 5e-8 mm over the line to its top at (−0.001, 0), within the 1e-7 mm of
+    // a touch. Said to be on the line, s is where they touch, so a trim from either side ends
+    // at s. Unsaid, the touch at (−0.001, 0) and s are two cuts, 1e-3 mm apart.
+    let drawn = |hold: Option<&str>| {
+        let c = [-0.001, -9.999_999_95];
+        arc_at_a_line(
+            c,
+            "s0000000",
+            "m0000002",
+            [[0.0, 0.0], [-10.001, c[1]]],
+            hold,
+        )
+    };
+    for hold in [
+        on("k0000001", "s0000000", "a0000000"),
+        tangent_on("k0000001", "m0000000", "s0000000", "a0000000", "opposite"),
+        MIDPOINT.replace("y0000000", "a0000000"),
+    ] {
+        let before = drawn(Some(&hold));
+        assert_eq!(
+            left_of(&before, "a0000000", [-5.0, 0.0])[0].0,
+            "s0000000",
+            "{hold}"
+        );
+        assert_eq!(
+            left_of(&before, "a0000000", [5.0, 0.0])[1].0,
+            "s0000000",
+            "{hold}"
+        );
+    }
+    let before = drawn(None);
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [-0.001, 0.0]);
+    new_at(&left_of(&before, "a0000000", [5.0, 0.0])[1], [0.0, 0.0]);
+}
+
+#[test]
+fn a_cutter_that_crosses_the_line_again_past_its_held_end_cuts_there_too() {
+    // About (−0.002, −9.9999998), radius 10, m rises 2e-7 mm over the line, more than a touch,
+    // and comes down through it at (−0.004, 0): a crossing the drawing shows, and a cut.
+    let c = [-0.002, -9.999_999_8];
+    let hold = on("k0000001", "s0000000", "a0000000");
+    let at = [[0.0, 0.0], [-10.002, c[1]]];
+    let before = arc_at_a_line(c, "s0000000", "m0000002", at, Some(&hold));
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [-0.004, 0.0]);
+    assert_eq!(left_of(&before, "a0000000", [5.0, 0.0])[1].0, "s0000000");
+}
+
+#[test]
+fn a_cutters_end_said_to_be_on_the_line_and_drawn_off_it_leaves_the_touch_a_cut() {
+    // m, about (0, −10), radius 10, from (10, −10) over the origin, where it touches the line,
+    // to s at x = −0.003, so √(100 − 9e-6) − 10 = −4.5e-7 mm up: off the line as drawn.
+    let end = [-0.003, libm::sqrt(100.0 - 9e-6) - 10.0];
+    let hold = on("k0000001", "s0000000", "a0000000");
+    let at = [[10.0, -10.0], end];
+    let before = arc_at_a_line([0.0, -10.0], "m0000002", "s0000000", at, Some(&hold));
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [0.0, 0.0]);
+    new_at(&left_of(&before, "a0000000", [5.0, 0.0])[1], [0.0, 0.0]);
+}
+
+/// #844's drawing: line a from (−20, 0) to (20, 0), touched at the origin by circle y about
+/// (0, 5), radius 5; and arc m, radius 8.25, ending at s, (`d`, 0), `tangent_on` y there: about
+/// the point 8.25 mm past s on the ray from (0, 5), so leaning by `d` / 5, from its right.
+/// `hold` holds s on a. m is over a from s to 2 · 8.25 · `d` / √(25 + `d`²) past it.
+fn leaning_arc(d: f64, hold: &str) -> Document {
+    let away = 8.25 / libm::hypot(d, 5.0);
+    let centre = [d + away * d, -5.0 * away];
+    doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 0.0, 5.0),
+            point("m0000001", centre[0], centre[1]),
+            point("m0000002", centre[0] + 8.25, centre[1]),
+            point("s0000000", d, 0.0),
+        ],
+        &[line("a0000000", "p0000001", "p0000002")],
+        &[circle("y0000000", "q0000000", 5.0)],
+        &[arc("m0000000", "m0000001", "m0000002", "s0000000")],
+        &[
+            hold.to_owned(),
+            tangent("k0000000", "y0000000", "a0000000", "left"),
+            tangent_on("k0000002", "m0000000", "s0000000", "y0000000", "same"),
+        ],
+    )
+}
+
+/// Where that arc is picked to be trimmed: an eighth of a turn from its start.
+fn an_eighth_on(before: &Document) -> [f64; 2] {
+    let sketch = sketch_of(before);
+    let centre = sketch.points.iter().find(|p| p.id == id("m0000001"));
+    let along = 8.25 * libm::sqrt(0.5);
+    [
+        centre.unwrap().x.mm() + along,
+        centre.unwrap().y.mm() + along,
+    ]
+}
+
+/// Each way #844's s can be held on the line: by an `on`, or at its middle.
+fn held_on_the_line() -> [String; 2] {
+    [
+        on("k0000001", "s0000000", "a0000000"),
+        MIDPOINT.replace("y0000000", "a0000000"),
+    ]
+}
+
+#[test]
+fn an_arc_ending_at_a_held_contact_and_leaning_over_the_line_cuts_it_at_that_end_alone() {
+    // The arc that ends at s is a cutter too, and drawn leaning it touches the line again,
+    // 8.25 · d / 5 past s: 4.95e-5 mm for d = 3e-5, 1.5e-10 mm deep, and ten times that, 1.5e-8
+    // deep, for 3e-4. The trim ends at s from both sides, as where s is drawn on the contact.
+    for hold in held_on_the_line() {
+        for d in [0.0, 3e-5, 3e-4] {
+            let before = leaning_arc(d, &hold);
+            let case = format!("{d}, {hold}");
+            assert_eq!(
+                left_of(&before, "a0000000", [-10.0, 0.0])[0].0,
+                "s0000000",
+                "{case}"
+            );
+            assert_eq!(
+                left_of(&before, "a0000000", [10.0, 0.0])[1].0,
+                "s0000000",
+                "{case}"
+            );
+        }
+        // Half a millimetre along, m is 0.041 mm over the line, which it crosses again
+        // 2 · 8.25 · 0.5 / √25.25 = 1.6418113638 mm past s: a cut the drawing shows.
+        let before = leaning_arc(0.5, &hold);
+        assert_eq!(
+            left_of(&before, "a0000000", [-10.0, 0.0])[0].0,
+            "s0000000",
+            "{hold}"
+        );
+        new_at(
+            &left_of(&before, "a0000000", [10.0, 0.0])[1],
+            [2.141_811_363_8, 0.0],
+        );
+    }
+}
+
+#[test]
+fn an_arc_ending_at_a_held_contact_and_leaning_over_the_line_is_trimmed_whole() {
+    // The same arc trimmed, picked an eighth of a turn from its start: the line and the circle
+    // meet it at its own end alone, so nothing cuts it, and it goes whole. From half a
+    // millimetre along, the line crosses it before its end, and the part past that is left.
+    for hold in held_on_the_line() {
+        for d in [0.0, 3e-5, 3e-4] {
+            let before = leaning_arc(d, &hold);
+            assert_eq!(
+                left_of(&before, "m0000000", an_eighth_on(&before)),
+                [],
+                "{d}, {hold}"
+            );
+        }
+        let before = leaning_arc(0.5, &hold);
+        let left = left_of(&before, "m0000000", an_eighth_on(&before));
+        new_at(&left[0], [2.141_811_363_8, 0.0]);
+        assert_eq!(left[1].0, "s0000000", "{hold}");
+    }
+}
+
+#[test]
+fn an_arcs_end_held_on_other_curves_alone_leaves_its_contact_with_the_line_a_cut() {
+    // #844's arc, its end s held on the circle and on the x axis, along which the line's drawn,
+    // but not on the line: nothing says s is where the two touch, so the line ends at the arc's
+    // contact, 8.25 · d / 5 = 4.95e-4 mm past s, and at the circle's from the other side. The arc
+    // trimmed keeps its part from there to s.
+    let before = leaning_arc(3e-4, &on("k0000001", "s0000000", "x_axis"));
+    new_at(&left_of(&before, "a0000000", [-10.0, 0.0])[0], [0.0, 0.0]);
+    new_at(
+        &left_of(&before, "a0000000", [10.0, 0.0])[1],
+        [7.95e-4, 0.0],
+    );
+    let left = left_of(&before, "m0000000", an_eighth_on(&before));
+    new_at(&left[0], [7.95e-4, 1.485e-8]);
+    assert_eq!(left[1].0, "s0000000");
+}
+
+#[test]
+fn an_arc_with_both_ends_on_the_line_and_one_held_cuts_it_at_both() {
+    // m, about (0, −10), from (1e-3, 0) over its contact with the line to s, (−1e-3, 0), held on
+    // the line. Both ends cut it, the contact between them no more: from the right the line ends
+    // at a new point where m starts, which nothing holds on it.
+    let at = [[1e-3, 0.0], [-1e-3, 0.0]];
+    let hold = on("k0000001", "s0000000", "a0000000");
+    let before = arc_at_a_line([0.0, -10.0], "m0000002", "s0000000", at, Some(&hold));
+    assert_eq!(left_of(&before, "a0000000", [-5.0, 0.0])[0].0, "s0000000");
+    new_at(&left_of(&before, "a0000000", [5.0, 0.0])[1], [1e-3, 0.0]);
+}
+
+#[test]
+fn a_line_that_ends_on_a_circle_it_touches_beside_that_end_is_trimmed_whole() {
+    // a from s, the origin, to (20, 0), and circle y about (0.0005, 5), radius
+    // √(0.0005² + 5²): through s, and 2.5e-8 mm under the line at (0.0005, 0), a touch. With s
+    // said to be on y, that's where they touch, so a trim of a takes it whole; unsaid, the 5e-4
+    // mm from s to the touch is left. And said, but drawn off y (about (0.002, 5), radius 5, 4e-7
+    // mm from s), the touch at (0.002, 0) is a cut.
+    let drawn = |x: f64, r: f64, holds: &[String]| {
+        doc(
+            &[
+                point("s0000000", 0.0, 0.0),
+                point("p0000002", 20.0, 0.0),
+                point("q0000000", x, 5.0),
+            ],
+            &[line("a0000000", "s0000000", "p0000002")],
+            &[circle("y0000000", "q0000000", r)],
+            &[],
+            holds,
+        )
+    };
+    let through = libm::hypot(0.0005, 5.0);
+    for hold in [
+        on("k0000001", "s0000000", "y0000000"),
+        tangent_on("k0000001", "a0000000", "s0000000", "y0000000", "same"),
+    ] {
+        let before = drawn(0.0005, through, std::slice::from_ref(&hold));
+        assert_eq!(left_of(&before, "a0000000", [10.0, 0.0]), [], "{hold}");
+        let left = left_of(&drawn(0.002, 5.0, &[hold]), "a0000000", [10.0, 0.0]);
+        assert_eq!(left[0].0, "s0000000");
+        new_at(&left[1], [0.002, 0.0]);
+    }
+    let left = left_of(&drawn(0.0005, through, &[]), "a0000000", [10.0, 0.0]);
+    assert_eq!(left[0].0, "s0000000");
+    new_at(&left[1], [0.0005, 0.0]);
+}
+
+#[test]
+fn two_curves_that_share_an_end_where_they_touch_are_each_trimmed_whole() {
+    // Line a from s, the origin, to (20, 0), and arc m, radius 10, about (0.001, −9.99999995)
+    // from its right round to s too: what a trim of a line back to m's end leaves, its `on`
+    // gone as implied. m rises 5e-8 mm over the line, a touch, at (0.001, 0), 1e-3 mm past the
+    // end they share, which is where they touch: a goes whole, and so does m, picked an eighth
+    // of a turn from its start. About (0.002, −9.9999998) it rises 2e-7 mm, and comes down
+    // through the line at (0.004, 0): a crossing, so a is left from s to there.
+    let drawn = |x: f64, y: f64| {
+        doc(
+            &[
+                point("s0000000", 0.0, 0.0),
+                point("p0000002", 20.0, 0.0),
+                point("m0000001", x, y),
+                point("m0000002", x + 10.0, y),
+            ],
+            &[line("a0000000", "s0000000", "p0000002")],
+            &[],
+            &[arc("m0000000", "m0000001", "m0000002", "s0000000")],
+            &[],
+        )
+    };
+    let before = drawn(0.001, -9.999_999_95);
+    assert_eq!(left_of(&before, "a0000000", [10.0, 0.0]), []);
+    let an_eighth = [7.072_067_8, -2.928_932_2];
+    assert_eq!(left_of(&before, "m0000000", an_eighth), []);
+    let left = left_of(&drawn(0.002, -9.999_999_8), "a0000000", [10.0, 0.0]);
+    assert_eq!(left[0].0, "s0000000");
+    new_at(&left[1], [0.004, 0.0]);
+}
+
+/// Line a from (−20, 0) to (20, 0), drawn touched at the origin by circle y about (0, 5),
+/// radius 5, no `tangent` said; and line b from s, (`x`, 0), to 8 mm under it, with `holds`.
+fn a_line_ending_at_a_drawn_touch(x: f64, holds: &[String]) -> Document {
+    doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 0.0, 5.0),
+            point("s0000000", x, 0.0),
+            point("n0000002", x, -8.0),
+        ],
+        &[
+            line("a0000000", "p0000001", "p0000002"),
+            line("b0000000", "s0000000", "n0000002"),
+        ],
+        &[circle("y0000000", "q0000000", 5.0)],
+        &[],
+        holds,
+    )
+}
+
+#[test]
+fn a_third_curves_end_held_on_two_drawn_touching_is_where_they_touch() {
+    // s, 3e-5 mm along from the touch and 9e-11 mm off y, or 3e-4 and 9e-9: said to be on the
+    // line and on y, it's where they touch, so a trim from either side ends at s. Drawn 0.002
+    // along it's 4e-7 mm off y, which the drawing then doesn't show it on; and with nothing
+    // holding it on y it ends the trim from its own side alone. The touch is then a cut.
+    let on_a = || on("k0000001", "s0000000", "a0000000");
+    let on_y = || on("k0000002", "s0000000", "y0000000");
+    for x in [3e-5, 3e-4] {
+        let before = a_line_ending_at_a_drawn_touch(x, &[on_a(), on_y()]);
+        let left = left_of(&before, "a0000000", [-10.0, 0.0]);
+        assert_eq!(left[0].0, "s0000000", "{x}");
+        let left = left_of(&before, "a0000000", [10.0, 0.0]);
+        assert_eq!(left[1].0, "s0000000", "{x}");
+    }
+    for (x, holds) in [(0.002, vec![on_a(), on_y()]), (3e-5, vec![on_a()])] {
+        let before = a_line_ending_at_a_drawn_touch(x, &holds);
+        let left = left_of(&before, "a0000000", [-10.0, 0.0]);
+        new_at(&left[0], [0.0, 0.0]);
+        let left = left_of(&before, "a0000000", [10.0, 0.0]);
+        assert_eq!(left[1].0, "s0000000", "{x}");
+    }
+}
+
+#[test]
+fn an_end_on_a_touching_arcs_circle_past_the_arcs_end_isnt_where_they_touch() {
+    // y, an arc about (0, 5), from (−5, 5) under to 2e-4 mm past its touch with the line. s, at
+    // 3e-4, is said to be on both, and is on y's circle, 9e-9 mm off, but past y's end: the
+    // touch is still a cut.
+    let end = on_circle(2e-4);
+    let before = doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 0.0, 5.0),
+            point("q0000001", -5.0, 5.0),
+            point("q0000002", end[0], end[1]),
+            point("s0000000", 3e-4, 0.0),
+            point("n0000002", 3e-4, -8.0),
+        ],
+        &[
+            line("a0000000", "p0000001", "p0000002"),
+            line("b0000000", "s0000000", "n0000002"),
+        ],
+        &[],
+        &[arc("y0000000", "q0000000", "q0000001", "q0000002")],
+        &[
+            on("k0000001", "s0000000", "a0000000"),
+            on("k0000002", "s0000000", "y0000000"),
+        ],
+    );
+    new_at(&left_of(&before, "a0000000", [-10.0, 0.0])[0], [0.0, 0.0]);
+}
+
+#[test]
+fn of_two_ends_on_both_of_a_line_and_an_arc_drawn_touching_the_nearer_the_pick_is_the_end() {
+    // m, radius 10 about (0.001, −9.99999995), ends at s, the origin, held on the line, which
+    // it rises 5e-8 mm over; and line j starts at t, (0.0005, 0), held on the line and on m,
+    // 3.75e-8 mm inside it. Each is an end the file has on both, so each cuts the line, and the
+    // touch at (0.001, 0) doesn't.
+    let c = [0.001, -9.999_999_95];
+    let before = doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("m0000001", c[0], c[1]),
+            point("m0000002", c[0] + 10.0, c[1]),
+            point("s0000000", 0.0, 0.0),
+            point("t0000000", 0.0005, 0.0),
+            point("t0000002", 0.0005, 8.0),
+        ],
+        &[
+            line("a0000000", "p0000001", "p0000002"),
+            line("j0000000", "t0000000", "t0000002"),
+        ],
+        &[],
+        &[arc("m0000000", "m0000001", "m0000002", "s0000000")],
+        &[
+            on("k0000001", "s0000000", "a0000000"),
+            on("k0000002", "t0000000", "a0000000"),
+            on("k0000003", "t0000000", "m0000000"),
+        ],
+    );
+    assert_eq!(left_of(&before, "a0000000", [-5.0, 0.0])[0].0, "s0000000");
+    assert_eq!(left_of(&before, "a0000000", [5.0, 0.0])[1].0, "t0000000");
+}
+
+#[test]
+fn an_end_on_both_drawn_at_the_trimmed_lines_own_end_leaves_no_cut_beside_it() {
+    // Line a from the origin to (20, 0), tangent to circle y about (3e-5, 5), radius 5; and
+    // line b from s, a point of its own where a starts, held on a and on y. s is where the two
+    // touch, and a's own end, so nothing cuts a, and it goes whole: not left 3e-5 mm long, from
+    // its start to the contact as drawn.
+    let before = doc(
+        &[
+            point("p0000001", 0.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 3e-5, 5.0),
+            point("s0000000", 0.0, 0.0),
+            point("n0000002", 0.0, -8.0),
+        ],
+        &[
+            line("a0000000", "p0000001", "p0000002"),
+            line("b0000000", "s0000000", "n0000002"),
+        ],
+        &[circle("y0000000", "q0000000", 5.0)],
+        &[],
+        &[
+            tangent("k0000000", "y0000000", "a0000000", "left"),
+            on("k0000001", "s0000000", "a0000000"),
+            on("k0000002", "s0000000", "y0000000"),
+        ],
+    );
+    assert_eq!(left_of(&before, "a0000000", [10.0, 0.0]), []);
+}
+
+#[test]
+fn a_circle_whose_cutters_both_touch_it_at_one_held_end_is_trimmed_whole() {
+    // Circle a about (0, 5), radius 5, touched by line y at the origin; and arc m, radius 3,
+    // about (d, −3), from s, (d, 0), tangent on y there, a quarter turn on. s is held on a. m
+    // touches a on the line of their centres, d · 3 / 8 from s: 1.125e-5 mm for d = 3e-5. All of
+    // it is one cut, at s, so the circle goes whole, as where s is drawn on the contact.
+    for d in [0.0, 3e-5, 3e-4] {
+        let before = doc(
+            &[
+                point("q0000001", -20.0, 0.0),
+                point("q0000002", 20.0, 0.0),
+                point("p0000000", 0.0, 5.0),
+                point("m0000001", d, -3.0),
+                point("m0000002", d - 3.0, -3.0),
+                point("s0000000", d, 0.0),
+            ],
+            &[line("y0000000", "q0000001", "q0000002")],
+            &[circle("a0000000", "p0000000", 5.0)],
+            &[arc("m0000000", "m0000001", "s0000000", "m0000002")],
+            &[
+                on("h0000000", "s0000000", "a0000000"),
+                tangent("k0000000", "a0000000", "y0000000", "left"),
+                held_by_m(),
+            ],
+        );
+        let done = trim_at(&before, [0.0, 10.0], &[]).unwrap();
+        gated(&before, &done.edited.sketch);
+        assert!(done.edited.sketch.circles.is_empty(), "{d}");
+        assert!(done.pieces.is_empty(), "{d}: {:?}", done.pieces);
     }
 }
 
@@ -1619,5 +2724,68 @@ proptest! {
             refused_or_gated(document, "split", parameter, result.map(|s| s.edited.sketch))
         });
         prop_assert_eq!(one?, other?, "split");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 1000,
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(0x844),
+        ..ProptestConfig::default()
+    })]
+
+    /// The same constraints, with s drawn along a from where y touches it (#844): a trim back
+    /// to it from either side is refused in its own words or gives a sketch the gate takes, and
+    /// where s is held on a and on y, and the two are held tangent, a piece ends at s.
+    #[test]
+    fn any_trim_back_to_a_held_contact_is_refused_or_ends_at_the_held_end(
+        pair in 0..PAIRS.len(),
+        held in any::<bool>(),
+        picks in prop::collection::vec((0u8..10, any::<bool>(), any::<bool>()), 0..=8),
+        along in 0..ALONG.len(),
+    ) {
+        let (a, y) = PAIRS[pair];
+        let before = slid(any_of(a, y, held, &picks), a, ALONG[along]);
+        let constraints = &sketch_of(&before).constraints;
+        let held_on = |curve: &str| constraints.iter().any(|c| match &c.form {
+            Form::On { point, curve: on }
+            | Form::Midpoint { point, line: on }
+            | Form::TangentOn { at: point, b: on, .. } => {
+                *point == element("s0000000") && *on == element(curve)
+            }
+            _ => false,
+        });
+        let tangent = constraints.iter().any(|c| match &c.form {
+            Form::Tangent { a: x, b: z, .. } => {
+                let pair = [element("a0000000"), element("y0000000")];
+                pair.contains(x) && pair.contains(z)
+            }
+            _ => false,
+        });
+        let ends_there = tangent && held_on("a0000000") && held_on("y0000000");
+        let y_at = |x: f64| if a == Kind::Line { 0.0 } else { libm::sqrt(100.0 - x * x) - 10.0 };
+        for x in [-6.0, 4.0] {
+            let result = with_ids(|ids| {
+                trim(sketch_of(&before), &id("a0000000"), [x, y_at(x)], ids)
+            });
+            let pieces = result.as_ref().map(|t| t.pieces.clone()).unwrap_or_default();
+            let after = refused_or_gated(&before, "trim", "pick", result.map(|t| t.edited.sketch))?;
+            let Some(after) = after.filter(|_| ends_there) else {
+                continue;
+            };
+            let s = id("s0000000");
+            let ends = after
+                .lines
+                .iter()
+                .map(|l| (&l.id, [&l.from, &l.to]))
+                .chain(after.arcs.iter().map(|c| (&c.id, [&c.start, &c.end])));
+            prop_assert!(
+                ends.into_iter().any(|(c, ends)| pieces.contains(c) && ends.contains(&&s)),
+                "trimmed at {}: {:?}",
+                x,
+                after
+            );
+        }
     }
 }

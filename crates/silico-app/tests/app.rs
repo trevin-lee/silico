@@ -48722,12 +48722,13 @@ fn swallowing_edge5_meshed(f: &Fixture, real: bool) {
 
 /// The upstream edit that breaks Inside corner's names: a pin of radius 30 swallows each of
 /// the block's edges `swallowed` (Edge5, say), which the cut no longer keeps (its history
-/// says so: every other element of the block kept, by its own number; the pin's none; the
-/// cut's Edge5 made of nothing, so named by its number alone, unstable). The cut's shape
-/// is a box a mm³ smaller than the block (a cut that left its base unchanged would be
-/// refused), so it's meshed and described as a box is. With a narrower pin, the
-/// fake's own cut. If `real`, each body meshed as a real 40 × 20 × 10 box, as
-/// [`meshes_a_real_box`] meshes it (for a frame drawn on lavapipe).
+/// says so: every other element of the block kept, by its own number; of the pin's, only a
+/// face, on the block's Face6; the cut's Edge5 made of nothing, so named by its number
+/// alone, unstable). The cut's shape is a box a mm³ smaller than the block (a cut that left
+/// its base unchanged, or no face of its tool, would be refused), so it's meshed and
+/// described as a box is. With a narrower pin, the fake's own cut. If `real`, each body
+/// meshed as a real 40 × 20 × 10 box, as [`meshes_a_real_box`] meshes it (for a frame drawn
+/// on lavapipe).
 fn swallowing(f: &Fixture, swallowed: &'static [u32], real: bool) {
     use silico_core::kernel::{
         BooleanOp, BuiltData, ElementCounts, ElementFate, History, InputHistory, Topology,
@@ -48776,7 +48777,9 @@ fn swallowing(f: &Fixture, swallowed: &'static [u32], real: bool) {
                         vertices: (1..=8).map(kept).collect(),
                     },
                     InputHistory {
-                        faces: none(tool.faces),
+                        faces: std::iter::once(kept(6))
+                            .chain(none(tool.faces - 1))
+                            .collect(),
                         edges: none(tool.edges),
                         vertices: none(tool.vertices),
                     },
