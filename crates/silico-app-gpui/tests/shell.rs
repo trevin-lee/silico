@@ -1846,14 +1846,15 @@ fn spot([x, y]: [f32; 2]) -> gpui::Point<gpui::Pixels> {
     point(px(x), px(y))
 }
 
-/// The element `selector` names is drawn at `at`: its left, its top, its width, its height.
+/// The element `selector` names is drawn at `at`, its left, its top, its width, and its height,
+/// each as GPUI lays it out: rounded to the nearest whole pixel, a half toward zero, before the
+/// layout and after it ("Pixel snapping", in its `taffy.rs`). The test's window has two pixels to
+/// a point, and what `at` is measured from is on whole ones, so that's each to the half point.
 #[track_caller]
 fn is_drawn_at(vcx: &mut VisualTestContext, selector: &'static str, at: [f32; 4]) {
     let found = drawn(vcx, selector).unwrap_or_else(|| panic!("{selector} isn't drawn"));
-    assert!(
-        found.iter().zip(at).all(|(a, b)| (a - b).abs() < 0.01),
-        "{selector} is at {found:?}, not {at:?}"
-    );
+    let snapped = at.map(|points| (points * 2.0 - 0.5).ceil() / 2.0);
+    assert_eq!(found, snapped, "{selector}, worked by hand at {at:?}");
 }
 
 #[test]
