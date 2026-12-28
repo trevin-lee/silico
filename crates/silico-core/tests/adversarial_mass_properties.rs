@@ -756,18 +756,41 @@ fn the_heaviest_and_the_lightest_bodies_a_document_holds_are_weighed_exactly() {
 }
 
 #[test]
-fn the_largest_torus_of_the_densest_is_far_inside_what_a_mass_is_worked_out_in() {
-    // The design's section 6: a torus of two radii of a kilometre, 2π² · 10^18 mm³, about
-    // 1.97 × 10^19. 100,000 kg/m³ is a tenth of a gram a mm³, so it weighs a tenth of that.
-    let volume = 2.0 * std::f64::consts::PI * std::f64::consts::PI * 1e18;
-    let summary = box_summary(|s| s.volume = volume);
-    let held = Measure::rounded(volume).unwrap();
-    assert_eq!(held.millionths() % 10, 0);
-    let model = forged_of(&box_of("100000"), summary);
-    let mass = mass_properties(&model, None).unwrap().bodies[0]
-        .mass
-        .clone();
-    assert_eq!(mass, Ok(Mass::from_millionths(held.millionths() / 10)));
+fn a_body_of_any_size_of_the_densest_is_weighed_though_its_product_passes_an_i128() {
+    // The gate bounds a length to a kilometre, never what a body's mirrors add up to. Of
+    // 100,000 kg/m³, a tenth of a gram a mm³: the largest torus of the gate's, of two radii of
+    // a kilometre, 2π² · 10^18 mm³; a kilometre cube mirrored twelve times into one of 12 km,
+    // 1.728 · 10^21 mm³, whose millionths times the density's, 1.728 · 10^38, pass an i128's
+    // 1.7 · 10^38; and 10^30 mm³, far past any.
+    let torus = 2.0 * std::f64::consts::PI * std::f64::consts::PI * 1e18;
+    for volume in [torus, 1.728e21, 1e30] {
+        let held = Measure::rounded(volume).unwrap();
+        assert_eq!(held.millionths() % 10, 0);
+        let model = forged_of(&box_of("100000"), box_summary(|s| s.volume = volume));
+        let body = &mass_properties(&model, None).unwrap().bodies[0];
+        assert_eq!(body.volume, held);
+        assert_eq!(body.mass, Ok(Mass::from_millionths(held.millionths() / 10)));
+    }
+    // The 12 km cube's, by hand, 1.728 · 10^20 g; and a tenth of the largest and the least a
+    // measure holds, 170141183460469231731687303715884105727 and one more below 0.
+    let densest = Density::from_millionths(100_000_000_000);
+    for (volume, mass) in [
+        (1_728 * 10_i128.pow(24), 1_728 * 10_i128.pow(23)),
+        (
+            i128::MAX,
+            17_014_118_346_046_923_173_168_730_371_588_410_573,
+        ),
+        (
+            i128::MIN,
+            -17_014_118_346_046_923_173_168_730_371_588_410_573,
+        ),
+    ] {
+        assert_eq!(
+            Mass::of(Measure::from_millionths(volume), densest).millionths(),
+            mass,
+            "{volume}"
+        );
+    }
 }
 
 #[test]
@@ -792,34 +815,12 @@ fn a_solid_inside_out_weighs_what_its_volume_says_rounded_alike_on_either_side_o
     }
 }
 
-#[test]
-fn a_volume_a_measure_holds_and_a_mass_cant_is_the_workers_fault_never_a_wrapped_mass() {
-    // 10^30 mm³, which no admitted solid has: 10^36 millionths, inside an i128's 1.7 × 10^38,
-    // but times 100,000 kg/m³'s 10^11, 10^47, is not.
-    let summary = || box_summary(|s| s.volume = 1e30);
-    let refused = mass_properties(&forged_of(&box_of("100000"), summary()), None).unwrap_err();
-    assert_eq!(refused.total(), 1);
-    let error = &refused.errors()[0];
-    assert_eq!(
-        (error.code(), error.feature(), error.message()),
-        (
-            ErrorCode::ProtocolError,
-            Some("bbbbbbbb"),
-            "the kernel worker measured bbbbbbbb's solid past what a mass holds"
-        )
-    );
-    assert_eq!(error.suggestion(), Some("start a new kernel worker"));
-    // With nothing to weigh it by, it's measured as before.
-    let bodies = mass_properties(&forged(summary()), None).unwrap().bodies;
-    assert_eq!(bodies[0].volume, Measure::rounded(1e30).unwrap());
-    assert!(bodies[0].mass.is_err());
-}
-
 /// 10^12: a volume's millionths times a density's, in millionths of a gram.
 const PER: i128 = 1_000_000_000_000;
 
-/// Volumes, in millionths of a mm³, and densities, in millionths of a kg/m³: any an admitted
-/// solid and material have, near them, halves of a millionth of a gram, and any at all.
+/// Volumes, in millionths of a mm³, and densities, in millionths of a kg/m³, each one the gate
+/// takes: volumes to the largest torus's, small ones, halves of a millionth of a gram, and any
+/// a measure holds.
 fn volume_and_density() -> impl Strategy<Value = (i128, i64)> {
     const LARGEST: i128 = 20_000_000_000_000_000_000_000_000;
     prop_oneof![
@@ -830,7 +831,7 @@ fn volume_and_density() -> impl Strategy<Value = (i128, i64)> {
         3 => (-1_000_000i128..1_000_000, -1i128..=1)
             .prop_map(|(k, off)| ((2 * k + 1) * (PER / 2) + off, 1i64)),
         2 => (-1_000i128..1_000).prop_map(|k| ((2 * k + 1) * 500_000, 1_000_000i64)),
-        1 => (any::<i128>(), 1i64..=i64::MAX),
+        2 => (any::<i128>(), 1i64..=100_000_000_000),
     ]
 }
 
@@ -850,19 +851,17 @@ proptest! {
             Measure::from_millionths(volume),
             Density::from_millionths(density),
         )
-        .map(Mass::millionths);
-        match volume.checked_mul(i128::from(density)) {
-            None => prop_assert_eq!(mass, None),
-            Some(product) => {
-                let mass = mass.unwrap();
-                // What's between them, at most half a millionth: exact though each wraps.
-                let off = product.wrapping_sub(mass.wrapping_mul(PER));
-                prop_assert!(off.abs() <= PER / 2, "{} off", off);
-                if off.abs() == PER / 2 {
-                    prop_assert_eq!(mass % 2, 0);
-                }
-            }
+        .millionths();
+        let density = i128::from(density);
+        // What's between them, at most half a millionth: exact though each wraps.
+        let off = volume.wrapping_mul(density).wrapping_sub(mass.wrapping_mul(PER));
+        prop_assert!(off.abs() <= PER / 2, "{} off", off);
+        if off.abs() == PER / 2 {
+            prop_assert_eq!(mass % 2, 0);
         }
+        // And no whole wrap away: between the masses of the whole 10^12s either side.
+        let whole = volume.div_euclid(PER);
+        prop_assert!((whole * density..=(whole + 1) * density).contains(&mass));
     }
 }
 

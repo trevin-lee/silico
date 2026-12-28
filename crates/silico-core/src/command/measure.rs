@@ -97,6 +97,9 @@ pub struct MassProperties {
     pub mass: Result<Mass, Error>,
 }
 
+/// A mass's decimals, in grams: a millionth of a gram.
+const MASS_DECIMALS: u32 = 6;
+
 /// A mass in grams, to 6 decimals: millionths in an `i128`, as a [`Measure`] is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mass(i128);
@@ -117,29 +120,32 @@ impl Mass {
     }
 
     /// The mass of `volume` at `density`, worked out in integers and rounded once, to a
-    /// millionth of a gram, ties to even. None where their product is past an `i128`: the
-    /// largest solid the gate takes, at the largest density, is 2 × 10³⁶ of its 1.7 × 10³⁸
-    /// (the design's section 6).
-    pub fn of(volume: Measure, density: Density) -> Option<Self> {
-        let product = volume
-            .millionths()
-            .checked_mul(i128::from(density.millionths()))?;
-        // The whole millionth below it, and what's over that, never negative: so a tie is
-        // read alike on either side of 0.
-        let below = product.div_euclid(PER_MILLIONTH_OF_A_GRAM);
-        let over = product.rem_euclid(PER_MILLIONTH_OF_A_GRAM);
-        let up = match over.cmp(&(PER_MILLIONTH_OF_A_GRAM / 2)) {
+    /// millionth of a gram, ties to even.
+    ///
+    /// Any volume a [`Measure`] holds has one: `density` is a document's, at most 100,000
+    /// kg/m³, a tenth of a gram a mm³, so a mass's number is at most a tenth of its volume's.
+    /// The product of the two needn't fit an `i128`, though (the gate bounds a length, never
+    /// what a body's mirrors and patterns add up to), so it's worked out in two parts.
+    pub fn of(volume: Measure, density: Density) -> Self {
+        let density = i128::from(density.millionths());
+        // The volume's whole 10¹²s, each a density of millionths of a gram; and the rest of
+        // it, never negative, so a tie is read alike on either side of 0.
+        let whole = volume.millionths().div_euclid(PER_MILLIONTH_OF_A_GRAM);
+        let rest = volume.millionths().rem_euclid(PER_MILLIONTH_OF_A_GRAM) * density;
+        // The whole millionth below the mass, and what's over that.
+        let below = whole * density + rest / PER_MILLIONTH_OF_A_GRAM;
+        let up = match (rest % PER_MILLIONTH_OF_A_GRAM).cmp(&(PER_MILLIONTH_OF_A_GRAM / 2)) {
             Ordering::Less => false,
             Ordering::Equal => below % 2 != 0,
             Ordering::Greater => true,
         };
-        Some(Mass(below + i128::from(up)))
+        Mass(below + i128::from(up))
     }
 }
 
 impl fmt::Display for Mass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&write_decimal(self.0, MEASURE_DECIMALS))
+        f.write_str(&write_decimal(self.0, MASS_DECIMALS))
     }
 }
 
@@ -192,43 +198,36 @@ fn properties(
     // The fingerprint's own rounding, so the two never disagree.
     let fingerprint = Fingerprint::of(summary);
     let center = summary.center.map(Length::rounded);
-    let (Some(fingerprint), [Some(x), Some(y), Some(z)]) = (fingerprint, center) else {
-        return Err(past_what_holds(id, "a measure or a length"));
-    };
-    let mass = match density(model.document(), materials, id) {
-        Ok(density) => {
-            let mass = Mass::of(fingerprint.volume, density);
-            Ok(mass.ok_or_else(|| past_what_holds(id, "a mass"))?)
+    match (fingerprint, center) {
+        (Some(fingerprint), [Some(x), Some(y), Some(z)]) => {
+            let material = materials.in_force_from(id);
+            let density = density(model.document(), materials, id, material.map(|(id, _)| id));
+            Ok(MassProperties {
+                feature: id.clone(),
+                volume: fingerprint.volume,
+                area: fingerprint.area,
+                center_of_mass: [x, y, z],
+                material: material.map(|(material, from)| (material.clone(), from)),
+                mass: density.map(|density| Mass::of(fingerprint.volume, density)),
+            })
         }
-        Err(problem) => Err(problem),
-    };
-    let material = materials.in_force_from(id);
-    Ok(MassProperties {
-        feature: id.clone(),
-        volume: fingerprint.volume,
-        area: fingerprint.area,
-        center_of_mass: [x, y, z],
-        material: material.map(|(material, from)| (material.clone(), from)),
-        mass,
-    })
+        // The core refuses a summary that isn't finite when it's had, and the gate bounds a
+        // solid to a kilometre: a finite value past what these hold is the worker's, a
+        // summary no admitted solid has (as `check` takes it, never Silico's bug).
+        _ => Err(Error::new(
+            ErrorCode::ProtocolError,
+            format!(
+                "the kernel worker measured {id}'s solid past what a measure or a length holds"
+            ),
+        )
+        .with_feature(id.as_str())
+        .with_suggestion("start a new kernel worker")
+        .into()),
+    }
 }
 
-/// The refusal of a summary of `id`'s solid past what `quantity` holds. The core refuses one
-/// that isn't finite when it's had, and the gate bounds a solid to a kilometre and a density
-/// to 100,000 kg/m³: a finite value past it is the worker's, a summary no admitted solid has
-/// (as `check` takes it, never Silico's bug).
-fn past_what_holds(id: &FeatureId, quantity: &str) -> Problems {
-    Error::new(
-        ErrorCode::ProtocolError,
-        format!("the kernel worker measured {id}'s solid past what {quantity} holds"),
-    )
-    .with_feature(id.as_str())
-    .with_suggestion("start a new kernel worker")
-    .into()
-}
-
-/// The density of what `id`'s solid is made of in `document`, or why its mass can't be
-/// worked out: nothing is in force for it, or what is has no density
+/// The density of `material`, what `id`'s solid is made of in `document`, or why its mass
+/// can't be worked out: nothing is in force for it, or what is has no density
 /// (docs/design/quantities-and-materials.md, section 8). Either names the feature its body
 /// starts at, where a material of its own is set, as a study's needs do
 /// (docs/design/simulation.md, section 10.3).
@@ -236,6 +235,7 @@ fn density(
     document: &Document,
     materials: &BodyMaterials<'_>,
     id: &FeatureId,
+    material: Option<&MaterialId>,
 ) -> Result<Density, Error> {
     // Every solid's feature has a start: itself, if nothing before it.
     let start = materials.start(id).map_or(id, |start| &start.id);
@@ -245,7 +245,6 @@ fn density(
             .with_parameter(parameter)
             .with_suggestion(suggestion)
     };
-    let material = materials.in_force(id);
     let Some(material) = material.and_then(|material| document.material_of(material.as_str()))
     else {
         // SEAM (QM.4): `add_material` adds one, and this names it.

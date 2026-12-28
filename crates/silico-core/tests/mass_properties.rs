@@ -420,6 +420,13 @@ fn a_mass_is_rounded_once_to_a_millionth_of_a_gram_ties_to_even() {
         let bodies = mass_properties(&model, None).unwrap().bodies;
         assert_eq!(grams(&bodies[0]), grams_of, "{length}");
     }
+    // Of the volume as it's written, 1.5 mm³, a tie, to 2 millionths; never of the kernel's
+    // own number, 1.4999996, which is nearer 1.
+    let boxes = [a_box("b0000001", "10", "")];
+    let model = measuring(1.499_999_6, &made_of(&[chaff], Some("chaff001"), &boxes));
+    let body = &mass_properties(&model, None).unwrap().bodies[0];
+    assert_eq!(body.volume.to_string(), "1.5");
+    assert_eq!(grams(body), "0.000002");
 }
 
 /// `text`, a document of one box, rebuilt on a fake kernel that measures it at `volume` mm³.
@@ -501,6 +508,25 @@ fn a_solid_is_of_the_material_its_body_starts_with_or_else_the_parts_a_consumed_
         assert_eq!(made(&bodies[0]), of, "{feature}");
         assert_eq!(grams(&bodies[0]), weight, "{feature}");
     }
+}
+
+#[test]
+fn a_bodys_own_material_is_its_own_where_the_parts_is_the_same_one() {
+    // Set on the feature the body starts at, so an edit of the part's leaves it as it is:
+    // what a client can't tell by comparing the two.
+    let boxes = [
+        a_box("b0000001", "10", r#", "material": "s355j216""#),
+        a_box_at("b0000002", 20, "10", ""),
+    ];
+    let model = model_of(&made_of(&[STEEL], Some("s355j216"), &boxes));
+    let bodies = mass_properties(&model, None).unwrap().bodies;
+    assert_eq!(
+        bodies.iter().map(made).collect::<Vec<_>>(),
+        [
+            Some(("s355j216", MaterialFrom::Feature)),
+            Some(("s355j216", MaterialFrom::Part))
+        ]
+    );
 }
 
 #[test]
@@ -588,6 +614,16 @@ fn a_material_of_no_density_is_given_with_what_to_set_in_place_of_a_mass() {
     let bodies = mass_properties(&model_of(&text), None).unwrap().bodies;
     assert_eq!(made(&bodies[0]), Some(("f0am0001", MaterialFrom::Feature)));
     assert_eq!(bodies[0].mass, Err(problem("b0000001")));
+    // Written with the material it has, beside the mass it hasn't.
+    let written = example::written(&bodies[0]);
+    for said in [
+        r#""material": "f0am0001","#,
+        r#""material_from": "feature","#,
+        r#""mass": null,"#,
+        r#""parameter": "materials.f0am0001.density","#,
+    ] {
+        assert!(written.contains(said), "{said}: {written}");
+    }
 }
 
 #[test]
