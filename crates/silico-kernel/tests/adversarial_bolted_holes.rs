@@ -359,7 +359,9 @@ impl Made {
 
     /// That the thread is no longer than its wall is there all round, and that the hole ends no
     /// sooner than that: open, no farther than its wall's first length goes; closed, where
-    /// there's body right past the wall and none in the hole over that, by columns of it.
+    /// there's body right past the wall and none in the hole over that, by columns of it, or up
+    /// to 0.026 short of the ball it ends in: a port's cut of the wall may end that soon, where
+    /// the wall is within a ten-thousandth of the ball's surface, √(2 × 3.4 × 0.0001).
     fn holds(&self, whole: Length, end: HoleEnd) -> Result<(), String> {
         let turns = |all: u32| {
             let turn = move |n: u32| f64::from(n) / f64::from(all) * TAU;
@@ -390,6 +392,9 @@ impl Made {
                 ))
             };
         }
+        let foot = *self.levels().last().unwrap();
+        let is_ball = self.bottom == Bottom::Ball && (foot..foot + 0.026).contains(&level);
+        let level = if is_ball { foot } else { level };
         let is_closed = turns(3600).any(|turn| {
             // A ball's as wide as the wall to a ten-millionth so little past its middle, and a
             // rounded root as near it.
@@ -1330,6 +1335,37 @@ fn a_body_whose_wall_still_stands_in_a_port_is_turned_away() {
 }
 
 #[test]
+fn a_hole_that_ends_in_a_ball_across_a_port_reads_short_by_a_hair_at_most() {
+    // Found at random: its wall ends 8.8 down in half a ball, and a port 7.6 across, its middle
+    // 0.0743 over that end, cuts both. OCCT ends the two cuts together, 0.0248 up the wall,
+    // where it's 0.00009 from the ball, and so the hole ends there: the safe way.
+    let made = Made {
+        lengths: vec![
+            Turned {
+                long: 3.9,
+                from: 7.0,
+                to: 6.0,
+            },
+            Turned {
+                long: 4.9,
+                from: R,
+                to: R,
+            },
+        ],
+        bottom: Bottom::Ball,
+        ports: vec![Port {
+            level: -8.725_741_845_320_757,
+            radius: 3.808_900_551_907_533_4,
+            aside: -1.514_599_340_697_014_4,
+            way: 1.5 * PI,
+            through: true,
+        }],
+        ledge: None,
+    };
+    judge(&made, &made.build().unwrap(), 16.0).unwrap();
+}
+
+#[test]
 fn a_reading_that_no_hole_has_is_caught() {
     // One 20.5 deep to a flat bottom, whole all the way: said to be closed anywhere else, in the
     // hole or in the body under it, or to open past that.
@@ -1360,6 +1396,16 @@ fn a_reading_that_no_hole_has_is_caught() {
     ] {
         assert!(holds(whole, end).is_err(), "{whole}, {end:?}");
     }
+    // To the ball it ends in instead, it may read up to 0.026 short, and to a flat never.
+    let round = Made {
+        bottom: Bottom::Ball,
+        ..made.clone()
+    };
+    for (at, is_held) in [(20.5, true), (20.48, true), (20.47, false), (20.52, false)] {
+        let held = round.holds(mm(20.4), closed(at));
+        assert_eq!(held.is_ok(), is_held, "{at}: {held:?}");
+    }
+    assert!(holds(20.4, closed(20.48)).is_err());
     // It's closed by that flat on the nut's side, and by nothing else.
     let stands = |made: &Made, level: f64, side: Side| {
         let flat = Surface::Plane {
