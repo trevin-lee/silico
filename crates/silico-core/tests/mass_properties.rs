@@ -334,10 +334,16 @@ fn made_of(materials: &[&str], part: Option<&str>, features: &[String]) -> Strin
     )
 }
 
-/// The box `id`, `length` × 10 × 10 mm, `held` at its end (`, "material": "s355j216"`).
+/// The box `id`, `length` × 10 × 10 mm from the origin, `held` at its end
+/// (`, "material": "s355j216"`).
 fn a_box(id: &str, length: &str, held: &str) -> String {
+    a_box_at(id, 0, length, held)
+}
+
+/// As [`a_box`], from (`x`, 0, 0).
+fn a_box_at(id: &str, x: u32, length: &str, held: &str) -> String {
     format!(
-        r#"{{"id": "{id}", "type": "box", "v": 1, "name": "Box", "position": [0, 0, 0], "length": {length}, "width": 10, "height": 10{held}}}"#
+        r#"{{"id": "{id}", "type": "box", "v": 1, "name": "Box", "position": [{x}, 0, 0], "length": {length}, "width": 10, "height": 10{held}}}"#
     )
 }
 
@@ -416,7 +422,7 @@ fn a_mass_is_rounded_once_to_a_millionth_of_a_gram_ties_to_even() {
     }
 }
 
-/// `text` rebuilt on a fake kernel whose every solid measures `volume` mm³.
+/// `text`, a document of one box, rebuilt on a fake kernel that measures it at `volume` mm³.
 fn measuring(volume: f64, text: &str) -> std::sync::Arc<Model> {
     let engine = Recompute::new(FakeKernel::new(2).unwrap());
     engine.kernel().answer_instead(move |op| match op {
@@ -448,9 +454,11 @@ fn the_two_plates_lower_one_weighs_as_the_design_has_it_of_steel() {
 
 #[test]
 fn a_solid_is_of_the_material_its_body_starts_with_or_else_the_parts_a_consumed_one_too() {
-    // Every solid measured at 1,000 mm³: 7.85 g of steel, 2.7 of aluminium, 4.43 of
-    // titanium. In a part of aluminium: a steel block, less a pin of titanium; that joined to
-    // a block of the part's; and a block alone, of the part's.
+    // In a part of aluminium (2,700 kg/m³, so 2.7 g a cm³): a steel block, 10 × 10 × 10 mm,
+    // 1 cm³ of 7.85 g; a pin of titanium, 4.43 g a cm³, half as long, 2.215 g; the block less
+    // the pin, half of it left, 3.925 g; a block of the part's against its end, 2 cm³, 5.4 g;
+    // the two joined, 2.5 cm³, all of it the steel its body starts with, 19.625 g; and a
+    // block of the part's alone, 3 cm³, 8.1 g.
     let text = made_of(
         &[ALUMINIUM, STEEL, TITANIUM],
         Some("a6082t05"),
@@ -458,40 +466,40 @@ fn a_solid_is_of_the_material_its_body_starts_with_or_else_the_parts_a_consumed_
             a_box("b0000001", "10", r#", "material": "s355j216""#),
             a_box("b0000002", "5", r#", "material": "t6a4v005""#),
             boolean("c0000001", "cut", "b0000001", "b0000002"),
-            a_box("b0000003", "20", ""),
+            a_box_at("b0000003", 10, "20", ""),
             boolean("f0000001", "fuse", "c0000001", "b0000003"),
             a_box("b0000004", "30", ""),
         ],
     );
-    let model = measuring(1000.0, &text);
-    let steel = (Some(("s355j216", MaterialFrom::Feature)), "7.85");
-    let aluminium = (Some(("a6082t05", MaterialFrom::Part)), "2.7");
-    let titanium = (Some(("t6a4v005", MaterialFrom::Feature)), "4.43");
+    let model = model_of(&text);
+    let steel = Some(("s355j216", MaterialFrom::Feature));
+    let aluminium = Some(("a6082t05", MaterialFrom::Part));
+    let titanium = Some(("t6a4v005", MaterialFrom::Feature));
     let bodies = mass_properties(&model, None).unwrap().bodies;
     let read: Vec<_> = bodies
         .iter()
         .map(|body| (body.feature.as_str(), made(body), grams(body)))
         .collect();
-    let owned = |of: (Option<(&'static str, MaterialFrom)>, &str)| (of.0, of.1.to_owned());
-    let expected = [("f0000001", steel), ("b0000004", aluminium)]
-        .map(|(feature, of)| (feature, owned(of).0, owned(of).1));
-    assert_eq!(read, expected);
+    assert_eq!(
+        read,
+        [
+            ("f0000001", steel, "19.625".to_owned()),
+            ("b0000004", aluminium, "8.1".to_owned())
+        ]
+    );
     // Each solid asked for by its feature, consumed or not: the pin's is its own.
-    for (feature, of) in [
-        ("b0000001", steel),
-        ("b0000002", titanium),
-        ("c0000001", steel),
-        ("b0000003", aluminium),
-        ("f0000001", steel),
-        ("b0000004", aluminium),
+    for (feature, of, weight) in [
+        ("b0000001", steel, "7.85"),
+        ("b0000002", titanium, "2.215"),
+        ("c0000001", steel, "3.925"),
+        ("b0000003", aluminium, "5.4"),
+        ("f0000001", steel, "19.625"),
+        ("b0000004", aluminium, "8.1"),
     ] {
         let bodies = mass_properties(&model, Some(&id(feature))).unwrap().bodies;
         assert_eq!(bodies.len(), 1, "{feature}");
-        assert_eq!(
-            (made(&bodies[0]), grams(&bodies[0])),
-            owned(of),
-            "{feature}"
-        );
+        assert_eq!(made(&bodies[0]), of, "{feature}");
+        assert_eq!(grams(&bodies[0]), weight, "{feature}");
     }
 }
 
@@ -512,17 +520,18 @@ fn a_solid_of_no_material_has_its_measures_and_what_to_set_in_place_of_a_mass() 
     let add = "add one to the document's materials with replace_text, then set it";
     let held = "set one of the document's materials";
     for (materials, first) in [(&[][..], add), (&[STEEL][..], held)] {
-        let model = measuring(1000.0, &made_of(materials, None, &features));
-        for (feature, start) in [
-            (None, "b0000001"),
-            (Some("c0000001"), "b0000001"),
-            (Some("b0000001"), "b0000001"),
-            (Some("b0000002"), "b0000002"),
+        let model = model_of(&made_of(materials, None, &features));
+        // The block, 1,000 mm³; the pin, half of it; and the block less the pin, the rest.
+        for (feature, start, volume) in [
+            (None, "b0000001", "500"),
+            (Some("c0000001"), "b0000001", "500"),
+            (Some("b0000001"), "b0000001", "1000"),
+            (Some("b0000002"), "b0000002", "500"),
         ] {
             let asked = feature.map(id);
             let bodies = mass_properties(&model, asked.as_ref()).unwrap().bodies;
             assert_eq!(bodies.len(), 1);
-            assert_eq!(bodies[0].volume.to_string(), "1000");
+            assert_eq!(bodies[0].volume.to_string(), volume, "{feature:?}");
             assert_eq!(made(&bodies[0]), None);
             assert_eq!(
                 bodies[0].mass,
@@ -559,9 +568,7 @@ fn a_material_of_no_density_is_given_with_what_to_set_in_place_of_a_mass() {
         boolean("c0000001", "cut", "b0000001", "b0000003"),
     ];
     let text = made_of(&[FOAM, STEEL], Some("f0am0001"), &features);
-    let bodies = mass_properties(&measuring(1000.0, &text), None)
-        .unwrap()
-        .bodies;
+    let bodies = mass_properties(&model_of(&text), None).unwrap().bodies;
     let read: Vec<_> = bodies
         .iter()
         .map(|body| (body.feature.as_str(), made(body)))
@@ -578,9 +585,7 @@ fn a_material_of_no_density_is_given_with_what_to_set_in_place_of_a_mass() {
     // Its own, of none, in a part of steel: the part's never stands in for it.
     let own = [a_box("b0000001", "10", r#", "material": "f0am0001""#)];
     let text = made_of(&[FOAM, STEEL], Some("s355j216"), &own);
-    let bodies = mass_properties(&measuring(1000.0, &text), None)
-        .unwrap()
-        .bodies;
+    let bodies = mass_properties(&model_of(&text), None).unwrap().bodies;
     assert_eq!(made(&bodies[0]), Some(("f0am0001", MaterialFrom::Feature)));
     assert_eq!(bodies[0].mass, Err(problem("b0000001")));
 }

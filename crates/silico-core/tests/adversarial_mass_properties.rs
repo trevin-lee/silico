@@ -722,8 +722,14 @@ fn own(made: &str, material: &str) -> String {
 
 /// A `cut` or `fuse`, `suppressed` or not, of `tool` and `base`.
 fn boolean(id: &str, of: &str, [base, tool]: [&str; 2], suppressed: bool) -> String {
+    // Written only as true: a feature that isn't suppressed leaves it out.
+    let suppressed = if suppressed {
+        r#""suppressed": true, "#
+    } else {
+        ""
+    };
     format!(
-        r#"{{"id": "{id}", "type": "{of}", "v": 1, "name": "J", "suppressed": {suppressed}, "base": "{base}", "tool": "{tool}"}}"#
+        r#"{{"id": "{id}", "type": "{of}", "v": 1, "name": "J", {suppressed}"base": "{base}", "tool": "{tool}"}}"#
     )
 }
 
@@ -753,7 +759,7 @@ fn the_heaviest_and_the_lightest_bodies_a_document_holds_are_weighed_exactly() {
 fn the_largest_torus_of_the_densest_is_far_inside_what_a_mass_is_worked_out_in() {
     // The design's section 6: a torus of two radii of a kilometre, 2π² · 10^18 mm³, about
     // 1.97 × 10^19. 100,000 kg/m³ is a tenth of a gram a mm³, so it weighs a tenth of that.
-    let volume = 2.0 * std::f64::consts::PI.powi(2) * 1e18;
+    let volume = 2.0 * std::f64::consts::PI * std::f64::consts::PI * 1e18;
     let summary = box_summary(|s| s.volume = volume);
     let held = Measure::rounded(volume).unwrap();
     assert_eq!(held.millionths() % 10, 0);
