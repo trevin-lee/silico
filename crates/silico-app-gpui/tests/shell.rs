@@ -63,8 +63,8 @@ fn window<'a, P: Clients + 'static>(
 /// ViewCube and its nav bar.
 const COVER: [f32; 4] = [348.0, 130.0, 100.0, 100.0];
 
-/// The shell under a square ([`COVER`]) that stops the mouse's moves and primary releases
-/// over it from reaching anything under it, as an element over the viewport may.
+/// The shell under a square ([`COVER`]) that stops the mouse's moves, primary releases, and
+/// secondary presses over it from reaching anything under it, as an element over the viewport may.
 struct Covered<P: Clients + 'static> {
     shell: Entity<Shell<P>>,
 }
@@ -85,6 +85,7 @@ impl<P: Clients + 'static> Render for Covered<P> {
                     .w(px(width))
                     .h(px(height))
                     .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
     }
@@ -492,13 +493,21 @@ fn a_move_an_element_over_the_viewport_keeps_doesnt_turn_it_and_a_release_there_
                 orbited,
                 "a move the square kept turned the view"
             );
+            // The secondary button pressed on it, which it keeps too, ends nothing let go: the
+            // drag goes on past the square.
+            vcx.simulate_mouse_down(over, MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(over, MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_move(at(130.0, 65.0), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            let turned = camera(vcx);
+            assert_ne!(turned, orbited, "the secondary's release ended the drag");
             // Released over it, which keeps the release from what's under it: the drag ends
             // all the same, as a release anywhere ends one, and a move after it turns nothing.
             vcx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
             step(vcx, &shell);
             vcx.simulate_mouse_move(at(140.0, 70.0), None, Modifiers::none());
             step(vcx, &shell);
-            assert_eq!(camera(vcx), orbited, "the drag went on after its release");
+            assert_eq!(camera(vcx), turned, "the drag went on after its release");
             close(cx, shell);
         },
     );
