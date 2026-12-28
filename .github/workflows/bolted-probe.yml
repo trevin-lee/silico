@@ -102,6 +102,10 @@ jobs:
             done
             git checkout -q HEAD -- "$T" "$CODE"
           }
+          cat probe/zz_one.rs >>$T/adversarial_bolted_holes.rs
+          pixi run -- cargo test -p silico-kernel --test all_geometry zz_one -- --nocapture 2>&1 | grep -a '^Q \|^error\|panicked\|test result' -A 6 | cut -c1-1500 || true
+          git checkout -q HEAD -- "$T"
+
           sed -i 's/leaning.filter(|by| by.ndeg() != 0)?;/leaning.filter(|by| by.ndeg() >= 0)?;/' $CODE/hole.rs
           test "$(git diff --numstat -- $CODE | cut -f1)" = 1
           prove edge-on an_uneven_end_reads_the_same_whichever_way_up_it_is
