@@ -24844,8 +24844,12 @@ fn the_panels_edit_feature_and_suppress_do_what_the_feature_menus_items_do() {
     step_until(&mut h, "sketch mode", |h| sketch_mode(h).is_some());
     leave_sketch(&mut h, false);
     // Suppress: the pocket suppressed by `suppress_feature`, its health Suppressed, and
-    // the button Unsuppress, which unsuppresses it.
+    // the button Unsuppress, which unsuppresses it. Its four rows push the button down as
+    // they're read, so they're waited for: a click aimed before them could miss it.
     select(&mut h, "Bores");
+    step_until(&mut h, "the pocket's parameters", |h| {
+        parameter_rows(h).len() == 4
+    });
     click_in_properties(&mut h, Role::Button, "Suppress");
     step_until(&mut h, "suppressed", |h| {
         property(h, "State").as_deref() == Some("Suppressed")
