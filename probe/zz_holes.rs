@@ -11,6 +11,7 @@ fn zz_many(seed: u8) {
     let mut runner = TestRunner::new_with_rng(Config::default(), rng);
     let mut wrong: std::collections::BTreeMap<String, (usize, Vec<(usize, String)>)> = Default::default();
     let mut tried = 0;
+    let (mut ported, mut opened) = (0, 0);
     let nuts = [8.6, 9.0, 10.5, 13.0, 16.0];
     while begun.elapsed() < limit {
         let Ok(tree) = made().new_tree(&mut runner) else {
@@ -20,6 +21,8 @@ fn zz_many(seed: u8) {
         let made = tree.current();
         let across = nuts[tried % nuts.len()];
         tried += 1;
+        ported += usize::from(!made.ports.is_empty());
+        opened += usize::from(made.is_opened());
         let made_too = made.clone();
         let judged = std::panic::catch_unwind(move || match made_too.build() {
             Some(part) => judge(&made_too, &part, across),
@@ -42,7 +45,7 @@ fn zz_many(seed: u8) {
         entry.1.sort();
         entry.1.truncate(3);
     }
-    println!("P seed {seed}: {tried} holes, {} wrong", wrong.values().map(|w| w.0).sum::<usize>());
+    println!("P seed {seed}: {tried} holes, {ported} with a port, {opened} opened by one, {} wrong", wrong.values().map(|w| w.0).sum::<usize>());
     for (kind, (count, said)) in wrong {
         for (_, said) in said {
             println!("P {count} of [{kind}]: {}", said.chars().take(2200).collect::<String>());

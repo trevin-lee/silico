@@ -21,7 +21,7 @@ jobs:
       - name: fmt and clippy
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
-          pixi run -- cargo fmt --check || echo "FMT failed"
+          pixi run -- cargo fmt --check | head -150; test "${PIPESTATUS[0]}" = 0 || echo "FMT failed"
           pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings
   test:
     runs-on: ubuntu-24.04
@@ -60,5 +60,5 @@ jobs:
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           git apply -R probe/begins.patch
-          pixi run -- cargo test -p silico-kernel --test all_geometry -- a_hole_is_no_deeper a_relief_that_narrows >"$RUNNER_TEMP/begins" 2>&1 && echo "BEGINS passed without the fix" || echo "BEGINS failed without the fix"
-          grep -a '^error\|test result\|panicked\|and it\|^  *left\|^  *right' "$RUNNER_TEMP/begins" | cut -c1-400 | head -30
+          pixi run -- cargo test -p silico-kernel --test all_geometry -- a_hole_is_as_deep_as_where a_hole_is_no_deeper a_relief_that_narrows a_tapped_hole_goes_on >"$RUNNER_TEMP/begins" 2>&1 && echo "BEGINS passed without the fix" || echo "BEGINS failed without the fix"
+          grep -a '^error\|test result\|panicked\|and it\|^  *left\|^  *right' "$RUNNER_TEMP/begins" | cut -c1-400 | head -40
