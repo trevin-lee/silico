@@ -273,11 +273,17 @@ no fork.
   turns it; a view asked for then is given once the read has placed it. A lost
   device, a refused frame, or a read's error is said over the pane.
   *Not yet*: the egui app reads the meshes again for the view it's zoomed to, so a curve stays
-  smooth close up; this one reads for its named view alone.
-- **Look At** (`silico_app_gpui::look_at`) reads the selected face's entry (`elements`, through
-  `silico_ui::element`) as it's selected, so the turn waits for nothing, and turns square to it
-  from its outward normal; with no flat face selected, or one not measured yet, it says so in the
-  egui app's words, in the status bar till toasts come (step 9).
+  smooth close up; this one reads for its named view alone. Nor does it read the published model,
+  as the app is to (docs/design/m4.1-command-api.md, *Reading the current or the published
+  model*): the meshes, the shown sketches, and the timeline are still read of the current one, as
+  the spike read them, so they wait for its rebuild. They move to the published model before the
+  first edits are ported (step 4).
+- **Look At** (`silico_app_gpui::look_at`) reads the selected face's entry (`elements` of the
+  published model, through `silico_ui::element`) as it's selected, so the turn waits for nothing,
+  a rebuild included, and a file since refused leaves the faces shown measured; it turns square to
+  the face from its outward normal. With no flat face selected, or one not measured yet, it says so
+  in the egui app's words, in the status bar till toasts come (step 9), and till another thing is
+  selected, another view asked for, or another document shown.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
   egui app's words), coloured by its health, asked again when the session's revision moves
@@ -345,7 +351,8 @@ no fork.
   app's measures and both apps' Look At take; and what a shown sketch is fitted by, its geometry
   and its box (`sketch::geometry`, `sketch::bounds`), with the words of Fit, Home, and Look At. The
   six camera tests that need no egui (`adversarial_navigate.rs`) moved beside the arithmetic they
-  test.
+  test. Two sets haven't: `sketch::geometry`'s are in the egui app's sketch tests, and an element
+  found by its alias in its `measures.rs`; both move before that app is removed (step 11).
 - **`silico-render`**: both apps draw through its frame API. It holds no camera controls: the
   spike put them here (`navigate`: orbit, pan, and zoom), and step 3's first part moved them to
   `silico-ui` with the rest of the egui app's `navigate` and its view transitions, so the
@@ -428,6 +435,7 @@ asked again when its delay is up by the window's own timer, with no frame asked 
 a body the model no longer has is let go by the device (`Renderer::holds`, a two-block document
 with one block removed); each view of a block by its key, the View menu, and the right click's
 menu, its camera worked by hand from the block's 40 × 20 × 10 mm and the canvas's 800 × 540; one
+asked for by its key alone, drawn with no frame asked for by the test; one
 eased to, on the test's clock, at 50, 100, and 200 ms, the window asking for each frame and then
 resting, a press ending it and the wheel going on from it; Look At, square to a slanted normal the
 fake kernel is told to give, and in words with no face selected; the keys doing nothing with no
@@ -452,7 +460,8 @@ GPU, none counted while it's busy; the picking square and its centre; the tints'
 bodies a read drops; a read for a pane of no pixels; a document's first read placing its view,
 fitted to the pane as it is when it answers, and no later one moving it, a view asked for before
 it given after it, a part with nothing to fit, a view kept mid-transition while another document
-is shown, and a fit taking the shown sketches; and what a frame given to the device became
+is shown, a fit taking the shown sketches, and a zoom in stopped at the least the bodies and the
+sketches drawn allow; and what a frame given to the device became
 (`Viewport::after_draw`): one deferred while the GPU is busy keeps its click to ask at the next,
 one drawn takes it and awaits its picking.
 
