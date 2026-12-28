@@ -16,8 +16,10 @@ use silico_protocol::{
     TraceId, write_message,
 };
 use silico_protocol::{
-    Camera, EDGE_BIT, Projection, RenderBody, RenderScene, StepCount, StepFile, StepPart,
-    StepUnwritten,
+    BrepDefect, Camera, EDGE_BIT, LooseShapes, Projection, ReadSolid, RenderBody, RenderScene,
+    ShapeCounts, SolidFault, StepCame, StepCount, StepFault, StepFile, StepLeftOut, StepPart,
+    StepPlace, StepRead, StepShape, StepSolid, StepUnknown, StepUnknownKind, StepUnwritten,
+    StepUses,
 };
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
@@ -369,6 +371,9 @@ fn every_op() -> Vec<Op> {
             assembly: "bracket".to_owned(),
             file_name: "bracket.silico".to_owned(),
         })),
+        Op::ReadStep {
+            file: Blob::inline(b"ISO-10303-21;\n\0\xff".to_vec()),
+        },
         // Every kind of placement, with values at the edges of what's allowed.
         Op::Copies {
             base: ShapeData::checked(Blob::inline(vec![9, 4]), true),
@@ -605,9 +610,10 @@ fn every_op() -> Vec<Op> {
             } => 58,
             Op::Loft { closed: false, .. } => 59,
             Op::Loft { closed: true, .. } => 60,
+            Op::ReadStep { .. } => 61,
         })
         .collect();
-    assert_eq!(indices, (0..61).collect(), "an operation has no case");
+    assert_eq!(indices, (0..62).collect(), "an operation has no case");
     ops
 }
 
@@ -1078,6 +1084,104 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 written: 12,
             },
         }))),
+        // A shape sound (as far as a frame goes), one that isn't, and one that came as
+        // something else, the first placed twice, each at the edges of its values.
+        Ok(Reply::StepRead(Box::new(StepRead {
+            shapes: vec![
+                StepShape {
+                    entity: 214,
+                    product: "Kl\u{f6}tzchen".to_owned(),
+                    came: StepCame::Solid(Box::new(ReadSolid {
+                        shape: ShapeData::checked(Blob::inline(vec![9, 4]), true),
+                        summary: ShapeSummary {
+                            volume: 6000.0,
+                            area: 2200.0,
+                            center: [5.0, 10.0, -0.0],
+                            faces: 6,
+                            edges: 12,
+                            vertices: 8,
+                            bounds: Some([[0.0; 3], [10.0, 20.0, 30.0]]),
+                            valid: true,
+                        },
+                        description: Description {
+                            faces: vec![],
+                            edges: vec![],
+                            vertices: vec![[0.0, -0.0, 30.0]],
+                        },
+                        topology: Topology {
+                            face_edges: vec![vec![1, u32::MAX]],
+                            ..Topology::default()
+                        },
+                    })),
+                },
+                StepShape {
+                    entity: 215,
+                    product: String::new(),
+                    came: StepCame::Faulty(SolidFault::Refused(Box::new(Failure {
+                        refusal: Refusal::BrepDefect {
+                            defect: BrepDefect::FaceWithoutSurface,
+                        },
+                        cause: Some("StdFail_NotDone".to_owned()),
+                    }))),
+                },
+                StepShape {
+                    entity: u32::MAX,
+                    product: "\u{fffd}".to_owned(),
+                    came: StepCame::Otherwise(ShapeCounts {
+                        solids: 0,
+                        loose: LooseShapes {
+                            shells: u64::MAX,
+                            ..LooseShapes::default()
+                        },
+                    }),
+                },
+            ],
+            solids: vec![
+                StepSolid {
+                    shape: 0,
+                    place: StepPlace::HERE,
+                    far: None,
+                },
+                StepSolid {
+                    shape: 0,
+                    place: StepPlace([
+                        [0.0, -1.0, 0.0, 1e6],
+                        [1.0, -0.0, 0.0, f64::MIN_POSITIVE],
+                        [0.0, 0.0, 1.0, 0.1],
+                    ]),
+                    far: Some(1_000_010.0),
+                },
+            ],
+            loose: LooseShapes {
+                edges: 14,
+                ..LooseShapes::default()
+            },
+            uses: StepUses {
+                placed: 2,
+                shown: 92,
+                bare: 0,
+                left: 1,
+            },
+            left_out: StepLeftOut {
+                total: 101,
+                first: (1..=100).collect(),
+            },
+            unknown: StepUnknown {
+                total: 1,
+                first: vec![StepUnknownKind {
+                    kind: "XBLOCK".to_owned(),
+                    statements: u32::MAX,
+                }],
+            },
+            triangulated: 2,
+            other_files: u32::MAX,
+        }))),
+        Err(Failure::new(Refusal::StepNotRead {
+            fault: StepFault::FarPoint {
+                entity: 17,
+                value: f64::INFINITY,
+            },
+        })),
     ];
     let indices: std::collections::BTreeSet<usize> = results
         .iter()
@@ -1102,6 +1206,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::DescribedAll(_)) => 24,
             Ok(Reply::MovedOnce(_)) => 25,
             Ok(Reply::Drafted(_)) => 26,
+            Ok(Reply::StepRead(_)) => 27,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -1115,7 +1220,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..27).collect(),
+        (0..28).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1560,6 +1665,7 @@ fn every_op_has_its_own_name() {
             "Classify",
             "PointDistance",
             "ExportStep",
+            "ReadStep",
             "FuseCopies",
             "CutCopies",
             "ThickSolid",

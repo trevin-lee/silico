@@ -1,5 +1,6 @@
 // The STEP worker's C++ (docs/ports/step-export.md): see step.h.
 
+#include "silico-kernel/cpp/quiet.h"
 #include "silico-kernel/cpp/step.h"
 #include "silico-kernel/src/bin/silico-step-worker.rs.h"
 
@@ -8,9 +9,6 @@
 #include <IFSelect_ReturnStatus.hxx>
 #include <Interface_Check.hxx>
 #include <Interface_CheckIterator.hxx>
-#include <Message.hxx>
-#include <Message_Messenger.hxx>
-#include <Message_Printer.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <Standard_Version.hxx>
@@ -150,13 +148,7 @@ std::unique_ptr<StepOut> StepWriter::write(rust::Str assembly, rust::Str file_na
   if (shapes_.empty()) {
     throw Standard_DomainError("a STEP export needs at least one part");
   }
-  // The transfer reports its statistics through the default messenger, which prints them:
-  // nothing of a worker's goes to its stdout.
-  static const bool silenced = [] {
-    Message::DefaultMessenger()->RemovePrinters(STANDARD_TYPE(Message_Printer));
-    return true;
-  }();
-  (void)silenced;
+  silico_step::silence();
   auto out = std::make_unique<StepOut>();
   // Each part's faces, edges, and vertices, numbered as TopExp::MapShapes numbers them (as
   // the element map does); its faces that bound no material, which the writer drops.

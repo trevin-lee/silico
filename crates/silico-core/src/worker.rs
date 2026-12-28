@@ -93,7 +93,7 @@ pub enum WorkerKind {
     Sketch,
     /// re_renderer's, on lavapipe (silico-render).
     Render,
-    /// OCCT's STEP writer (silico-kernel's silico-step-worker).
+    /// OCCT's STEP writer and reader (silico-kernel's silico-step-worker).
     Step,
 }
 

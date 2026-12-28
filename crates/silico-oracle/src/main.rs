@@ -37,7 +37,8 @@
 //!   listed (`varies:`) with what of FreeCAD's answer varied, and the cases it varied on
 //!   counted.
 //! - `silico-oracle corpus DIR`: the STEP files in DIR, as FreeCAD reads them, each as it is
-//!   and moved; Silico also meshes each (`pixi run corpus` fetches them first).
+//!   and moved; Silico also meshes each, and reads each file by its own STEP worker, held to
+//!   FreeCAD's solids and to the volume the file states (`pixi run corpus` fetches them first).
 //!
 //! Prints each case that differs, and exits 1 if any does. Needs the kernel worker and
 //! `silico-brep-convert`, which reads FreeCAD's shapes, beside it (`pixi run oracle` and
@@ -50,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use silico_oracle::{
-    Case, corpus, expressions, generate, load, parametric, run, sketch, sketch_edit,
+    Case, corpus, corpus_reads, expressions, generate, load, parametric, run, sketch, sketch_edit,
 };
 
 const USAGE: &str = "usage: silico-oracle run [DIR] | silico-oracle sweep [--count N] [--seed S] | silico-oracle sketch-edit-sweep [--count N] [--seed S] [--only INDEX] [--dump DIR] | silico-oracle sketch-extend-sweep [the same] | silico-oracle corpus DIR";
@@ -316,8 +317,9 @@ type Said = (Vec<String>, Vec<String>, Vec<String>);
 
 /// `report` less the differences known for cases from `source`, and what's said of them:
 /// the problems (a known difference that didn't show, and the corpus's files FreeCAD
-/// couldn't read and meshes Silico couldn't make), the notes (the B-reps the corpus's
-/// FreeCAD wrote), and each known difference that showed.
+/// couldn't read, those Silico's own reading of differs, and meshes Silico couldn't make),
+/// the notes (the B-reps the corpus's FreeCAD wrote, and how many files Silico read), and
+/// each known difference that showed.
 fn without_known(
     source: Source,
     cases: &[Case],
@@ -325,8 +327,15 @@ fn without_known(
 ) -> Result<Said, String> {
     let differences = std::mem::take(&mut report.differences);
     match source {
-        Source::Corpus(CorpusNotes { unread, breps }) => {
+        Source::Corpus(CorpusNotes {
+            unread,
+            read,
+            mut breps,
+        }) => {
             let mut problems = unread;
+            let (differs, said) = corpus_reads::differences(&read);
+            problems.extend(differs);
+            breps.push(said);
             problems.extend(corpus::meshes(cases)?);
             let (rest, known, missing) = corpus::without_known(
                 differences,
@@ -355,9 +364,10 @@ fn without_known(
     }
 }
 
-/// For the corpus: its files FreeCAD couldn't read, and the B-reps it wrote.
+/// For the corpus: its files FreeCAD couldn't read, those it did, and the B-reps it wrote.
 struct CorpusNotes {
     unread: Vec<String>,
+    read: Vec<corpus::FileRead>,
     breps: Vec<String>,
 }
 
@@ -439,6 +449,7 @@ fn cases() -> Result<Asked, String> {
                 let corpus = corpus::cases(Path::new(dir))?;
                 let notes = CorpusNotes {
                     unread: corpus.unread,
+                    read: corpus.read,
                     breps: corpus.breps,
                 };
                 Ok(Asked::of(corpus.cases, Source::Corpus(notes)))
