@@ -18904,7 +18904,7 @@
         "readOnlyHint": true,
         "title": "Mass properties"
       },
-      "description": "The volume, area, and centre of mass of one feature's solid, or of every body. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "The volume, area, centre of mass, and mass in grams of one feature's solid, or of every body. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {

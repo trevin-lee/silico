@@ -517,7 +517,7 @@ fn a_solid_of_no_material_has_its_measures_and_what_to_set_in_place_of_a_mass() 
             "{first} with set_field: the part's (feature null, field material), or this body's own, where it starts (feature {start}, field material)"
         )
     };
-    let add = "add one to the document's materials with replace_text, then set it";
+    let add = "add one, with its density in kg/m³, to the document's materials with replace_text, then set it";
     let held = "set one of the document's materials";
     for (materials, first) in [(&[][..], add), (&[STEEL][..], held)] {
         let model = model_of(&made_of(materials, None, &features));

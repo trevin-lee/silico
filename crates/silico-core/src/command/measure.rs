@@ -250,7 +250,7 @@ fn density(
     else {
         // SEAM (QM.4): `add_material` adds one, and this names it.
         let first = if document.materials.is_empty() {
-            "add one to the document's materials with replace_text, then set it"
+            "add one, with its density in kg/m³, to the document's materials with replace_text, then set it"
         } else {
             "set one of the document's materials"
         };

@@ -609,7 +609,8 @@ fn no_tools_schema_gives_a_format() {
 /// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29;
 /// 171,320 with #835's 16 on `cancel` and #783's 15 on `sketch_join`; and 171,743 with QM.1's
 /// materials, `add_feature` 335 more, `set_field` 61, `outline` 21, and `set_parameter` 6;
-/// and 171,940 with QM.2's edits of them, `set_field` 184 more and `remove_feature` 13.
+/// and 171,940 with QM.2's edits of them, `set_field` 184 more and `remove_feature` 13; and
+/// 171,955 with QM.3's mass, 15 on `mass_properties`.
 ///
 /// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
 /// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes

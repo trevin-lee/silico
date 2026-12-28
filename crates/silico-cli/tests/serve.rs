@@ -315,7 +315,7 @@ fn serve_writes_nothing_but_json_rpc_on_stdout_with_every_log_on() {
                 "elements_total": 0,
                 "parameter": "material",
                 "cause": null,
-                "suggestion": "add one to the document's materials with replace_text, then set it with set_field: the part's (feature null, field material), or this body's own, where it starts (feature k7f2qx3m, field material)",
+                "suggestion": "add one, with its density in kg/m³, to the document's materials with replace_text, then set it with set_field: the part's (feature null, field material), or this body's own, where it starts (feature k7f2qx3m, field material)",
                 "candidates": [],
                 "ranking": [],
                 "advice": null

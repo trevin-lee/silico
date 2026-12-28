@@ -262,10 +262,10 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 | **In all** | **5,081** | of 6,000 |
 
 - **The allotment is new,** 6,000 bytes for materials and tables: three areas read materials, and charging one of them is arbitrary. `hole_sizes` stays as it is; folding it into `library` is a protected change for later.
-- **`set_field` and `remove_feature`** each gain a sentence: 184 bytes and 13 (QM.2, whose `remove_feature` says its refusals once, in its schema). The list is 171,940 bytes with them, under the 172,000.
+- **`set_field` and `remove_feature`** each gain a sentence: 184 bytes and 13 (QM.2, whose `remove_feature` says its refusals once, in its schema). The list was 171,940 bytes with them. **`mass_properties`** says in its description that it gives the mass, in grams: 15 bytes (QM.3), so 171,955, under the 172,000.
 - **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 94 of them taken back from the words beside it, so 52,351 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
 - **In the server's `instructions`:** "A body's material gives its mass: add_material (a row of library's, or your own values), then set_field material on the part (feature: null) or on a body's first feature." (170 characters.)
-- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,940 bytes with QM.1 and QM.2 in it, of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
+- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,955 bytes with QM.1, QM.2, and QM.3 in it, of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
 
 ## 8. A body with no material
 
@@ -286,7 +286,7 @@ The reason given with a null, a thread's stripping load here:
 
 | | `parameter` | Message; suggestion |
 |---|---|---|
-| No material | `material` | `b0000001 has no material, which its mass needs`; `set one of the document's materials with set_field: the part's (feature null, field material), or this body's own, where it starts (feature b0000001, field material)`. Where the document has none, `add one to the document's materials with replace_text, then set it with set_field: …`, until QM.4's `add_material` |
+| No material | `material` | `b0000001 has no material, which its mass needs`; `set one of the document's materials with set_field: the part's (feature null, field material), or this body's own, where it starts (feature b0000001, field material)`. Where the document has none, `add one, with its density in kg/m³, to the document's materials with replace_text, then set it with set_field: …`, until QM.4's `add_material` |
 | No density | `materials.<id>.density` | `b0000001's material a6082t05, "EN AW-6082-T6", has no density, which its mass needs`; `set it with set_field (feature a6082t05, field density), in kg/m³, from the material's data sheet`. The unit is said because 7.85, a data sheet's g/cm³, is in the range too |
 
 **What a study's deck is given** (fem.md, millimetres, tonnes, seconds): E and stresses as they are, a density of 7,850 kg/m³ as 7.85 × 10⁻⁹ t/mm³, an expansion of 12 as 1.2 × 10⁻⁵. Each is one division of an integer.
@@ -363,7 +363,7 @@ By Fable on 2026-12-24, on the options in the study and this draft, **the mainta
 | **5:** a `material` on a feature with a `base` refused in words that say where the body's is and what's there, never to set it there (QM.2, 2026-12-25) | words, free |
 | **3.4:** the base's, with a warning | a rule of reads; refusing later would fail files that check today, so before the first release |
 | **4:** the library, and `library_differs` | rows are data; a shipped row's name stays |
-| **8:** `mass_problem` naming the feature the body starts at, in the words there (QM.3, 2026-12-27) | words, free |
+| **8:** `mass_problem` naming the feature the body starts at, in the words there (QM.3's own choice, 2026-12-27, not ruled on: Fable, approving the example that shows it, was unsure of it and didn't object; the maintainer's veto is open) | words, free |
 | **7:** three tools in 6,000 bytes | free before the first release |
 
 **Hardest to undo:** the units, the unit words, the material's key names, and the two `material` fields. **Fable is least sure of** the part's default, the format's first inherited value, against D6's "a document says everything it means"; torque in N·m; and refusing `load - 200`, which people used to a length's rule will type.
