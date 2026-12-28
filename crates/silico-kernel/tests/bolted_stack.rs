@@ -184,7 +184,7 @@ fn a_chamfer_or_a_counterbore_where_plates_meet_changes_no_thickness() {
 }
 
 #[test]
-fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
+fn each_wider_part_past_the_floor_a_head_sits_on_is_said() {
     let base = bar(-12.0, 0.0, 5.5);
     let sunk = |cover: &Part| one(&[(cover, 5.5), (&base, 5.5)], 10.0, false).unwrap();
     // ⌀18, 10.6 deep in 20: 9.4 left under the head.

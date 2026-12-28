@@ -149,9 +149,13 @@ pub struct Tapped {
     /// The wall's other edges: those of an uneven end, or of what's cut through it. The thread
     /// is whole only as far as the nearest ([`Tapped::whole_to`]).
     pub cuts: Vec<Cut>,
-    /// How deep the whole hole goes, through every length of it that a port or a gap parts it
-    /// into: where what closes it meets it, at the nearest. None where it goes on out of its
-    /// plate, so a longer screw comes through.
+    /// How deep the whole hole is, through every length of it that a port or a gap parts it
+    /// into: how far a rod as wide as its wall goes down it before it meets its plate's body.
+    /// It's a rod's, and not yet a screw's, whose thread is wider than the wall past where the
+    /// wall ends. Never deeper than that, though it may be short: where a hole narrows, as at a
+    /// drill's point, it's where that starts, and where how far something in the way is isn't
+    /// worked out, it's where the hole's last face starts, or 0. None where nothing's known to
+    /// stop the rod, as where the hole goes on out of its plate.
     pub deep: Option<Length>,
 }
 

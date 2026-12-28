@@ -6,7 +6,7 @@
 //! (a cone or a torus, or one of revolution, of extrusion, offset, or a spline's) OCCT seeks one
 //! place with a swarm of particles and refines that; and where that fails it has only the
 //! line's ends and the face's edges left, and says the face is farther than it is: beside a
-//! drilled hole's point, by up to 2 mm (docs/ports/measure.md). A joint would then take a plate
+//! drilled hole's point, by up to 2.6 mm (docs/ports/measure.md). A joint would then take a plate
 //! for wider than it is. So those faces are measured from points of the line instead, as many
 //! as show how near they can come to all of it ([`least_along`]).
 
