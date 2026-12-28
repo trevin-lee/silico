@@ -126,10 +126,56 @@ fn a_tube_cut_by_a_slanted_pad_is_as_integrated() {
     );
 }
 
+/// How the tube is made: a ring padded, or a disc padded and its bore cut by a pocket or a
+/// hole.
+#[derive(Clone, Copy, Debug)]
+enum Made {
+    Ring,
+    Pocketed,
+    Drilled,
+}
+
+/// The tube made as `made` says, `p0000001`, and the planes the hole is drawn on.
+fn tube_made(made: Made) -> Vec<String> {
+    let mut ring = tube();
+    if matches!(made, Made::Ring) {
+        return ring;
+    }
+    // The ring's sketch and pad give way to a disc's, and the bore's cut takes its ID.
+    let planes = ring.split_off(2);
+    let mut features = vec![
+        circles("s0000001", "xy", &[([0.0, 0.0], 75.0)]),
+        pad("p0000003", None, "s0000001", &symmetric("1000")),
+    ];
+    if matches!(made, Made::Pocketed) {
+        features.push(circles("s0000003", "xy", &[([0.0, 0.0], 65.0)]));
+        features.push(pocket(
+            "p0000001",
+            "p0000003",
+            "s0000003",
+            &symmetric("1200"),
+        ));
+    } else {
+        features.push(
+            r#"{"id": "w0000003", "type": "plane", "v": 1, "name": "Above", "method": {"type": "offset", "from": "xy", "distance": 700}, "reversed": false}"#
+                .to_owned(),
+        );
+        features.push(at("s0000003", "xy", &[[0.0, 0.0]]).replace(
+            r#""plane": "xy""#,
+            r#""plane": {"feature": "w0000003", "x": "+x", "reversed": false}"#,
+        ));
+        features.push(hole(
+            "p0000001", "p0000003", "s0000003", "130", NONE, THROUGH,
+        ));
+    }
+    features.extend(planes);
+    features
+}
+
 /// The part cut each of five ways from sketches whose x follows `x`, the circle's centre at
 /// `center` on them, and what each gave that isn't the volume integrated.
 #[track_caller]
-fn assert_cut_from(x: &str, center: [f64; 2]) {
+fn assert_cut_from(made: Made, x: &str, center: [f64; 2]) {
     let turned = |sketch: String, on: &str| {
         sketch.replace(
             r#""plane": "xy""#,
@@ -179,36 +225,77 @@ fn assert_cut_from(x: &str, center: [f64; 2]) {
     ];
     let mut wrong = Vec::new();
     for (what, tail) in ways {
-        let model = built(&[tube(), tail].concat());
-        say(&format!("x {x}, {what}"), &model, "k0000001");
-        match model.outcome(&super::rebuilt::id("k0000001")) {
-            Some(FeatureOutcome::Built { built, .. })
-                if built.summary().valid && (built.summary().volume / CUT - 1.0).abs() < 1e-3 => {}
-            Some(FeatureOutcome::Built { built, .. }) => {
-                wrong.push(format!("{what}: {} of {CUT}", built.summary().volume));
-            }
-            other => wrong.push(format!("{what}: {other:?}")),
+        let model = built(&[tube_made(made), tail].concat());
+        say(&format!("{made:?}, x {x}, {what}"), &model, "k0000001");
+        let right = match model.outcome(&super::rebuilt::id("k0000001")) {
+            Some(FeatureOutcome::Built { built, .. }) => built
+                .summary()
+                .is_some_and(|s| s.valid && (s.volume / CUT - 1.0).abs() < 1e-3),
+            _ => false,
+        };
+        if !right {
+            wrong.push(what);
         }
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(wrong.is_empty(), "{made:?}, x {x}: {wrong:?}");
 }
 
 #[test]
-fn a_slanted_hole_drawn_along_x_cuts_the_tube_as_integrated() {
-    assert_cut_from("+x", [0.0, 50.0]);
+fn a_slanted_hole_drawn_along_x_cuts_a_ring_as_integrated() {
+    assert_cut_from(Made::Ring, "+x", [0.0, 50.0]);
 }
 
 #[test]
-fn a_slanted_hole_drawn_along_y_cuts_the_tube_as_integrated() {
-    assert_cut_from("+y", [50.0, 0.0]);
+fn a_slanted_hole_drawn_along_y_cuts_a_ring_as_integrated() {
+    assert_cut_from(Made::Ring, "+y", [50.0, 0.0]);
 }
 
 #[test]
-fn a_slanted_hole_drawn_against_x_cuts_the_tube_as_integrated() {
-    assert_cut_from("-x", [0.0, -50.0]);
+fn a_slanted_hole_drawn_against_x_cuts_a_ring_as_integrated() {
+    assert_cut_from(Made::Ring, "-x", [0.0, -50.0]);
 }
 
 #[test]
-fn a_slanted_hole_drawn_against_y_cuts_the_tube_as_integrated() {
-    assert_cut_from("-y", [-50.0, 0.0]);
+fn a_slanted_hole_drawn_against_y_cuts_a_ring_as_integrated() {
+    assert_cut_from(Made::Ring, "-y", [-50.0, 0.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_along_x_cuts_a_tube_bored_by_a_pocket_as_integrated() {
+    assert_cut_from(Made::Pocketed, "+x", [0.0, 50.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_along_y_cuts_a_tube_bored_by_a_pocket_as_integrated() {
+    assert_cut_from(Made::Pocketed, "+y", [50.0, 0.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_against_x_cuts_a_tube_bored_by_a_pocket_as_integrated() {
+    assert_cut_from(Made::Pocketed, "-x", [0.0, -50.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_against_y_cuts_a_tube_bored_by_a_pocket_as_integrated() {
+    assert_cut_from(Made::Pocketed, "-y", [-50.0, 0.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_along_x_cuts_a_tube_bored_by_a_hole_as_integrated() {
+    assert_cut_from(Made::Drilled, "+x", [0.0, 50.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_along_y_cuts_a_tube_bored_by_a_hole_as_integrated() {
+    assert_cut_from(Made::Drilled, "+y", [50.0, 0.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_against_x_cuts_a_tube_bored_by_a_hole_as_integrated() {
+    assert_cut_from(Made::Drilled, "-x", [0.0, -50.0]);
+}
+
+#[test]
+fn a_slanted_hole_drawn_against_y_cuts_a_tube_bored_by_a_hole_as_integrated() {
+    assert_cut_from(Made::Drilled, "-y", [-50.0, 0.0]);
 }
