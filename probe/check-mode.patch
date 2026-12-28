@@ -1,5 +1,5 @@
 diff --git a/crates/silico-kernel/cpp/bridge.cpp b/crates/silico-kernel/cpp/bridge.cpp
-index 2fee1011..ae443dbd 100644
+index 2fee1011..6cec4e77 100644
 --- a/crates/silico-kernel/cpp/bridge.cpp
 +++ b/crates/silico-kernel/cpp/bridge.cpp
 @@ -2,6 +2,7 @@
@@ -10,12 +10,13 @@ index 2fee1011..ae443dbd 100644
  #include "silico-kernel/cpp/draft.h"
  #include "silico-kernel/cpp/helix.h"
  #include "silico-kernel/cpp/loft.h"
-@@ -11,7 +12,16 @@
+@@ -11,7 +12,17 @@
  #include <BOPAlgo_Builder.hxx>
  #include <BRepAdaptor_Curve.hxx>
  #include <BRepAdaptor_Surface.hxx>
 +#include <BRepTools.hxx>
  #include <algorithm>
++#include <atomic>
 +#include <cfenv>
 +#include <chrono>
 +#include <cstdio>
@@ -27,7 +28,7 @@ index 2fee1011..ae443dbd 100644
  #include <limits>
  #include <Geom_Curve.hxx>
  #include <Geom2d_Curve.hxx>
-@@ -1966,6 +1976,9 @@ std::unique_ptr<BRepAlgoAPI_BooleanOperation> boolean_maker(BooleanOp op) {
+@@ -1966,6 +1977,9 @@ std::unique_ptr<BRepAlgoAPI_BooleanOperation> boolean_maker(BooleanOp op) {
    }
  }
  
@@ -37,7 +38,7 @@ index 2fee1011..ae443dbd 100644
  // Runs `maker` on `arguments` and `tools`, non-destructive and single-threaded, with
  // FreeCAD 1.1.3's automatic fuzzy value, throwing with OCCT's report if it fails, and
  // appends the names of the warnings OCCT reported to `warnings` and, two by two, each pair
-@@ -1979,7 +1992,10 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
+@@ -1979,7 +1993,10 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
    // FreeCAD 1.1.3's automatic fuzzy value, non-destructive, single-threaded (boolean.h,
    // which the stress test's helices set theirs up with too).
    silico_boolean::set_up(maker, arguments, tools);
@@ -48,7 +49,7 @@ index 2fee1011..ae443dbd 100644
    if (maker.HasErrors() || !maker.IsDone()) {
      std::ostringstream report;
      maker.DumpErrors(report);
-@@ -2008,6 +2024,98 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
+@@ -2008,6 +2025,123 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
  }
  } // namespace
  
@@ -70,8 +71,10 @@ index 2fee1011..ae443dbd 100644
 +
 +// Where /tmp/silico-check-mode is there: logs what the pieces' check says of each boolean,
 +// what the ruling's rule skips and why, each input's volume and the result's, and what each
-+// took; and writes a flagged one's inputs and result (SLANT_KEEP: each) to /tmp/silico-flags. The
-+// boolean and the shapes are left as they were.
++// took; and writes a flagged one's inputs and result (SLANT_KEEP: each) to /tmp/silico-flags.
++// Where that file says "k" (a worker has no environment of ours) it writes each one's, asks
++// again with wider ideas of a boundary, and says how deep each point it calls wrong lies, none
++// of it timed. The boolean and the shapes are left as they were.
 +void probe_check(BRepAlgoAPI_BooleanOperation &maker, BooleanOp op,
 +                 const NCollection_List<TopoDS_Shape> &arguments,
 +                 const NCollection_List<TopoDS_Shape> &tools) {
@@ -79,12 +82,14 @@ index 2fee1011..ae443dbd 100644
 +  if (file == nullptr) {
 +    return;
 +  }
++  const bool more = std::fgetc(file) == 'k';
 +  std::fclose(file);
 +  std::fenv_t before;
 +  std::feholdexcept(&before);
 +  const char kind = op == BooleanOp::Fuse ? 'f' : op == BooleanOp::Cut ? 'k' : 'c';
-+  static int made = 0;
-+  ++made;
++  // A test binary's tests run side by side in one process.
++  static std::atomic<int> so_far{0};
++  const int made = ++so_far;
 +  std::ostringstream o;
 +  o.precision(12);
 +  try {
@@ -112,7 +117,28 @@ index 2fee1011..ae443dbd 100644
 +      << ",\"f\":" << maker.FuzzyValue() << ",\"v\":" << probe_volume(maker.Shape())
 +      << ",\"a\":" << a << ",\"b\":" << b << ",\"valid\":"
 +      << (BRepCheck_Analyzer(maker.Shape()).IsValid() ? "true" : "false");
-+    if (c.wrong > 0 || std::getenv("SLANT_KEEP") != nullptr) {
++    if (more) {
++      for (const double wider : {2.0, 4.0, 10.0}) {
++        o << ",\"wrong_" << wider
++          << "\":" << probe::check_pieces(maker, arguments, tools, kind, wider).wrong;
++      }
++      o << ",\"deep\":[";
++      const std::vector<double> deep = probe::depths(c, arguments, tools);
++      for (size_t n = 0; n < deep.size(); ++n) {
++        o << (n > 0 ? "," : "") << deep[n];
++      }
++      double most[2] = {0, 0};
++      for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
++        for (const TopoDS_Shape &s : *list) {
++          double &held = most[list == &tools ? 1 : 0];
++          for (const TopAbs_ShapeEnum of : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
++            held = std::max(held, BRep_Tool::MaxTolerance(s, of));
++          }
++        }
++      }
++      o << "],\"tol\":[" << most[0] << "," << most[1] << "]";
++    }
++    if (c.wrong > 0 || more || std::getenv("SLANT_KEEP") != nullptr) {
 +      const std::string flag = std::to_string(getpid()) + "-" + std::to_string(made) + "-" + kind;
 +      const std::string dir = "/tmp/silico-flags/" + flag;
 +      mkdir("/tmp/silico-flags", 0777);
@@ -147,7 +173,7 @@ index 2fee1011..ae443dbd 100644
  std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &tool,
                                 rust::Vec<HistoryEntry> &history,
                                 rust::Vec<rust::String> &warnings,
-@@ -2033,6 +2141,7 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
+@@ -2033,6 +2167,7 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
      tools.Append(tool.shape);
    }
    run_boolean(*maker, arguments, tools, {&base.shape, &tool.shape}, warnings, skipped);
@@ -155,7 +181,7 @@ index 2fee1011..ae443dbd 100644
    const TopoDS_Shape result = maker->Shape();
    const ResultMaps maps(result);
    capture_history(*maker, 0, base.shape, maps, history);
-@@ -2164,6 +2273,7 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
+@@ -2164,6 +2299,7 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
      inputs.push_back(&copy);
    }
    run_boolean(*maker, arguments, tools, inputs, warnings, skipped);

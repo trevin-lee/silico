@@ -900,6 +900,7 @@ struct Lined {
   std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> in;
   std::vector<Bnd_Box> boxes;
   Bnd_Box box;
+  std::vector<TopoDS_Shape> faces;
   double volume = 0;
   bool lost = false; // the last line's crossings couldn't be found
 
@@ -912,6 +913,9 @@ struct Lined {
       BRepBndLib::Add(e.Current(), boxes.back(), false);
       box.Add(boxes.back());
       volume += volume_of(e.Current());
+      for (TopExp_Explorer f(e.Current(), TopAbs_FACE); f.More(); f.Next()) {
+        faces.push_back(f.Current());
+      }
     }
   }
 
@@ -1003,7 +1007,21 @@ int run_lines(int n, int count_of, char **dirs) {
       round.Add(t.box);
       round.Add(r.box);
       round.Get(round_low[0], round_low[1], round_low[2], round_high[0], round_high[1], round_high[2]);
-      int lines = 0, bad = 0, asked_again = 0, lost = 0;
+      Bnd_Box inputs = a.box;
+      inputs.Add(t.box);
+      // A stretch a flush face's fuzzy value could make isn't a fault: on a small part, one a
+      // few times as long; and none whose middle lies as near a face of an input's as that.
+      const double fuzzy = 1e-6 * std::sqrt(inputs.SquareExtent());
+      const double limit = std::min(1e-3, 20 * fuzzy);
+      TopoDS_Compound faces;
+      builder.MakeCompound(faces);
+      for (const Lined *side : {&a, &t}) {
+        for (const TopoDS_Shape &face : side->faces) {
+          builder.Add(faces, face);
+        }
+      }
+      int lines = 0, bad = 0, asked_again = 0, lost = 0, deep_bad = 0, sounded = 0;
+      double deep = 0;
       double most = 0, off = 0, want_volume = 0, got_volume = 0, at_most[4] = {0, 0, 0, -1};
       for (int pass = 0; pass < 2; ++pass) {
         // The box the inputs share, a little wider, then the box round what the result may hold.
@@ -1065,7 +1083,7 @@ int run_lines(int n, int count_of, char **dirs) {
                   }
                 }
               }
-              if (gone || worst <= 1e-3) {
+              if (gone || worst <= limit) {
                 break;
               }
               asked_again += sure == 0 ? 1 : 0;
@@ -1075,7 +1093,17 @@ int run_lines(int n, int count_of, char **dirs) {
               continue;
             }
             ++lines;
-            bad += worst > 1e-3 ? 1 : 0;
+            bad += worst > limit ? 1 : 0;
+            if (worst > limit && sounded < 40) {
+              ++sounded;
+              double q[3] = {p[0], p[1], p[2]};
+              q[axis] += worst_at;
+              BRepBuilderAPI_MakeVertex middle(gp_Pnt(q[0], q[1], q[2]));
+              const BRepExtrema_DistShapeShape to(middle.Vertex(), faces);
+              const double depth = to.IsDone() ? to.Value() : -1;
+              deep = std::max(deep, depth);
+              deep_bad += depth < 0 || depth > 5 * fuzzy ? 1 : 0;
+            }
             if (worst > most) {
               most = worst;
               p[axis] += worst_at;
@@ -1092,7 +1120,8 @@ int run_lines(int n, int count_of, char **dirs) {
       }
       o << ",\"solids\":[" << a.hits.size() << "," << t.hits.size() << "," << r.hits.size() << "],\"a\":" << a.volume
         << ",\"b\":" << t.volume << ",\"v\":" << r.volume << ",\"lines\":" << lines << ",\"again\":" << asked_again << ",\"lost\":" << lost
-        << ",\"bad\":" << bad << ",\"most\":" << most << ",\"at\":[" << at_most[0] << "," << at_most[1] << ","
+        << ",\"limit\":" << limit << ",\"bad\":" << bad << ",\"deep_bad\":" << deep_bad << ",\"deep\":" << deep
+        << ",\"most\":" << most << ",\"at\":[" << at_most[0] << "," << at_most[1] << ","
         << at_most[2] << "," << at_most[3] << "],\"off\":" << off << ",\"want\":" << want_volume
         << ",\"got\":" << got_volume;
     } catch (const Standard_Failure &e) {

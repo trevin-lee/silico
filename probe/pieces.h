@@ -9,7 +9,9 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IntTools_Context.hxx>
@@ -25,6 +27,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace probe {
@@ -95,15 +98,18 @@ struct Pieces {
   int kept_wrong = 0;
   int wrong_loose = 0; // of the wrong, those of a face that's in no solid of its input
   double seconds = 0;
+  // Each wrong one's point, and the solid it's of, counted through the arguments and the tools.
+  std::vector<std::pair<gp_Pnt, size_t>> wrong_at;
 };
 
 // `op` is 'f' (fuse), 'k' (cut the tools from the arguments), or 'c' (common).
 inline Pieces check_pieces(BRepAlgoAPI_BooleanOperation &maker,
                            const NCollection_List<TopoDS_Shape> &arguments,
-                           const NCollection_List<TopoDS_Shape> &tools, char op) {
+                           const NCollection_List<TopoDS_Shape> &tools, char op,
+                           double wider = 1) {
   Pieces c;
   const auto start = std::chrono::steady_clock::now();
-  const double near = maker.FuzzyValue() + 1e-7;
+  const double near = wider * (maker.FuzzyValue() + 1e-7);
   Handle(IntTools_Context) ctx = new IntTools_Context;
   TopTools_IndexedMapOfShape result;
   TopExp::MapShapes(maker.Shape(), TopAbs_FACE, result);
@@ -187,12 +193,40 @@ inline Pieces check_pieces(BRepAlgoAPI_BooleanOperation &maker,
           ++c.wrong;
           c.kept_wrong += kept ? 1 : 0;
           c.wrong_loose += held.Contains(e.Current()) ? 0 : 1;
+          c.wrong_at.emplace_back(at, i);
         }
       }
     }
   }
   c.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return c;
+}
+
+// How far the point of each wrong piece (the first 20) is from the nearest face of another
+// solid: about the fuzzy value where the check cries wolf at a face that's nearly flush.
+inline std::vector<double> depths(const Pieces &c, const NCollection_List<TopoDS_Shape> &arguments,
+                                  const NCollection_List<TopoDS_Shape> &tools) {
+  std::vector<double> all;
+  for (size_t n = 0; n < c.wrong_at.size() && n < 20; ++n) {
+    BRepBuilderAPI_MakeVertex at(c.wrong_at[n].first);
+    double least = -1;
+    size_t j = 0;
+    for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+      for (const TopoDS_Shape &s : *list) {
+        if (j++ == c.wrong_at[n].second) {
+          continue;
+        }
+        for (TopExp_Explorer e(s, TopAbs_FACE); e.More(); e.Next()) {
+          const BRepExtrema_DistShapeShape to(at.Vertex(), e.Current());
+          if (to.IsDone() && (least < 0 || to.Value() < least)) {
+            least = to.Value();
+          }
+        }
+      }
+    }
+    all.push_back(least);
+  }
+  return all;
 }
 
 inline Pieces check_pieces(BRepAlgoAPI_BooleanOperation &maker, const TopoDS_Shape &a,
