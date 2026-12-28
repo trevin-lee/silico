@@ -37,6 +37,7 @@ use silico_protocol::{Geometry, Moved, PointOf, SolveStatus, Tag};
 use tempfile::TempDir;
 
 use crate::bracket::{H0000001, P0000001, S0000001, S0000002, S0000003};
+use crate::repeating::repeating;
 
 const HANG: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -790,7 +791,7 @@ fn a_drag_in_a_sketch_whose_solve_had_a_redundancy_already_ends_and_is_written()
     // drag's end is no worse (a problem the sketch had already isn't the edit's) and stands.
     let f = opened(&chain_held_twice());
     f.sketches.answer(|system| {
-        let mut solved = FakeSketches::as_sent(system);
+        let mut solved = repeating(system, 1);
         // The geometry sent alone, for its freedoms, has no constraint to flag.
         if system.constraints.iter().any(|c| c.tag() == Some(Tag(3))) {
             solved.redundant = vec![Tag(3)];
@@ -825,14 +826,15 @@ fn a_drag_whose_end_the_solve_finds_worse_is_refused_as_the_drags_the_document_a
     // cursor: its judgment is what refuses it.
     let f = opened(&chain(3, false));
     f.sketches.answer(|system| {
-        let mut solved = FakeSketches::as_sent(system);
         // p0000003 is the sketch's third geometry after the origin and the two axes (5).
         let p3 = system.point_values(PointOf::Point(Geometry(5))).unwrap();
         // (The geometry sent alone, for its freedoms, has no constraint to flag.)
         let sent = system.constraints.iter().any(|c| c.tag() == Some(Tag(1)));
-        if sent && system.values[p3.y.0 as usize] != 0.0 {
-            solved.redundant = vec![Tag(1)];
+        if !sent || system.values[p3.y.0 as usize] == 0.0 {
+            return Ok(repeating(system, 0));
         }
+        let mut solved = repeating(system, 1);
+        solved.redundant = vec![Tag(1)];
         Ok(solved)
     });
     let before = f.text();
@@ -843,10 +845,9 @@ fn a_drag_whose_end_the_solve_finds_worse_is_refused_as_the_drags_the_document_a
     assert_eq!(error.code(), ErrorCode::OverConstrained, "{error:?}");
     assert_eq!(error.feature(), Some("s0000001"));
     assert_eq!(error.elements(), ["k0000001"]);
-    assert!(
-        error.message().starts_with("after the drag, "),
-        "{}",
-        error.message()
+    assert_eq!(
+        error.message(),
+        "after the drag, 1 of the constraints' equations repeats what the others fix, where none did before it"
     );
     // Nothing changed: no new revision, the text and the file as they were, and the drag
     // over.

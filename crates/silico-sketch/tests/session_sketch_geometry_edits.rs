@@ -159,9 +159,10 @@ impl Fixture {
     }
 }
 
-/// Why an edit whose solve is worse than before is refused.
+/// Why an edit that leaves more repeating than before is refused.
 const REPEATS: &str = "an edit that writes geometry is refused where it leaves more of the constraints' equations repeating the others than before it, or its solve worse in kind (a conflict the sketch had already isn't the edit's); a point two tangencies or midpoints hold on one curve is counted once";
 
+/// Why an edit whose solve is worse in kind than before is refused.
 const WORSE: &str = "an edit that writes geometry is refused where the sketch's solve after it is worse than before it (a conflict the sketch had already isn't the edit's), as FreeCAD's Coincident command rolls one back";
 
 #[test]
@@ -211,11 +212,11 @@ fn a_split_of_the_over_defined_base_line_makes_both_lengths_distances_of_its_out
  {
     // Split, each length of the base line becomes a distance of its outer ends, under its
     // ID (§3's table): 60 and 61 between pa000001 and pa000002, which can't both hold, the
-    // same pair as before the split. The rank is the same, and nothing new is flagged, so the
-    // split is made (SD7, refined: a conflict the sketch had already isn't the edit's). The
-    // pair is matched by ID, which the retype keeps; FreeCAD's rollback matches flagged
-    // constraints by their content (`getConstraintDiagnosticIdentity`: type, geometry,
-    // positions, value), by which a length retyped to a distance would be a new one.
+    // same pair as before the split. The rank is the same, and as many equations repeat, so the
+    // split is made (SD7, refined: a conflict the sketch had already isn't the edit's).
+    // FreeCAD's rollback matches flagged constraints by their content
+    // (`getConstraintDiagnosticIdentity`: type, geometry, positions, value), by which a length
+    // retyped to a distance would be a new one.
     let f = bracket();
     f.ran("begin", r#"{"session": "s1"}"#);
     f.over_define();

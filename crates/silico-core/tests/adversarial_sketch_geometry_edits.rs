@@ -26,6 +26,7 @@ use silico_protocol::{SketchGeometry, SketchSystem, SolveStatus, Solved};
 use tempfile::TempDir;
 
 use crate::bracket::{F0000001, H0000001, H0000002, P0000001, S0000001, S0000002, S0000003};
+use crate::repeating::{first_tags, repeating};
 use crate::sessions::{HANG, answer};
 
 fn s1() -> SessionId {
@@ -743,13 +744,8 @@ fn a_split_and_a_merge_called_at_once_against_one_revision_are_one_edit_and_one_
 /// redundant by its diagnosis, as PlaneGCS diagnoses before it solves (FreeCAD's
 /// `SketchObject::solve` keeps `lastRedundant` whatever `solve()` then returns).
 fn failing_with_first_redundant(system: &SketchSystem) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
-    solved.redundant = system
-        .constraints
-        .iter()
-        .find_map(|c| c.tag())
-        .into_iter()
-        .collect();
+    let mut solved = repeating(system, 1);
+    solved.redundant = first_tags(system, 1);
     solved.status = SolveStatus::Failed;
     solved.algorithm = None;
     solved
@@ -757,13 +753,8 @@ fn failing_with_first_redundant(system: &SketchSystem) -> Solved {
 
 /// A solve that converges, with the first constraint sent flagged redundant.
 fn solving_with_first_redundant(system: &SketchSystem) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
-    solved.redundant = system
-        .constraints
-        .iter()
-        .find_map(|c| c.tag())
-        .into_iter()
-        .collect();
+    let mut solved = repeating(system, 1);
+    solved.redundant = first_tags(system, 1);
     solved
 }
 

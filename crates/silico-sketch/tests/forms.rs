@@ -534,8 +534,8 @@ fn scattered() -> Scattered {
     }
 }
 
-/// Which constraint it is. A new one is added here, or this doesn't compile; and to
-/// [`every_constraint`], or the test says which place has none.
+/// Which constraint it is, so the test can say one of [`every_constraint`]'s is missing. (A new
+/// one doesn't compile until it's given its place here and its equations in `rows`.)
 fn which(c: &SolverConstraint) -> usize {
     use SolverConstraint as S;
     match c {

@@ -1936,7 +1936,7 @@ pub enum Rule {
     MergeNamesTwice(String),
     /// A merge whose solve conflicts (#se-no-automatic-fix-up).
     MergeSolveConflicts,
-    /// A merge whose solve finds constraints redundant that the sketch's before didn't,
+    /// A merge that leaves more of the constraints' equations repeating than before it,
     /// which its command refuses (`silico_core::sketch_judge`, #se-no-automatic-fix-up,
     /// #se-merge-built).
     MergeSolveWorse,

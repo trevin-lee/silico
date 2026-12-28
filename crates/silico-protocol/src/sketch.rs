@@ -1766,7 +1766,26 @@ impl SolverConstraint {
             | SolverConstraint::TangentOn { .. }
             | SolverConstraint::SymmetricLine { .. }
             | SolverConstraint::SymmetricPoint { .. } => 2,
-            _ => 1,
+            SolverConstraint::Horizontal { .. }
+            | SolverConstraint::Vertical { .. }
+            | SolverConstraint::DistanceX { .. }
+            | SolverConstraint::DistanceY { .. }
+            | SolverConstraint::Distance { .. }
+            | SolverConstraint::PointOnLine { .. }
+            | SolverConstraint::Parallel { .. }
+            | SolverConstraint::Perpendicular { .. }
+            | SolverConstraint::Angle { .. }
+            | SolverConstraint::EqualLength { .. }
+            | SolverConstraint::Radius { .. }
+            | SolverConstraint::HorizontalPoints { .. }
+            | SolverConstraint::VerticalPoints { .. }
+            | SolverConstraint::PointLineDistance { .. }
+            | SolverConstraint::PointOnCircle { .. }
+            | SolverConstraint::EqualRadius { .. }
+            | SolverConstraint::TangentLine { .. }
+            | SolverConstraint::TangentCircles { .. }
+            | SolverConstraint::AngleViaPoint { .. }
+            | SolverConstraint::MidpointOnLine { .. } => 1,
         }
     }
 }

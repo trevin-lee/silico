@@ -1804,8 +1804,9 @@ fn unchecked(what: String) -> Error {
 
 impl Translation {
     /// How many of the equations the sketch's constraints state repeat what the others fix, by
-    /// `diagnosis`, an answer's of this: a count no ID and no order reaches, where which
-    /// constraint the solver flags follows both (docs/ports/sketch-edit.md, decision 10). It's
+    /// `diagnosis`, an answer's of this: a count that follows no pick of the solver's, where
+    /// which constraint it flags is one, by their order (docs/ports/sketch-edit.md, decision 10,
+    /// with the count's limit at the solver's threshold for a rank). It's
     /// the equations stated ([`SolverConstraint::rows`]) less the freedoms they take from the
     /// geometry: the solver's freedoms for the geometry alone ([`Diagnosis::untranslated`]:
     /// arcs' own rules can repeat each other, as a split circle's do, and nobody stated them)
@@ -1828,7 +1829,7 @@ impl Translation {
             return Ok(0);
         }
         let geometry = Diagnosis::untranslated(&self.sketch, solver)?;
-        // PlaneGCS counts below none where constraints are in conflict, with nothing free.
+        // PlaneGCS counts below none where nothing is free.
         let taken = i64::from(geometry.dofs.max(0)) - i64::from(diagnosis.dofs.max(0));
         let constraints = self.system.constraints.iter();
         let stated = constraints.filter(|c| c.tag().is_some()).map(|c| c.rows());

@@ -23,6 +23,8 @@ mod lateness;
 mod model;
 #[path = "common/outcomes.rs"]
 mod outcomes;
+#[path = "common/repeating.rs"]
+mod repeating;
 #[path = "common/share.rs"]
 mod share;
 #[path = "common/stand_in.rs"]

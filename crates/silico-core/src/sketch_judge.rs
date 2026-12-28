@@ -3,8 +3,9 @@
 //! edit's; sketch-edit decision 10), by one rule for split, trim, unjoin, merge, extend, and join:
 //! worse in kind, as FreeCAD main's Coincident command ranks a solve
 //! (`shouldRejectCoincidentSolve`, `cb2780e2fa`), or with more of its constraints' equations
-//! repeating the others. FreeCAD compares the constraints its solver flags, which follow the
-//! order they're in; the count follows no order and no ID (#843). The sketch-edit commands
+//! repeating the others. FreeCAD compares the constraints its solver flags, its pick among those
+//! that repeat, by the order they're in; the count follows no pick (#843; its limit, at the
+//! solver's threshold for a rank: docs/ports/sketch-edit.md, decision 10). The sketch-edit commands
 //! judge their edits by it
 //! (`command::session::sketch_edits`), and so does the sketch-edit oracle, which compares
 //! the edits with FreeCAD's.

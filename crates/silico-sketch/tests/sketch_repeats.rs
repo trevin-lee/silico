@@ -166,9 +166,13 @@ fn a_point_two_tangencies_or_midpoints_hold_on_one_curve_is_counted_once_and_an_
         point("q0000000", 15.0, 0.0),
         point("q0000001", 15.0, 10.0),
         point("p0000003", 25.0, 5.0),
+        point("p0000005", 20.0, 10.0),
+        point("p0000006", 20.0, 20.0),
     ];
     let lines = [
         line("a0000000", "p0000000", "p0000001"),
+        // Up from the circle's right side, (20, 10).
+        line("d0000000", "p0000005", "p0000006"),
         // p1 is its middle, from (5, 5) to (25, 5): b's own start is a's middle's place, free.
         line("b0000000", "p0000004", "p0000003"),
     ]
@@ -180,6 +184,7 @@ fn a_point_two_tangencies_or_midpoints_hold_on_one_curve_is_counted_once_and_an_
     let middle = r#""type": "midpoint", "point": "p0000001", "line": "b0000000""#;
     let arc_on_line = r#""type": "tangent_on", "a": "r0000000", "at": "p0000001", "b": "b0000000", "direction": "same""#;
     let on_line = r#""type": "on", "point": "p0000001", "curve": "b0000000""#;
+    let d_on = r#""type": "tangent_on", "a": "d0000000", "at": "p0000005", "b": "c0000000", "direction": "same""#;
     for (types, count) in [
         (vec![line_on], 0),
         (vec![line_on, arc_on], 0),
@@ -195,8 +200,15 @@ fn a_point_two_tangencies_or_midpoints_hold_on_one_curve_is_counted_once_and_an_
         (vec![middle, on_line], 1),
         (vec![middle, arc_on_line, on_line], 1),
         (vec![middle, middle], 1),
-        // On two curves, each its own: nothing said twice.
+        // Tangent there three times over: six equations state three, the place said twice
+        // more and a's direction again.
+        (vec![line_on, arc_on, line_on], 1),
+        // On two curves, each its own, or two points on one: nothing said twice, so an `on` is
+        // one repeat still.
         (vec![line_on, middle], 0),
+        (vec![line_on, middle, on], 1),
+        (vec![line_on, d_on], 0),
+        (vec![line_on, d_on, on], 1),
     ] {
         for turned in [false, true] {
             let drawn = sketch(
@@ -204,6 +216,74 @@ fn a_point_two_tangencies_or_midpoints_hold_on_one_curve_is_counted_once_and_an_
                 &lines,
                 &circle("c0000000", "q0000001", 5.0),
                 &arc("r0000000", "q0000000", "p0000002", "p0000001"),
+                &constraints(&types, turned),
+            );
+            assert_eq!(
+                counted(&drawn, &mut worker),
+                (Some(count), 0),
+                "{turned}: {types:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_touching_two_circles_at_an_arcs_end_repeats_twice_and_ending_there_once() {
+    // Circle c above line a and d below it, each touching it at s, (20, 0), where arc r starts,
+    // held on a and tangent on both circles. As drawn each edge tangency is a double root: s on
+    // the circle and on the line say where the line is, as the tangency does, so both repeat.
+    // Ending at s, a is tangent on both circles there as r is: eight equations, s on each circle
+    // said twice, and of the four directions, a's and r's along c and along d, any one follows
+    // from the other three.
+    let mut worker = SketchWorker::start_worker(Path::new(WORKER)).unwrap();
+    let points = [
+        point("p0000000", 0.0, 0.0),
+        point("p0000001", 40.0, 0.0),
+        point("p0000002", 20.0, 0.0),
+        point("p0000003", 17.0, -3.0),
+        point("q0000000", 20.0, 5.0),
+        point("q0000001", 20.0, -5.0),
+        point("q0000002", 20.0, -3.0),
+    ];
+    let circles = [
+        circle("c0000000", "q0000000", 5.0),
+        circle("d0000000", "q0000001", 5.0),
+    ]
+    .join(", ");
+    let tangent_on = |a: &str, b: &str, direction: &str| {
+        format!(
+            r#""type": "tangent_on", "a": "{a}", "at": "p0000002", "b": "{b}", "direction": "{direction}""#
+        )
+    };
+    let tangent = |circle: &str, side: &str| {
+        format!(r#""type": "tangent", "a": "{circle}", "b": "a0000000", "side": "{side}""#)
+    };
+    let arcs_own = [
+        tangent_on("r0000000", "c0000000", "opposite"),
+        tangent_on("r0000000", "d0000000", "same"),
+    ];
+    let on = r#""type": "on", "point": "p0000002", "curve": "a0000000""#.to_owned();
+    let past = [
+        on,
+        tangent("c0000000", "left"),
+        tangent("d0000000", "right"),
+    ];
+    let ending = [
+        tangent_on("a0000000", "c0000000", "same"),
+        tangent_on("a0000000", "d0000000", "opposite"),
+    ];
+    for (end, lines_own, count) in [("p0000001", &past[..], 2), ("p0000002", &ending[..], 1)] {
+        let types: Vec<&str> = arcs_own
+            .iter()
+            .chain(lines_own)
+            .map(String::as_str)
+            .collect();
+        for turned in [false, true] {
+            let drawn = sketch(
+                &points,
+                &line("a0000000", "p0000000", end),
+                &circles,
+                &arc("r0000000", "q0000002", "p0000002", "p0000003"),
                 &constraints(&types, turned),
             );
             assert_eq!(

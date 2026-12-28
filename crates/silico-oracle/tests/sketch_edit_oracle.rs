@@ -5446,8 +5446,8 @@ fn named_by_refusal(p: &Prepared, edited: &FreecadEdited) -> Vec<usize> {
 
 #[test]
 fn a_merge_its_command_judges_worse_agrees_with_freecads_rollback_as_a_conflict_too() {
-    // The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254: Silico's merge solve
-    // finds constraints redundant that the sketch's before didn't, so its command refuses it
+    // The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254: Silico's merge leaves
+    // more of the constraints' equations repeating than before it, so its command refuses it
     // (MergeSolveWorse); FreeCAD's calls the dependent constraints conflicting (-3: 169_486 in
     // 3 of 3 runs alone and its nights' sweeps) or redundant (-2: 84_479 and 90_254, 8 of 8
     // runs each), which its Coincident command rolls back. Both refuse the merge as worse:

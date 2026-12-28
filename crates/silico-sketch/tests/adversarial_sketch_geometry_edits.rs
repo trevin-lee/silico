@@ -337,10 +337,10 @@ fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_wor
     // docs/ports/sketch-edit.md, §3 and §4 (#593, #556): split at the contact, or trimmed back
     // to it from either side, the curve's piece ends at ps000001, which another constraint
     // holds on the tangent curve, so the edge tangency becomes that piece's tangent_on there.
-    // The edit's own solve judges it: it must find nothing wholly redundant or in conflict that
-    // the solve before didn't, and one constraint redundant in part, since the tangent_on and
-    // what holds the point both say it's on the curve; and the file must hold what the sketch
-    // solves to. By hand: the tangent curve runs along +x at the contact, and a piece that ends
+    // The edit's own solve judges it: it must leave no more repeating than the solve before,
+    // the point counted once on the curve, and flags one constraint redundant in part, since
+    // the tangent_on and what holds the point both say it's on the curve; and the file must
+    // hold what the sketch solves to. By hand: the tangent curve runs along +x at the contact, and a piece that ends
     // there leaves it back along -x (opposite), one that starts there along +x (same). As
     // drawn, and with the point 1e-9 mm along and 1e-10 mm off, a solve's rounding.
     let documents: [fn([f64; 2]) -> String; 2] = [tangent_line_and_an_arc_from_the_contact, |s| {
@@ -615,12 +615,12 @@ fn cuts_at_the_contact(at: [f64; 2]) -> [(&'static str, Value); 3] {
 
 #[test]
 fn a_cut_tangent_to_two_curves_at_once_is_made_where_the_drawing_repeats_a_tangency_already() {
-    // By hand, as drawn: the line is tangent to each circle and the arc's end is held on both,
-    // at the one place the line touches them, so each circle's tangency with the line is a
-    // double root and the solve before the cut flags one of the four tangencies. Cut there, the
-    // piece is tangent on both circles too, and any one of the four follows from the other
-    // three: still one. So the cut leaves nothing repeating that didn't, and is made, whichever
-    // way the IDs sort. (Refused under some ID orders until #843.)
+    // By hand, as drawn: the arc's end is held on the line and on both circles, at the one place
+    // the line touches them, so each circle's tangency with the line is a double root and
+    // follows from the end's place: two equations repeat. Cut there, the piece is tangent on
+    // both circles too, and any one of the four tangencies follows from the other three: one
+    // does (sketch_repeats.rs has both counts). So the cut is made, whichever way the IDs sort.
+    // (Refused under some ID orders until #843.)
     let drawn = tangent_line_and_an_arc_between_two_circles();
     for file in [drawn.clone(), renamed(&drawn, &TANGENCIES_TURNED)] {
         for (edit, place) in cuts_at_the_contact([20.0, 0.0]) {
@@ -636,17 +636,18 @@ fn a_cut_tangent_to_two_curves_at_once_is_made_where_the_drawing_repeats_a_tange
 }
 
 #[test]
-fn a_cut_tangent_to_two_curves_at_once_answers_alike_whichever_way_the_ids_sort() {
-    // The same sketch solved through a change of the circle's radius: the solve stops a hair
-    // off the contact, or nearer it, so its diagnosis finds the repeat the drawing had, or
-    // doesn't, and `check` says which. The split repeats a tangency: refused exactly where
-    // none repeats before it, in those words. A trim leaves no more repeating than there was,
-    // so it's made either way. Each the same whichever way the IDs sort. (Over radii of 2 to 40
-    // by halves, `check` says the same of the two orders but at 22.5 and 39, where a double
-    // root is at PlaneGCS's own threshold for a rank, and each edit then answers as `check`
-    // does of its file.)
+fn a_cut_tangent_to_two_curves_at_once_is_refused_exactly_where_check_shows_no_repeat_before_it() {
+    // The same sketch solved through a change of the circle's radius: the solve stops nearer the
+    // contact or a hair off it, so its diagnosis finds the repeats the drawing had, or none, and
+    // `check` says which. The cut ends at the arc's end either way (#844), where one of the four
+    // tangencies repeats wherever the points are. So it's made where `check` shows a repeat
+    // before it, and refused where it shows none, in those words, the same whichever way the IDs
+    // sort. At 22.5 and 39, two of the 77 radii from 2 to 40 by halves, the rank is at
+    // PlaneGCS's own threshold, and `check` itself follows the order: there each file is asked
+    // alone, for no more than that the edit says what `check` does of it.
     let mut repeating = BTreeSet::new();
-    for radius in [6.0, 14.0, 4.5, 20.0] {
+    let radii = [6.0, 14.0, 4.5, 20.0].map(|radius| (radius, true));
+    for (radius, settled) in radii.into_iter().chain([(22.5, false), (39.0, false)]) {
         let f = opened(&tangent_line_and_an_arc_between_two_circles());
         f.ran(
             "set_field",
@@ -665,24 +666,38 @@ fn a_cut_tangent_to_two_curves_at_once_answers_alike_whichever_way_the_ids_sort(
                 let case = format!("{radius}, {edit} {place}, {repeats} before");
                 let sketch = f.saved_sketch();
                 let done = f.call(edit, &edit_at(1, &place, &json!(null)));
-                if edit == "sketch_split" && repeats == 0 {
-                    assert_eq!(done["ok"], false, "{case}: {done}");
+                if done["ok"] == true {
+                    assert!(repeats == 1 || !settled, "{case}: {done}");
+                    assert_eq!(f.problems(), json!([]), "{case}");
+                    let after = f.warned("constraints_redundant").len();
+                    assert!(after <= repeats, "{case}: {after} after");
+                } else {
+                    assert_eq!(repeats, 0, "{case}: {done}");
+                    let error = &done["errors"][0];
+                    assert_eq!(error["code"], "over_constrained", "{case}: {done}");
+                    let name = edit.trim_start_matches("sketch_");
                     assert_eq!(
-                        done["errors"][0]["message"],
-                        "after the split, 1 of the constraints' equations repeats what the others fix, where none did before it",
+                        error["message"],
+                        format!(
+                            "after the {name}, 1 of the constraints' equations repeats what the others fix, where none did before it"
+                        ),
+                        "{case}: {done}"
+                    );
+                    let named = error["elements"].as_array().unwrap();
+                    let tangency =
+                        |id: &Value| TANGENCIES_TURNED.iter().any(|(a, b)| id == a || id == b);
+                    assert!(
+                        !named.is_empty() && named.iter().all(tangency),
                         "{case}: {done}"
                     );
                     assert_eq!(f.saved_sketch(), sketch, "{case}");
-                } else {
-                    assert_eq!(done["ok"], true, "{case}: {done}");
-                    assert_eq!(f.problems(), json!([]), "{case}");
-                    let after = f.warned("constraints_redundant").len();
-                    assert_eq!(after, repeats, "{case}");
                 }
                 before.push(repeats);
             }
-            assert_eq!(before[0], before[1], "{radius}: `check`, by ID order");
-            repeating.insert(before[0]);
+            if settled {
+                assert_eq!(before[0], before[1], "{radius}: `check`, by ID order");
+                repeating.insert(before[0]);
+            }
         }
     }
     assert_eq!(repeating, BTreeSet::from([0, 1]), "one kind of file alone");

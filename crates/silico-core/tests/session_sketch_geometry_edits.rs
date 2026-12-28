@@ -33,6 +33,7 @@ use silico_protocol::{SketchGeometry, SketchSystem, SolveStatus, Solved};
 use tempfile::TempDir;
 
 use crate::bracket::{F0000001, H0000001, H0000002, P0000001, S0000001, S0000002, S0000003};
+use crate::repeating::{first_tags, repeating};
 use crate::sessions::{HANG, answer};
 
 /// The committed example `name` (`sketch_split/request`), read and never written.
@@ -364,19 +365,6 @@ fn points_sent(system: &SketchSystem) -> usize {
         .count()
 }
 
-/// `system` solved as sent, `repeats` of its constraints' equations following from the others:
-/// its degrees of freedom are its unknowns less its equations but those, as PlaneGCS counts
-/// them. A sketch's geometry sent alone, as an edit's judgment asks for it, has no constraint to
-/// repeat.
-fn repeating(system: &SketchSystem, repeats: usize) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
-    let stated = first_tags(system, 1).len();
-    let equations: usize = system.constraints.iter().map(|c| c.rows()).sum();
-    let fixed = equations - repeats * stated;
-    solved.dofs = i32::try_from(system.unknowns.len()).unwrap() - i32::try_from(fixed).unwrap();
-    solved
-}
-
 /// A solve answered with the constraint first sent in conflict, as PlaneGCS answers one
 /// that can't hold: one of its equations repeats the others.
 fn conflicting(system: &SketchSystem) -> Solved {
@@ -387,7 +375,7 @@ fn conflicting(system: &SketchSystem) -> Solved {
 
 /// A solve no algorithm finished, as PlaneGCS answers one it can't meet.
 fn failing(system: &SketchSystem) -> Solved {
-    let mut solved = FakeSketches::as_sent(system);
+    let mut solved = repeating(system, 0);
     solved.status = SolveStatus::Failed;
     solved.algorithm = None;
     solved
@@ -1177,16 +1165,6 @@ fn answering_edits(f: &Fixture, edited: fn(&SketchSystem) -> Solved) {
     });
 }
 
-/// The first `n` constraints sent, by tag.
-fn first_tags(system: &SketchSystem, n: usize) -> Vec<silico_protocol::Tag> {
-    system
-        .constraints
-        .iter()
-        .filter_map(|c| c.tag())
-        .take(n)
-        .collect()
-}
-
 /// Every unknown at 0: every line of no length, a solve the file can't hold.
 fn collapsed(system: &SketchSystem) -> Solved {
     let mut solved = FakeSketches::as_sent(system);
@@ -1386,6 +1364,10 @@ fn a_conflict_that_leaves_no_freedom_ranks_worse_than_one_that_does() {
     );
     let envelope = judged(bound, free);
     assert_eq!(envelope["ok"], true, "{envelope}");
+    // No solution (4) is worse than over-constrained (3).
+    let envelope = judged(bound, failing);
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["errors"][0]["code"], "solve_failed", "{envelope}");
 }
 
 #[test]
@@ -1812,6 +1794,36 @@ fn a_merge_that_draws_another_constraint_into_the_conflict_is_refused() {
 }
 
 #[test]
+fn a_merge_that_moves_the_conflict_to_another_constraint_and_repeats_no_more_is_made() {
+    // In conflict before and after, one equation repeating in each, but the solver puts ka000001
+    // in conflict before it and ka000002 after: its pick, which isn't the edit's doing.
+    let envelope = merge_judged(conflicting, |s| {
+        let mut solved = repeating(s, 1);
+        solved.conflicting = first_tags(s, 2).into_iter().skip(1).collect();
+        solved
+    });
+    assert_eq!(envelope["ok"], true, "{envelope}");
+}
+
+#[test]
+fn a_merge_that_repeats_more_in_what_was_flagged_already_names_it_though_only_in_part() {
+    // One equation repeats before the merge and two after, and the solver flags ka000001 both
+    // times, in part. Nothing is newly flagged, so all it flags is named.
+    fn partly(system: &SketchSystem, repeats: usize) -> Solved {
+        let mut solved = repeating(system, repeats);
+        solved.partially_redundant = first_tags(system, 1);
+        solved
+    }
+    let envelope = merge_judged(|s| partly(s, 1), |s| partly(s, 2));
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(
+        envelope["errors"][0]["elements"],
+        json!(["ka000001"]),
+        "{envelope}"
+    );
+}
+
+#[test]
 fn a_merge_that_adds_a_redundancy_to_one_the_sketch_had_is_refused_naming_the_new_one() {
     let envelope = merge_judged(
         |s| {
@@ -1839,8 +1851,7 @@ fn a_merge_that_adds_a_redundancy_to_one_the_sketch_had_is_refused_naming_the_ne
 
 #[test]
 fn a_merge_whose_conflict_before_becomes_a_failed_solve_is_refused() {
-    // Over-constrained (3) before, no solution (4) after: worse, though nothing new is
-    // flagged.
+    // In conflict (2) before, no solution (4) after: worse, though no more repeats.
     let envelope = merge_judged(conflicting, failing);
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["errors"][0]["code"], "solve_failed", "{envelope}");
