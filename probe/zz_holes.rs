@@ -43,7 +43,7 @@ fn zz_many(seed: u8) {
         entry.0 += 1;
         entry.1.push((size, said));
         entry.1.sort();
-        entry.1.truncate(3);
+        entry.1.truncate(12);
     }
     println!("P seed {seed}: {tried} holes, {ported} with a port, {opened} opened by one, {} wrong", wrong.values().map(|w| w.0).sum::<usize>());
     for (kind, (count, said)) in wrong {
@@ -71,17 +71,17 @@ fn zz_new_8() {
 }
 #[test]
 fn zz_old_1() {
-    zz_many(1);
+    zz_many(9);
 }
 #[test]
 fn zz_old_2() {
-    zz_many(2);
+    zz_many(10);
 }
 #[test]
 fn zz_old_3() {
-    zz_many(3);
+    zz_many(11);
 }
 #[test]
 fn zz_old_4() {
-    zz_many(4);
+    zz_many(12);
 }
