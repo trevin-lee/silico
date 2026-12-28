@@ -55,8 +55,8 @@ else:
         for p in r["problems"]:
             said[(manifest[name]["family"], p["feature"], p["code"])].append((name, p["message"]))
     print(len(problems), "of", len(manifest), "documents checked,", sum(not v for v in problems.values()), "with no problem")
-    for k, all in sorted(said.items(), key=str):
-        print("  refused:", len(all), *k, "e.g.", *all[0])
+    for k, each in sorted(said.items(), key=str):
+        print("  refused:", len(each), *k, "e.g.", *each[0])
     unmade = collections.Counter()
     for name, m in manifest.items():
         if name not in problems:

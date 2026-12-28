@@ -1,5 +1,7 @@
 # Temporary: documents with faces meant to be flush but off by rounding, as Silico makes them.
 #   python3 -I flush.py DIR       writes DIR/NAME.silico and DIR/manifest.json
+#   python3 -I flush.py DIR ten   the ten typed ones that go wrong, and each with its numbers to
+#                                 a nanometre and, where a sketch has them, in full
 # A length is an expression, which its field rounds to a nanometre ("6"), or a number typed to
 # 4 or 3 decimals; a sketch's coordinate is a full double ("full") or rounded alike. The
 # manifest has each boolean a document makes, in order: its volume by hand, from the numbers as
@@ -492,34 +494,56 @@ def used(size, places):
     return places in ("full", "6") or size not in SMALL and (places == "4" or size >= 5)
 
 
-for i, size in enumerate(SIZES + SMALL):
-    for places in ("6", "4", "3"):
-        if not used(size, places):
-            continue
-        for what in SPLITS:
-            butt(size, places, what)
-            level(size, places, what)
-        for n, (op, _) in enumerate(OPS):
-            neighbour(size, places, ("same", "smaller")[(i + n) % 2], op)
-            row(size, places, (3, 7, 9, 11, 12)[(i + n) % 5], op)
-        for what in ("through", "joint", "sevenths"):
-            pocket(size, places, what)
-        long_side(size, places, False)
-        long_side(size, places, True)
-    for n, places in enumerate(("full", "6", "4", "3")):
-        if not used(size, places):
-            continue
-        for angle in ((22.5, 37), (30, 60), (37, 15), (52, 30))[(i + n) % 4]:
-            mirrored(size, places, angle)
-        tilted_pad(size, places, (22.5, 30, 37, 60)[(i + n) % 4], False)
-        tilted_pad(size, places, (22.5, 30, 37, 60)[(i + n) % 4], True)
-        for k, around in enumerate((7, 9, 11)):
-            sectors(size, places, around, 0.3 if (i + k + n) % 2 else 0)
-        shaft(size, places)
-        sleeve(size, places)
-        for op, _ in OPS:
-            pin(size, places, op, 0)
-        pin(size, places, OPS[(i + n) % 3][0], (7, 9, 11)[(i + n) % 3])
+
+
+# What goes wrong of what's typed to 3 or 4 decimals, first as typed.
+def ten():
+    for places in ("4", "6"):
+        level(40, places, "thirds")
+        level(40, places, "sevenths")
+        neighbour(40, places, "same", "k")
+        neighbour(40, places, "smaller", "c")
+        neighbour(40, places, "smaller", "f")
+    for places in ("4", "6", "full"):
+        mirrored(25.4, places, 37)
+        mirrored(5, places, 52)
+        sectors(5, places, 11, 0.3)
+        sectors(3.175, places, 9, 0.3)
+    for places in ("3", "6", "full"):
+        sectors(40, places, 11, 0)
+
+
+if sys.argv[2:] == ["ten"]:
+    ten()
+else:
+    for i, size in enumerate(SIZES + SMALL):
+        for places in ("6", "4", "3"):
+            if not used(size, places):
+                continue
+            for what in SPLITS:
+                butt(size, places, what)
+                level(size, places, what)
+            for n, (op, _) in enumerate(OPS):
+                neighbour(size, places, ("same", "smaller")[(i + n) % 2], op)
+                row(size, places, (3, 7, 9, 11, 12)[(i + n) % 5], op)
+            for what in ("through", "joint", "sevenths"):
+                pocket(size, places, what)
+            long_side(size, places, False)
+            long_side(size, places, True)
+        for n, places in enumerate(("full", "6", "4", "3")):
+            if not used(size, places):
+                continue
+            for angle in ((22.5, 37), (30, 60), (37, 15), (52, 30))[(i + n) % 4]:
+                mirrored(size, places, angle)
+            tilted_pad(size, places, (22.5, 30, 37, 60)[(i + n) % 4], False)
+            tilted_pad(size, places, (22.5, 30, 37, 60)[(i + n) % 4], True)
+            for k, around in enumerate((7, 9, 11)):
+                sectors(size, places, around, 0.3 if (i + k + n) % 2 else 0)
+            shaft(size, places)
+            sleeve(size, places)
+            for op, _ in OPS:
+                pin(size, places, op, 0)
+            pin(size, places, OPS[(i + n) % 3][0], (7, 9, 11)[(i + n) % 3])
 
 json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=0)
 # In no order of size or family, so a run cut short has some of each.

@@ -259,12 +259,15 @@ fn nearly_flush() {
                     let said = match boolean(op, &made.base, &made.tool) {
                         Ok(built) => {
                             let s = summarize(&built.shape).unwrap();
-                            format!("\"volume\": {}, \"ok\": {}", s.volume, s.valid)
+                            format!(
+                                "\"volume\": {}, \"ok\": {}, \"solids\": {}",
+                                s.volume, s.valid, built.history.result.solids
+                            )
                         }
                         Err(refused) => format!("\"refused\": \"{:?}\"", refused.kind()),
                     };
                     note(&format!(
-                        "{{\"part\": \"flush\", \"tool\": \"{family}\", \"does\": \"{op:?}\", \"scale\": {s}, \"gap\": {g:e}, \"want\": {want:e}, \"area\": {:e}, {said}}}",
+                        "{{\"part\": \"flush\", \"tool\": \"{family}\", \"does\": \"{op:?}\", \"scale\": {s}, \"gap\": {g:e}, \"want\": {want:e}, \"base\": {a:e}, \"tool_volume\": {b:e}, \"f\": {fuzzy:e}, \"area\": {:e}, {said}}}",
                         made.area
                     ));
                 }

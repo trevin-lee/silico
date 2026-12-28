@@ -1,5 +1,5 @@
 diff --git a/crates/silico-kernel/cpp/bridge.cpp b/crates/silico-kernel/cpp/bridge.cpp
-index 2fee1011..6cec4e77 100644
+index 2fee1011..ca524645 100644
 --- a/crates/silico-kernel/cpp/bridge.cpp
 +++ b/crates/silico-kernel/cpp/bridge.cpp
 @@ -2,6 +2,7 @@
@@ -49,7 +49,7 @@ index 2fee1011..6cec4e77 100644
    if (maker.HasErrors() || !maker.IsDone()) {
      std::ostringstream report;
      maker.DumpErrors(report);
-@@ -2008,6 +2025,123 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
+@@ -2008,6 +2025,132 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
  }
  } // namespace
  
@@ -127,16 +127,25 @@ index 2fee1011..6cec4e77 100644
 +      for (size_t n = 0; n < deep.size(); ++n) {
 +        o << (n > 0 ? "," : "") << deep[n];
 +      }
-+      double most[2] = {0, 0};
-+      for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
-+        for (const TopoDS_Shape &s : *list) {
-+          double &held = most[list == &tools ? 1 : 0];
-+          for (const TopAbs_ShapeEnum of : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
-+            held = std::max(held, BRep_Tool::MaxTolerance(s, of));
-+          }
++      double most[3] = {0, 0, 0};
++      const auto hold = [&most](const TopoDS_Shape &s, int side) {
++        for (const TopAbs_ShapeEnum of : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
++          most[side] = std::max(most[side], BRep_Tool::MaxTolerance(s, of));
 +        }
++      };
++      for (const TopoDS_Shape &s : arguments) {
++        hold(s, 0);
 +      }
-+      o << "],\"tol\":[" << most[0] << "," << most[1] << "]";
++      for (const TopoDS_Shape &s : tools) {
++        hold(s, 1);
++      }
++      hold(maker.Shape(), 2);
++      int solids = 0;
++      for (TopExp_Explorer e(maker.Shape(), TopAbs_SOLID); e.More(); e.Next()) {
++        ++solids;
++      }
++      o << "],\"tol\":[" << most[0] << "," << most[1] << "],\"tol_r\":" << most[2]
++        << ",\"solids\":" << solids;
 +    }
 +    if (c.wrong > 0 || more || std::getenv("SLANT_KEEP") != nullptr) {
 +      const std::string flag = std::to_string(getpid()) + "-" + std::to_string(made) + "-" + kind;
@@ -173,7 +182,7 @@ index 2fee1011..6cec4e77 100644
  std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &tool,
                                 rust::Vec<HistoryEntry> &history,
                                 rust::Vec<rust::String> &warnings,
-@@ -2033,6 +2167,7 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
+@@ -2033,6 +2176,7 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
      tools.Append(tool.shape);
    }
    run_boolean(*maker, arguments, tools, {&base.shape, &tool.shape}, warnings, skipped);
@@ -181,7 +190,7 @@ index 2fee1011..6cec4e77 100644
    const TopoDS_Shape result = maker->Shape();
    const ResultMaps maps(result);
    capture_history(*maker, 0, base.shape, maps, history);
-@@ -2164,6 +2299,7 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
+@@ -2164,6 +2308,7 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
      inputs.push_back(&copy);
    }
    run_boolean(*maker, arguments, tools, inputs, warnings, skipped);

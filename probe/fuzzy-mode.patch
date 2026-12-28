@@ -1,47 +1,46 @@
 diff --git a/crates/silico-kernel/cpp/boolean.h b/crates/silico-kernel/cpp/boolean.h
-index 5dedaa26..a7788ddf 100644
+index 5dedaa26..949408dd 100644
 --- a/crates/silico-kernel/cpp/boolean.h
 +++ b/crates/silico-kernel/cpp/boolean.h
-@@ -16,6 +16,7 @@
+@@ -15,7 +15,9 @@
+ #include <Precision.hxx>
  #include <TopoDS_Shape.hxx>
  
++#include <cfenv>
  #include <cmath>
 +#include <cstdio>
  
  namespace silico_boolean {
  
-@@ -39,7 +40,36 @@ inline void set_up(BRepAlgoAPI_BooleanOperation &maker,
+@@ -39,7 +41,33 @@ inline void set_up(BRepAlgoAPI_BooleanOperation &maker,
        BRepBndLib::Add(shape, box, false);
      }
    }
 -  maker.SetFuzzyValue(BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion());
 +  double fuzzy = BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion();
++  // Temporary: another value for every boolean, by /tmp/silico-fuzzy-mode's first letter (a
++  // worker has no environment of ours): 0 none, h half, 2 twice, b the same rule on the
++  // shapes' exact box, not one with their tolerances and surfaces' room in it.
 +  if (std::FILE *file = std::fopen("/tmp/silico-fuzzy-mode", "r")) {
 +    const int mode = std::fgetc(file);
 +    std::fclose(file);
 +    if (mode == '0') {
 +      fuzzy = 0.0;
-+    } else if (mode == 'd') {
-+      fuzzy /= 10.0;
-+    } else if (mode == 't') {
-+      // The box the arguments' box and the tools' share.
-+      double low[2][3], high[2][3], across = 0.0;
-+      int side = 0;
++    } else if (mode == 'h') {
++      fuzzy *= 0.5;
++    } else if (mode == '2') {
++      fuzzy *= 2.0;
++    } else if (mode == 'b') {
++      std::fenv_t before;
++      std::feholdexcept(&before);
++      Bnd_Box exact;
 +      for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
-+        Bnd_Box own;
 +        for (const TopoDS_Shape &shape : *list) {
-+          BRepBndLib::Add(shape, own, false);
++          BRepBndLib::AddOptimal(shape, exact, false, false);
 +        }
-+        own.Get(low[side][0], low[side][1], low[side][2], high[side][0], high[side][1],
-+                high[side][2]);
-+        ++side;
 +      }
-+      for (int k = 0; k < 3; ++k) {
-+        const double from = low[0][k] > low[1][k] ? low[0][k] : low[1][k];
-+        const double to = high[0][k] < high[1][k] ? high[0][k] : high[1][k];
-+        across += to > from ? (to - from) * (to - from) : 0.0;
-+      }
-+      fuzzy = BooleanFuzzy * std::sqrt(across) * Precision::Confusion();
++      fuzzy = BooleanFuzzy * std::sqrt(exact.SquareExtent()) * Precision::Confusion();
++      std::fesetenv(&before);
 +    }
 +  }
 +  maker.SetFuzzyValue(fuzzy);
