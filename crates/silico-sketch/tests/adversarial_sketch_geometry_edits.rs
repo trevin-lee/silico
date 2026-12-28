@@ -635,3 +635,44 @@ fn a_trim_back_to_a_contact_a_solve_left_the_end_beside_ends_at_the_end_from_eit
         }
     }
 }
+
+/// #844's sketch as the real worker solved it, from a drawing a little off: the line `na000001`
+/// from the origin to (80, 0); the construction circle `ca000001`, radius 2, tangent to it, its
+/// centre 26.003 mm along; and the arc `ma000001`, radius 3.295 mm, about (26.00299, 3.29496),
+/// from (28.57008, 1.22933) round to ps000001, on the line and tangent on the circle there. The
+/// solve left ps000001 1.40e-5 mm along from under the circle's centre, and the arc touches the
+/// line 2.31e-5 mm back from it, under its own.
+const AN_ARC_A_SOLVE_LEFT_LEANING: &str = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Leaning", "plane": "xy", "points": [{"id": "pa000001", "x": 4.83721436356091e-21, "y": 0, "construction": false}, {"id": "pa000002", "x": 80, "y": 0, "construction": false}, {"id": "pc000001", "x": 26.003, "y": 2, "construction": true}, {"id": "pm000001", "x": 26.002990928292583, "y": 3.294961447366903, "construction": false}, {"id": "pm000002", "x": 28.57008085652202, "y": 1.2293331555348046, "construction": false}, {"id": "ps000001", "x": 26.00301401077605, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 2, "construction": true}], "arcs": [{"id": "ma000001", "center": "pm000001", "start": "pm000002", "end": "ps000001", "construction": false}], "constraints": [{"id": "k1000001", "type": "horizontal", "line": "na000001"}, {"id": "k2000001", "type": "on", "point": "pa000001", "curve": "x_axis"}, {"id": "k3000001", "type": "radius", "curve": "ca000001", "value": 2, "driving": true}, {"id": "k4000001", "type": "distance_x", "a": "origin", "b": "pc000001", "value": 26.003, "driving": true}, {"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}, {"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}, {"id": "kt000001", "type": "tangent", "a": "ca000001", "b": "na000001", "side": "left"}]}"#;
+
+#[test]
+fn a_trim_by_an_arc_a_solve_left_leaning_over_its_held_end_adds_no_point_beside_it() {
+    // The line back to the arc's end from either side ends there; the arc, picked near its
+    // middle, 115.6 degrees round, goes whole, cut by nothing but at its own end.
+    for (curve, pick, end) in [
+        ("na000001", [50.0, 0.0], Some("to")),
+        ("na000001", [10.0, 0.0], Some("from")),
+        ("ma000001", [24.579_849, 6.266_735], None),
+    ] {
+        let f = opened(&document(&[AN_ARC_A_SOLVE_LEFT_LEANING]));
+        assert_eq!(f.problems(), json!([]));
+        let trimmed = f.ran(
+            "sketch_trim",
+            &json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": curve, "pick": pick, "ids": null}).to_string(),
+        );
+        assert_eq!(
+            trimmed["added"],
+            json!([]),
+            "{curve} at {pick:?}: {trimmed}"
+        );
+        assert_eq!(f.problems(), json!([]), "{curve} at {pick:?}");
+        let saved = f.saved_sketch();
+        match end {
+            Some(end) => assert_eq!(
+                member(&saved, "lines", curve)[end],
+                "ps000001",
+                "{pick:?}: {saved}"
+            ),
+            None => assert_eq!(saved["arcs"], json!([]), "{saved}"),
+        }
+    }
+}

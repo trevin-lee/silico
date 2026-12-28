@@ -1074,6 +1074,300 @@ fn rounds_drawn_on_one_circle_touch_at_no_one_place_so_the_cutters_ends_still_cu
     );
 }
 
+// ---- an end held on the other curve, drawn touching it beside their contact
+
+/// Line a from (−20, 0) to (20, 0), and arc m about `centre` from `start` to `end`,
+/// counter-clockwise, s one of its two ends, held on a by `hold`, if it is.
+fn arc_at_a_line(
+    centre: [f64; 2],
+    start: &str,
+    end: &str,
+    at: [[f64; 2]; 2],
+    hold: Option<&str>,
+) -> Document {
+    doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("m0000001", centre[0], centre[1]),
+            point(start, at[0][0], at[0][1]),
+            point(end, at[1][0], at[1][1]),
+        ],
+        &[line("a0000000", "p0000001", "p0000002")],
+        &[],
+        &[arc("m0000000", "m0000001", start, end)],
+        &hold.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+    )
+}
+
+/// The ends of `curve`, a line's or an arc's, and where each is; none if it's gone.
+fn ends_of(sketch: &Sketch, curve: &str) -> Vec<(String, [f64; 2])> {
+    let lines = sketch.lines.iter().map(|c| (&c.id, &c.from, &c.to));
+    let arcs = sketch.arcs.iter().map(|c| (&c.id, &c.start, &c.end));
+    let Some((_, first, second)) = lines.chain(arcs).find(|(c, ..)| **c == id(curve)) else {
+        return Vec::new();
+    };
+    [first, second]
+        .map(|end| {
+            let p = sketch.points.iter().find(|p| p.id == *end).unwrap();
+            (end.as_str().to_owned(), [p.x.mm(), p.y.mm()])
+        })
+        .to_vec()
+}
+
+/// `curve` of `before` trimmed at `pick`, what's left of it gated and nothing moved: its ends.
+#[track_caller]
+fn left_of(before: &Document, curve: &str, pick: [f64; 2]) -> Vec<(String, [f64; 2])> {
+    let done = with_ids(|ids| trim(sketch_of(before), &id(curve), pick, ids))
+        .unwrap_or_else(|e| panic!("{curve} at {pick:?}: {e:?}"));
+    gated(before, &done.edited.sketch);
+    nothing_moved(before, &done.edited.sketch);
+    ends_of(&done.edited.sketch, curve)
+}
+
+/// Fails unless `end` is a point the trim added, at `at` to a 1e-9 mm.
+#[track_caller]
+fn new_at(end: &(String, [f64; 2]), at: [f64; 2]) {
+    assert!(
+        !["s0000000", "p0000001", "p0000002"].contains(&end.0.as_str()),
+        "{end:?}"
+    );
+    assert!(
+        libm::hypot(end.1[0] - at[0], end.1[1] - at[1]) < 1e-9,
+        "{end:?} isn't {at:?}"
+    );
+}
+
+#[test]
+fn a_cutter_held_on_the_line_at_its_end_and_drawn_touching_it_cuts_at_that_end_alone() {
+    // m, about (−0.001, −9.99999995), radius √(0.001² + 9.99999995²) = 10, starts at s, the
+    // origin, and rises 5e-8 mm over the line to its top at (−0.001, 0), within the 1e-7 mm of
+    // a touch. Said to be on the line, s is where they touch, so a trim from either side ends
+    // at s. Unsaid, the touch at (−0.001, 0) and s are two cuts, 1e-3 mm apart.
+    let drawn = |hold: Option<&str>| {
+        let c = [-0.001, -9.999_999_95];
+        arc_at_a_line(
+            c,
+            "s0000000",
+            "m0000002",
+            [[0.0, 0.0], [-10.001, c[1]]],
+            hold,
+        )
+    };
+    for hold in [
+        on("k0000001", "s0000000", "a0000000"),
+        tangent_on("k0000001", "m0000000", "s0000000", "a0000000", "opposite"),
+        MIDPOINT.replace("y0000000", "a0000000"),
+    ] {
+        let before = drawn(Some(&hold));
+        assert_eq!(
+            left_of(&before, "a0000000", [-5.0, 0.0])[0].0,
+            "s0000000",
+            "{hold}"
+        );
+        assert_eq!(
+            left_of(&before, "a0000000", [5.0, 0.0])[1].0,
+            "s0000000",
+            "{hold}"
+        );
+    }
+    let before = drawn(None);
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [-0.001, 0.0]);
+    new_at(&left_of(&before, "a0000000", [5.0, 0.0])[1], [0.0, 0.0]);
+}
+
+#[test]
+fn a_cutter_that_crosses_the_line_again_past_its_held_end_cuts_there_too() {
+    // About (−0.002, −9.9999998), radius 10, m rises 2e-7 mm over the line, more than a touch,
+    // and comes down through it at (−0.004, 0): a crossing the drawing shows, and a cut.
+    let c = [-0.002, -9.999_999_8];
+    let hold = on("k0000001", "s0000000", "a0000000");
+    let at = [[0.0, 0.0], [-10.002, c[1]]];
+    let before = arc_at_a_line(c, "s0000000", "m0000002", at, Some(&hold));
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [-0.004, 0.0]);
+    assert_eq!(left_of(&before, "a0000000", [5.0, 0.0])[1].0, "s0000000");
+}
+
+#[test]
+fn a_cutters_end_said_to_be_on_the_line_and_drawn_off_it_leaves_the_touch_a_cut() {
+    // m, about (0, −10), radius 10, from (10, −10) over the origin, where it touches the line,
+    // to s at x = −0.003, so √(100 − 9e-6) − 10 = −4.5e-7 mm up: off the line as drawn.
+    let end = [-0.003, libm::sqrt(100.0 - 9e-6) - 10.0];
+    let hold = on("k0000001", "s0000000", "a0000000");
+    let at = [[10.0, -10.0], end];
+    let before = arc_at_a_line([0.0, -10.0], "m0000002", "s0000000", at, Some(&hold));
+    new_at(&left_of(&before, "a0000000", [-5.0, 0.0])[0], [0.0, 0.0]);
+    new_at(&left_of(&before, "a0000000", [5.0, 0.0])[1], [0.0, 0.0]);
+}
+
+/// #844's drawing: line a from (−20, 0) to (20, 0), touched at the origin by circle y about
+/// (0, 5), radius 5; and arc m, radius 8.25, ending at s, (`d`, 0), `tangent_on` y there: about
+/// the point 8.25 mm past s on the ray from (0, 5), so leaning by `d` / 5, from its right.
+/// `hold` holds s on a. m is over a from s to 2 · 8.25 · `d` / √(25 + `d`²) past it.
+fn leaning_arc(d: f64, hold: &str) -> Document {
+    let away = 8.25 / libm::hypot(d, 5.0);
+    let centre = [d + away * d, -5.0 * away];
+    doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 0.0, 5.0),
+            point("m0000001", centre[0], centre[1]),
+            point("m0000002", centre[0] + 8.25, centre[1]),
+            point("s0000000", d, 0.0),
+        ],
+        &[line("a0000000", "p0000001", "p0000002")],
+        &[circle("y0000000", "q0000000", 5.0)],
+        &[arc("m0000000", "m0000001", "m0000002", "s0000000")],
+        &[
+            hold.to_owned(),
+            tangent("k0000000", "y0000000", "a0000000", "left"),
+            tangent_on("k0000002", "m0000000", "s0000000", "y0000000", "same"),
+        ],
+    )
+}
+
+/// Each way #844's s can be held on the line: by an `on`, or at its middle.
+fn held_on_the_line() -> [String; 2] {
+    [
+        on("k0000001", "s0000000", "a0000000"),
+        MIDPOINT.replace("y0000000", "a0000000"),
+    ]
+}
+
+#[test]
+fn an_arc_ending_at_a_held_contact_and_leaning_over_the_line_cuts_it_at_that_end_alone() {
+    // The arc that ends at s is a cutter too, and drawn leaning it touches the line again,
+    // 8.25 · d / 5 past s: 4.95e-5 mm for d = 3e-5, 1.5e-10 mm deep, and ten times that, 1.5e-8
+    // deep, for 3e-4. The trim ends at s from both sides, as where s is drawn on the contact.
+    for hold in held_on_the_line() {
+        for d in [0.0, 3e-5, 3e-4] {
+            let before = leaning_arc(d, &hold);
+            let case = format!("{d}, {hold}");
+            assert_eq!(
+                left_of(&before, "a0000000", [-10.0, 0.0])[0].0,
+                "s0000000",
+                "{case}"
+            );
+            assert_eq!(
+                left_of(&before, "a0000000", [10.0, 0.0])[1].0,
+                "s0000000",
+                "{case}"
+            );
+        }
+        // Half a millimetre along, m is 0.041 mm over the line, which it crosses again
+        // 2 · 8.25 · 0.5 / √25.25 = 1.6418113638 mm past s: a cut the drawing shows.
+        let before = leaning_arc(0.5, &hold);
+        assert_eq!(
+            left_of(&before, "a0000000", [-10.0, 0.0])[0].0,
+            "s0000000",
+            "{hold}"
+        );
+        new_at(
+            &left_of(&before, "a0000000", [10.0, 0.0])[1],
+            [2.141_811_363_8, 0.0],
+        );
+    }
+}
+
+#[test]
+fn an_arc_ending_at_a_held_contact_and_leaning_over_the_line_is_trimmed_whole() {
+    // The same arc trimmed, picked an eighth of a turn from its start: the line and the circle
+    // meet it at its own end alone, so nothing cuts it, and it goes whole. From half a
+    // millimetre along, the line crosses it before its end, and the part past that is left.
+    let pick = |before: &Document| {
+        let centre = &sketch_of(before)
+            .points
+            .iter()
+            .find(|p| p.id == id("m0000001"))
+            .unwrap();
+        let along = 8.25 * libm::sqrt(0.5);
+        [centre.x.mm() + along, centre.y.mm() + along]
+    };
+    for hold in held_on_the_line() {
+        for d in [0.0, 3e-5, 3e-4] {
+            let before = leaning_arc(d, &hold);
+            assert_eq!(
+                left_of(&before, "m0000000", pick(&before)),
+                [],
+                "{d}, {hold}"
+            );
+        }
+        let before = leaning_arc(0.5, &hold);
+        let left = left_of(&before, "m0000000", pick(&before));
+        new_at(&left[0], [2.141_811_363_8, 0.0]);
+        assert_eq!(left[1].0, "s0000000", "{hold}");
+    }
+}
+
+#[test]
+fn a_line_that_ends_on_a_circle_it_touches_beside_that_end_is_trimmed_whole() {
+    // a from s, the origin, to (20, 0), and circle y about (0.0005, 5), radius
+    // √(0.0005² + 5²): through s, and 2.5e-8 mm under the line at (0.0005, 0), a touch. With s
+    // said to be on y, that's where they touch, so a trim of a takes it whole; unsaid, the 5e-4
+    // mm from s to the touch is left. And said, but drawn off y (about (0.002, 5), radius 5, 4e-7
+    // mm from s), the touch at (0.002, 0) is a cut.
+    let drawn = |x: f64, r: f64, holds: &[String]| {
+        doc(
+            &[
+                point("s0000000", 0.0, 0.0),
+                point("p0000002", 20.0, 0.0),
+                point("q0000000", x, 5.0),
+            ],
+            &[line("a0000000", "s0000000", "p0000002")],
+            &[circle("y0000000", "q0000000", r)],
+            &[],
+            holds,
+        )
+    };
+    let through = libm::hypot(0.0005, 5.0);
+    for hold in [
+        on("k0000001", "s0000000", "y0000000"),
+        tangent_on("k0000001", "a0000000", "s0000000", "y0000000", "same"),
+    ] {
+        let before = drawn(0.0005, through, std::slice::from_ref(&hold));
+        assert_eq!(left_of(&before, "a0000000", [10.0, 0.0]), [], "{hold}");
+        let left = left_of(&drawn(0.002, 5.0, &[hold]), "a0000000", [10.0, 0.0]);
+        assert_eq!(left[0].0, "s0000000");
+        new_at(&left[1], [0.002, 0.0]);
+    }
+    let left = left_of(&drawn(0.0005, through, &[]), "a0000000", [10.0, 0.0]);
+    assert_eq!(left[0].0, "s0000000");
+    new_at(&left[1], [0.0005, 0.0]);
+}
+
+#[test]
+fn a_circle_whose_cutters_both_touch_it_at_one_held_end_is_trimmed_whole() {
+    // Circle a about (0, 5), radius 5, touched by line y at the origin; and arc m, radius 3,
+    // about (d, −3), from s, (d, 0), tangent on y there, a quarter turn on. s is held on a. m
+    // touches a on the line of their centres, d · 3 / 8 from s: 1.125e-5 mm for d = 3e-5. All of
+    // it is one cut, at s, so the circle goes whole, as where s is drawn on the contact.
+    for d in [0.0, 3e-5, 3e-4] {
+        let before = doc(
+            &[
+                point("q0000001", -20.0, 0.0),
+                point("q0000002", 20.0, 0.0),
+                point("p0000000", 0.0, 5.0),
+                point("m0000001", d, -3.0),
+                point("m0000002", d - 3.0, -3.0),
+                point("s0000000", d, 0.0),
+            ],
+            &[line("y0000000", "q0000001", "q0000002")],
+            &[circle("a0000000", "p0000000", 5.0)],
+            &[arc("m0000000", "m0000001", "s0000000", "m0000002")],
+            &[
+                on("h0000000", "s0000000", "a0000000"),
+                tangent("k0000000", "a0000000", "y0000000", "left"),
+                held_by_m(),
+            ],
+        );
+        let done = trim_at(&before, [0.0, 10.0], &[]).unwrap();
+        gated(&before, &done.edited.sketch);
+        assert!(done.edited.sketch.circles.is_empty(), "{d}");
+        assert!(done.pieces.is_empty(), "{d}: {:?}", done.pieces);
+    }
+}
+
 // ---- the direction is the side's
 
 /// The line a from (−20, 0) to (20, 0), or the half a of the circle of radius 10 about
