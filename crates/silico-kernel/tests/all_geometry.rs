@@ -179,6 +179,8 @@ mod primitives;
 mod profile_faces;
 #[path = "revolution_measures.rs"]
 mod revolution_measures;
+#[path = "slanted_cut.rs"]
+mod slanted_cut;
 #[path = "step_export.rs"]
 mod step_export;
 #[path = "sweep.rs"]

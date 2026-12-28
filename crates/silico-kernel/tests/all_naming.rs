@@ -107,6 +107,8 @@ mod shell_documents;
 mod sketch_edit_references;
 #[path = "sketch_feature_names.rs"]
 mod sketch_feature_names;
+#[path = "slanted_cut_documents.rs"]
+mod slanted_cut_documents;
 #[path = "sweep_faces.rs"]
 mod sweep_faces;
 #[path = "topology.rs"]

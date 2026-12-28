@@ -1,0 +1,666 @@
+// Temporary, on a branch that's never merged: a tube cut by a slanted rod, at the fuzzy value
+// Silico gives every boolean and at others, each result measured against its volume by
+// integration and each piece of each face held against where the solids are.
+//
+//   slant tcl OUT            OCCT's own bugs/modalg_7/bug24905, by its script's steps: the
+//                            booleans, their fuzzy value swept, and what the intersection made
+//   slant cases FILE K N MODES   every Nth case from the Kth, a JSON line each
+//
+// A case is a tube along z from 0 to h (radii a < b), its seam `seam` degrees round from x,
+// and a rod of radius r and length L about the line through (0, off, at) leaning `lean`
+// degrees from z towards x, its seam `rodseam` degrees round from the lean's plane. Both are
+// prisms of circles, as Silico's pads and pockets make them.
+
+#include "silico-kernel/cpp/boolean.h"
+
+#include <BOPAlgo_BOP.hxx>
+#include <BOPAlgo_Builder.hxx>
+#include <BOPAlgo_PaveFiller.hxx>
+#include <BOPDS_Curve.hxx>
+#include <BOPDS_DS.hxx>
+#include <BOPDS_FaceInfo.hxx>
+#include <BOPDS_Interf.hxx>
+#include <BOPDS_PaveBlock.hxx>
+#include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_BooleanOperation.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepGProp.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepTools.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <GProp_GProps.hxx>
+#include <IntTools_Context.hxx>
+#include <IntTools_Curve.hxx>
+#include <Message_Alert.hxx>
+#include <Message_Report.hxx>
+#include <OSD.hxx>
+#include <Precision.hxx>
+#include <Standard_ErrorHandler.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Solid.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Trsf.hxx>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+double now() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// A hollow or full cylinder, in closed form: where a point is against it needs no OCCT.
+struct Round {
+  gp_Pnt origin;
+  gp_Dir axis;
+  double inner, outer, low, high;
+  // How far inside it a point is; below 0 outside.
+  double inside(const gp_Pnt &p) const {
+    const gp_Vec v(origin, p);
+    const double t = v.Dot(gp_Vec(axis));
+    const double rho = (v - gp_Vec(axis) * t).Magnitude();
+    double m = std::min(std::min(t - low, high - t), outer - rho);
+    return inner > 0 ? std::min(m, rho - inner) : m;
+  }
+  void turn(const gp_Trsf &t) {
+    origin.Transform(t);
+    axis.Transform(t);
+  }
+};
+
+TopoDS_Wire circle(const gp_Ax2 &frame, double radius) {
+  const TopoDS_Edge e = BRepBuilderAPI_MakeEdge(gp_Circ(frame, radius));
+  return BRepBuilderAPI_MakeWire(e).Wire();
+}
+
+// The ring or disc on `frame`, `from` along its normal, swept to `to`.
+TopoDS_Shape swept(const gp_Ax2 &frame, double inner, double outer, double from, double to) {
+  const gp_Vec n(frame.Direction());
+  const gp_Ax2 at = frame.Translated(n * from);
+  BRepBuilderAPI_MakeFace face(gp_Pln(gp_Ax3(at)), circle(at, outer));
+  if (inner > 0) {
+    face.Add(TopoDS::Wire(circle(at, inner).Reversed()));
+  }
+  return BRepPrimAPI_MakePrism(face.Face(), n * (to - from)).Shape();
+}
+
+struct Pair {
+  TopoDS_Shape shape[2];
+  Round round[2];
+};
+
+struct Case {
+  std::string tag;
+  double b, a, h, r, off, lean, at, L, seam, rodseam, overlap;
+};
+
+Pair make(const Case &c) {
+  const double rad = M_PI / 180;
+  Pair p;
+  gp_Ax2 tube(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+  tube.Rotate(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), c.seam * rad);
+  p.shape[0] = swept(tube, c.a, c.b, 0, c.h);
+  p.round[0] = {gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), c.a, c.b, 0, c.h};
+  const gp_Dir u(std::sin(c.lean * rad), 0, std::cos(c.lean * rad));
+  const gp_Dir x(std::cos(c.lean * rad), 0, -std::sin(c.lean * rad));
+  const gp_Pnt o(0, c.off, c.at);
+  gp_Ax2 rod(o, u, x);
+  rod.Rotate(gp_Ax1(o, u), c.rodseam * rad);
+  p.shape[1] = swept(rod, 0, c.r, -c.L / 2, c.L / 2);
+  p.round[1] = {o, u, 0, c.r, -c.L / 2, c.L / 2};
+  return p;
+}
+
+// bug24905.tcl's p1 and p2, by its steps.
+Pair tcl() {
+  const double rad = M_PI / 180;
+  Pair p;
+  // circle c1 0 0 0 0 -1 0 75: DRAW's circle takes the axes gp_Ax2 picks for the normal.
+  p.shape[0] = swept(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, -1, 0)), 65, 75, 0, -1000);
+  p.round[0] = {gp_Pnt(0, 0, 0), gp_Dir(0, -1, 0), 65, 75, -1000, 0};
+  p.shape[1] = swept(gp_Ax2(gp_Pnt(50, 500, -2000), gp_Dir(0, 0, 1)), 0, 50, 0, 4000);
+  p.round[1] = {gp_Pnt(50, 500, -2000), gp_Dir(0, 0, 1), 0, 50, 0, 4000};
+  auto turn = [&](int i, const gp_Ax1 &axis, double degrees) {
+    gp_Trsf t;
+    t.SetRotation(axis, degrees * rad);
+    p.shape[i] = BRepBuilderAPI_Transform(p.shape[i], t, Standard_False).Shape();
+    p.round[i].turn(t);
+  };
+  const gp_Ax1 z(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+  turn(0, z, 180);
+  turn(1, gp_Ax1(gp_Pnt(0, 500, 0), gp_Dir(1, 0, 0)), -77);
+  turn(1, z, 180);
+  return p;
+}
+
+double fuzzy_of(const Pair &p) {
+  Bnd_Box box;
+  BRepBndLib::Add(p.shape[0], box, false);
+  BRepBndLib::Add(p.shape[1], box, false);
+  return silico_boolean::BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion();
+}
+
+// 1e-6 of the diagonal of the box both parts' boxes share.
+double tight_of(const Pair &p) {
+  double l[2][3], h[2][3];
+  for (int i = 0; i < 2; ++i) {
+    Bnd_Box box;
+    BRepBndLib::Add(p.shape[i], box, false);
+    box.Get(l[i][0], l[i][1], l[i][2], h[i][0], h[i][1], h[i][2]);
+  }
+  double d = 0;
+  for (int k = 0; k < 3; ++k) {
+    const double w = std::max(0.0, std::min(h[0][k], h[1][k]) - std::max(l[0][k], l[1][k]));
+    d += w * w;
+  }
+  return silico_boolean::BooleanFuzzy * std::sqrt(d) * Precision::Confusion();
+}
+
+int count(const TopoDS_Shape &s, TopAbs_ShapeEnum t) {
+  TopTools_IndexedMapOfShape m;
+  if (!s.IsNull()) {
+    TopExp::MapShapes(s, t, m);
+  }
+  return m.Extent();
+}
+
+double volume_of(const TopoDS_Shape &s) {
+  GProp_GProps v;
+  BRepGProp::VolumeProperties(s, v, 1e-9);
+  return v.Mass();
+}
+
+double area_of(const TopoDS_Shape &s) {
+  GProp_GProps a;
+  BRepGProp::SurfaceProperties(s, a, 1e-9);
+  return a.Mass();
+}
+
+// Of the face's points on a grid of its parameters, how many are in the other solid and how
+// many out of it, those within `skin` of its surface left out.
+std::pair<int, int> where(const TopoDS_Face &f, const Round &other, int n, double skin) {
+  double u0, u1, v0, v1;
+  BRepTools::UVBounds(f, u0, u1, v0, v1);
+  const BRepAdaptor_Surface s(f);
+  const BRepTopAdaptor_FClass2d inside(f, 1e-9);
+  int in = 0, out = 0;
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      const gp_Pnt2d q(u0 + (u1 - u0) * (i + 0.5) / n, v0 + (v1 - v0) * (j + 0.5) / n);
+      if (inside.Perform(q) != TopAbs_IN) {
+        continue;
+      }
+      const double m = other.inside(s.Value(q.X(), q.Y()));
+      if (std::abs(m) <= skin) {
+        continue;
+      }
+      ++(m > 0 ? in : out);
+    }
+  }
+  return {in, out};
+}
+
+std::string warnings_of(const Handle(Message_Report) &report) {
+  std::string all;
+  for (const Handle(Message_Alert) &a : report->GetAlerts(Message_Warning)) {
+    all += (all.empty() ? "" : ",") + std::string(a->GetMessageKey());
+  }
+  return all;
+}
+
+// The checks a boolean could make of itself, on one result (`cut` or common) of A and B: a
+// point inside each piece of each face it split, held against the other solid. `points` of
+// one point a face; how many said the piece is on the wrong side, and how many couldn't tell.
+struct Checked {
+  int faces = 0, wrong = 0, unsure = 0;
+  double seconds = 0;
+};
+
+Checked point_check(BRepAlgoAPI_BooleanOperation &maker, const Pair &p, bool cut, double f) {
+  Checked c;
+  const double t = now();
+  Handle(IntTools_Context) ctx = new IntTools_Context;
+  TopTools_IndexedMapOfShape result;
+  TopExp::MapShapes(maker.Shape(), TopAbs_FACE, result);
+  for (int i = 0; i < 2; ++i) {
+    const TopoDS_Solid other =
+        TopoDS::Solid(TopExp_Explorer(p.shape[1 - i], TopAbs_SOLID).Current());
+    for (TopExp_Explorer e(p.shape[i], TopAbs_FACE); e.More(); e.Next()) {
+      for (const TopoDS_Shape &piece : maker.Modified(e.Current())) {
+        if (!result.Contains(piece)) {
+          continue;
+        }
+        ++c.faces;
+        gp_Pnt at;
+        gp_Pnt2d uv;
+        if (BOPTools_AlgoTools3D::PointInFace(TopoDS::Face(piece), at, uv, ctx) != 0) {
+          ++c.unsure;
+          continue;
+        }
+        BRepClass3d_SolidClassifier &k = ctx->SolidClassifier(other);
+        k.Perform(at, f + 1e-7);
+        const TopAbs_State want = cut && i == 0 ? TopAbs_OUT : TopAbs_IN;
+        if (k.State() == TopAbs_ON) {
+          ++c.unsure;
+        } else if (k.State() != want) {
+          ++c.wrong;
+        }
+      }
+    }
+  }
+  c.seconds = now() - t;
+  return c;
+}
+
+// How far the pieces of a solid's faces are, in area, from the faces they're pieces of: each
+// face's own difference, added up without its sign.
+double area_defect(const BOPAlgo_Builder &builder, const TopoDS_Shape &s) {
+  double d = 0;
+  for (TopExp_Explorer e(s, TopAbs_FACE); e.More(); e.Next()) {
+    const TopTools_ListOfShape *pieces = builder.Images().Seek(e.Current());
+    if (pieces == nullptr) {
+      continue;
+    }
+    double a = 0;
+    TopTools_MapOfShape seen;
+    for (const TopoDS_Shape &piece : *pieces) {
+      if (seen.Add(piece)) {
+        a += area_of(piece);
+      }
+    }
+    d += std::abs(a - area_of(e.Current()));
+  }
+  return d;
+}
+
+std::unique_ptr<BRepAlgoAPI_BooleanOperation> build(char op, const Pair &p, double f) {
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> m;
+  if (op == 'f') {
+    m = std::make_unique<BRepAlgoAPI_Fuse>();
+  } else if (op == 'k') {
+    m = std::make_unique<BRepAlgoAPI_Cut>();
+  } else {
+    m = std::make_unique<BRepAlgoAPI_Common>();
+  }
+  TopTools_ListOfShape a, t;
+  a.Append(p.shape[0]);
+  t.Append(p.shape[1]);
+  silico_boolean::set_up(*m, a, t);
+  if (f >= 0) {
+    m->SetFuzzyValue(f);
+  }
+  m->Build();
+  return m;
+}
+
+// `op`'s result as a JSON object's text, checked every way.
+std::string result_of(char op, const Pair &p, double f, double want, double base) {
+  std::ostringstream o;
+  o.precision(12);
+  try {
+    OCC_CATCH_SIGNALS
+    double t = now();
+    auto m = build(op, p, f);
+    const double took = now() - t;
+    if (m->HasErrors() || !m->IsDone()) {
+      std::ostringstream why;
+      m->DumpErrors(why);
+      std::string w = why.str();
+      std::replace(w.begin(), w.end(), '\n', ' ');
+      std::replace(w.begin(), w.end(), '"', '\'');
+      return "{\"error\":\"" + w + "\"}";
+    }
+    const TopoDS_Shape s = m->Shape();
+    t = now();
+    const double v = volume_of(s);
+    const double measured = now() - t;
+    t = now();
+    const bool valid = BRepCheck_Analyzer(s).IsValid();
+    const double checked = now() - t;
+    o << "{\"v\":" << v << ",\"off\":" << (v - want) << ",\"rel\":" << (v / want - 1)
+      << ",\"valid\":" << (valid ? "true" : "false") << ",\"solids\":" << count(s, TopAbs_SOLID)
+      << ",\"faces\":" << count(s, TopAbs_FACE) << ",\"edges\":" << count(s, TopAbs_EDGE)
+      << ",\"vertices\":" << count(s, TopAbs_VERTEX) << ",\"warn\":\""
+      << warnings_of(m->GetReport()) << "\",\"t\":" << took << ",\"t_measure\":" << measured
+      << ",\"t_check\":" << checked;
+    if (op != 'f') {
+      const Checked c = point_check(*m, p, op == 'k', std::max(f, 0.0));
+      o << ",\"points\":" << c.faces << ",\"points_wrong\":" << c.wrong
+        << ",\"points_unsure\":" << c.unsure << ",\"t_points\":" << c.seconds;
+    }
+    if (op == 'k') {
+      t = now();
+      const double da = area_defect(*m->Builder(), p.shape[0]);
+      const double db = area_defect(*m->Builder(), p.shape[1]);
+      o << ",\"area_a\":" << da << ",\"area_b\":" << db << ",\"t_area\":" << (now() - t);
+    }
+    (void)base;
+    o << "}";
+    return o.str();
+  } catch (const Standard_Failure &e) {
+    return std::string("{\"error\":\"") + e.DynamicType()->Name() + "\"}";
+  } catch (const std::exception &e) {
+    return std::string("{\"error\":\"std\"}");
+  }
+}
+
+const char *names[2] = {"tube", "rod"};
+
+std::string face_name(const Pair &p, const TopoDS_Shape &f) {
+  for (int i = 0; i < 2; ++i) {
+    int n = 0;
+    for (TopExp_Explorer e(p.shape[i], TopAbs_FACE); e.More(); e.Next(), ++n) {
+      if (e.Current().IsSame(f)) {
+        const BRepAdaptor_Surface s(TopoDS::Face(f));
+        std::ostringstream o;
+        o << names[i] << "." << n
+          << (s.GetType() == GeomAbs_Cylinder
+                  ? " wall r" + std::to_string(int(std::lround(s.Cylinder().Radius())))
+                  : std::string(" end"));
+        return o.str();
+      }
+    }
+  }
+  return "?";
+}
+
+std::string edge_name(const Pair &p, const TopoDS_Shape &x) {
+  for (int i = 0; i < 2; ++i) {
+    for (TopExp_Explorer f(p.shape[i], TopAbs_FACE); f.More(); f.Next()) {
+      for (TopExp_Explorer e(f.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+        if (e.Current().IsSame(x)) {
+          const TopoDS_Edge edge = TopoDS::Edge(x);
+          const bool seam = BRep_Tool::IsClosed(edge, TopoDS::Face(f.Current()));
+          return std::string(seam ? "seam of " : "edge of ") + face_name(p, f.Current());
+        }
+      }
+    }
+  }
+  return "?";
+}
+
+void point(const gp_Pnt &q) { std::printf("(%.5f, %.5f, %.5f)", q.X(), q.Y(), q.Z()); }
+
+void show_piece(const Pair &p, int side, const TopoDS_Face &piece, const char *indent) {
+  const auto [in, out] = where(piece, p.round[1 - side], 160, 0.05);
+  double u0, u1, v0, v1;
+  BRepTools::UVBounds(piece, u0, u1, v0, v1);
+  std::printf("%sarea %.3f, u %.6f..%.6f v %.4f..%.4f, wires %d, edges %d, grid points in the "
+              "other solid %d, out %d%s\n",
+              indent, area_of(piece), u0, u1, v0, v1, count(piece, TopAbs_WIRE),
+              count(piece, TopAbs_EDGE), in, out,
+              in > 0 && out > 0 ? "  <== ON BOTH SIDES" : "");
+}
+
+// Everything the intersection made, and which piece of which face is where.
+void dump(const Pair &p, double f) {
+  std::printf("\n=== the intersection at a fuzzy value of %g\n", f);
+  BOPAlgo_PaveFiller filler;
+  TopTools_ListOfShape all;
+  all.Append(p.shape[0]);
+  all.Append(p.shape[1]);
+  filler.SetArguments(all);
+  filler.SetFuzzyValue(f);
+  filler.SetNonDestructive(true);
+  filler.SetRunParallel(false);
+  filler.Perform();
+  std::printf("filler's warnings: %s\n", warnings_of(filler.GetReport()).c_str());
+  BOPDS_DS &ds = *filler.PDS();
+  auto vertex = [&](int i) {
+    const TopoDS_Vertex v = TopoDS::Vertex(ds.Shape(i));
+    std::printf("v%d ", i);
+    point(BRep_Tool::Pnt(v));
+    std::printf(" tol %.3g", BRep_Tool::Tolerance(v));
+  };
+  auto name = [&](int i) {
+    const TopoDS_Shape s = ds.Shape(i);
+    return s.ShapeType() == TopAbs_FACE   ? face_name(p, s)
+           : s.ShapeType() == TopAbs_EDGE ? edge_name(p, s)
+                                          : std::string("vertex");
+  };
+  std::printf("-- edge/edge\n");
+  for (int i = 0; i < ds.InterfEE().Length(); ++i) {
+    const BOPDS_InterfEE &x = ds.InterfEE()(i);
+    int a, b;
+    x.Indices(a, b);
+    std::printf("  %s x %s: ", name(a).c_str(), name(b).c_str());
+    x.HasIndexNew() ? vertex(x.IndexNew()) : void(std::printf("no vertex"));
+    std::printf("\n");
+  }
+  std::printf("-- edge/face\n");
+  for (int i = 0; i < ds.InterfEF().Length(); ++i) {
+    const BOPDS_InterfEF &x = ds.InterfEF()(i);
+    int a, b;
+    x.Indices(a, b);
+    std::printf("  %s x %s: ", name(a).c_str(), name(b).c_str());
+    x.HasIndexNew() ? vertex(x.IndexNew()) : void(std::printf("no vertex (an edge in the face)"));
+    std::printf("\n");
+  }
+  std::printf("-- vertex/face %d, vertex/edge %d, vertex/vertex %d\n", ds.InterfVF().Length(),
+              ds.InterfVE().Length(), ds.InterfVV().Length());
+  std::printf("-- face/face\n");
+  for (int i = 0; i < ds.InterfFF().Length(); ++i) {
+    BOPDS_InterfFF &x = ds.InterfFF()(i);
+    int a, b;
+    x.Indices(a, b);
+    const BOPDS_VectorOfCurve &curves = x.Curves();
+    if (curves.Length() == 0 && x.Points().Length() == 0) {
+      continue;
+    }
+    std::printf("  %s x %s: %d curves, %d points%s\n", name(a).c_str(), name(b).c_str(),
+                curves.Length(), x.Points().Length(), x.TangentFaces() ? ", tangent" : "");
+    for (int c = 0; c < curves.Length(); ++c) {
+      const BOPDS_Curve &curve = curves(c);
+      const IntTools_Curve &ic = curve.Curve();
+      double t0 = 0, t1 = 0;
+      gp_Pnt q0, q1;
+      if (!ic.Curve().IsNull() && ic.Bounds(t0, t1, q0, q1)) {
+        std::printf("    curve %d type %d tol %.3g tangential %.3g from ", c, int(ic.Type()),
+                    curve.Tolerance(), curve.TangentialTolerance());
+        point(q0);
+        std::printf(" to ");
+        point(q1);
+      } else {
+        std::printf("    curve %d type %d unbounded", c, int(ic.Type()));
+      }
+      std::printf(", %d blocks\n", curve.PaveBlocks().Extent());
+      for (const Handle(BOPDS_PaveBlock) &pb : curve.PaveBlocks()) {
+        int v1, v2, e = -1;
+        pb->Indices(v1, v2);
+        std::printf("      ");
+        vertex(v1);
+        std::printf(" -> ");
+        vertex(v2);
+        const bool made = pb->HasEdge(e);
+        const Handle(BOPDS_PaveBlock) real = ds.RealPaveBlock(pb);
+        int re = -1;
+        real->HasEdge(re);
+        if (made && e >= 0) {
+          const TopoDS_Edge edge = TopoDS::Edge(ds.Shape(e));
+          BRepAdaptor_Curve ac(edge);
+          std::printf(" edge %d (real %d) length %.4f tol %.3g mid ", e, re,
+                      GCPnts_AbscissaPoint::Length(ac), BRep_Tool::Tolerance(edge));
+          point(ac.Value((ac.FirstParameter() + ac.LastParameter()) / 2));
+        } else {
+          std::printf(" NO EDGE");
+        }
+        std::printf("\n");
+      }
+    }
+  }
+  std::printf("-- each face's section edges\n");
+  for (int i = 0; i < ds.NbSourceShapes(); ++i) {
+    if (ds.Shape(i).ShapeType() == TopAbs_FACE && ds.HasFaceInfo(i)) {
+      const BOPDS_FaceInfo &fi = ds.FaceInfo(i);
+      std::printf("  %s: section %d, in %d, on %d; vertices of sections %d, in %d\n",
+                  name(i).c_str(), fi.PaveBlocksSc().Extent(), fi.PaveBlocksIn().Extent(),
+                  fi.PaveBlocksOn().Extent(), fi.VerticesSc().Extent(), fi.VerticesIn().Extent());
+    }
+  }
+  for (const char op : {'c', 'k', 'f'}) {
+    auto m = build(op, p, f);
+    if (m->HasErrors()) {
+      std::printf("-- %c: errors\n", op);
+      continue;
+    }
+    if (op == 'c') {
+      std::printf("-- each face's pieces (one builder's images)\n");
+      for (int i = 0; i < 2; ++i) {
+        for (TopExp_Explorer e(p.shape[i], TopAbs_FACE); e.More(); e.Next()) {
+          const TopTools_ListOfShape *pieces = m->Builder()->Images().Seek(e.Current());
+          std::printf("  %s (area %.3f): %d pieces\n", face_name(p, e.Current()).c_str(),
+                      area_of(e.Current()), pieces ? pieces->Extent() : 0);
+          if (pieces) {
+            for (const TopoDS_Shape &piece : *pieces) {
+              show_piece(p, i, TopoDS::Face(piece), "    ");
+            }
+          }
+        }
+        for (TopExp_Explorer e(p.shape[i], TopAbs_SOLID); e.More(); e.Next()) {
+          const TopTools_ListOfShape *cells = m->Builder()->Images().Seek(e.Current());
+          std::printf("  %s's cells: %d\n", names[i], cells ? cells->Extent() : 0);
+          if (cells) {
+            for (const TopoDS_Shape &cell : *cells) {
+              std::printf("    a cell of %d faces, volume %.3f\n", count(cell, TopAbs_FACE),
+                          volume_of(cell));
+            }
+          }
+        }
+      }
+    }
+    std::printf("-- the %s: volume %.4f, warnings %s\n",
+                op == 'c' ? "common" : op == 'k' ? "cut" : "fuse", volume_of(m->Shape()),
+                warnings_of(m->GetReport()).c_str());
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(m->Shape(), TopAbs_FACE, faces);
+    for (int i = 0; i < 2; ++i) {
+      for (TopExp_Explorer e(p.shape[i], TopAbs_FACE); e.More(); e.Next()) {
+        for (const TopoDS_Shape &piece : m->Modified(e.Current())) {
+          if (faces.Contains(piece)) {
+            std::printf("  of %s: ", face_name(p, e.Current()).c_str());
+            show_piece(p, i, TopoDS::Face(piece), "");
+          }
+        }
+      }
+    }
+  }
+}
+
+int run_tcl() {
+  const double tube = M_PI * (75.0 * 75.0 - 65.0 * 65.0) * 1000.0;
+  const double rod = M_PI * 2500.0 * 4000.0;
+  const double common = 857818.1411213, cut = tube - common, fuse = tube + rod - common;
+  const Case drawn{"drawn", 75, 65, 1000, 50, 50, 13, 500, 4000, 0, 0, common};
+  for (int which = 0; which < 2; ++which) {
+    const Pair p = which == 0 ? tcl() : make(drawn);
+    std::printf("\n######## %s\n", which == 0 ? "bug24905 by its script" : "as Silico draws it");
+    std::printf("volumes %.6f %.6f\n", volume_of(p.shape[0]) - tube, volume_of(p.shape[1]) - rod);
+    const double f = fuzzy_of(p), tight = tight_of(p);
+    std::printf("Silico's fuzzy value %.6g, the shared box's %.6g\n", f, tight);
+    for (const double v : {-1.0, 0.0}) {
+      std::printf("P common f=%g %s\n", v, result_of('c', p, v, common, tube).c_str());
+      std::printf("P cut f=%g %s\n", v, result_of('k', p, v, cut, tube).c_str());
+      std::printf("P fuse f=%g %s\n", v, result_of('f', p, v, fuse, tube).c_str());
+    }
+    // The fuzzy value swept, eight a decade and a few round ones.
+    std::vector<double> sweep;
+    for (int k = -56; k <= -12; ++k) {
+      sweep.push_back(std::pow(10.0, k / 8.0));
+    }
+    sweep.push_back(tight);
+    sweep.push_back(f);
+    std::sort(sweep.begin(), sweep.end());
+    for (const double v : sweep) {
+      std::printf("S f=%.6g common %s\n", v, result_of('c', p, v, common, tube).c_str());
+    }
+    dump(p, 0.0);
+    dump(p, f);
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
+int run_cases(const char *file, int k, int n, const std::string &modes) {
+  std::ifstream in(file);
+  std::string line;
+  for (int i = 0; std::getline(in, line); ++i) {
+    if (i % n != k || line.empty()) {
+      continue;
+    }
+    std::istringstream row(line);
+    Case c;
+    row >> c.tag >> c.b >> c.a >> c.h >> c.r >> c.off >> c.lean >> c.at >> c.L >> c.seam >>
+        c.rodseam >> c.overlap;
+    const double tube = M_PI * (c.b * c.b - c.a * c.a) * c.h;
+    std::ostringstream o;
+    o << "{\"n\":" << i << ",\"tag\":\"" << c.tag << "\",\"case\":\"" << line.substr(c.tag.size() + 1)
+      << "\"";
+    std::replace(line.begin(), line.end(), '\t', ' ');
+    try {
+      OCC_CATCH_SIGNALS
+      const Pair p = make(c);
+      const double f = fuzzy_of(p), tight = tight_of(p);
+      o << ",\"f\":" << f << ",\"tight\":" << tight;
+      for (const char m : modes) {
+        const double v = m == '0' ? 0.0 : m == 's' ? f : m == 't' ? tight : m == 'd' ? f / 10 : 2 * f;
+        o << ",\"cut_" << m << "\":" << result_of('k', p, v, tube - c.overlap, tube);
+        o << ",\"common_" << m << "\":" << result_of('c', p, v, c.overlap, tube);
+      }
+    } catch (const Standard_Failure &e) {
+      o << ",\"error\":\"" << e.DynamicType()->Name() << "\"";
+    }
+    o << "}";
+    std::string text = o.str();
+    std::replace(text.begin(), text.end(), '\t', ' ');
+    std::cout << text << std::endl;
+  }
+  return 0;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  OSD::SetSignal(Standard_False);
+  const std::string mode = argc > 1 ? argv[1] : "";
+  if (mode == "tcl") {
+    return run_tcl();
+  }
+  if (mode == "cases" && argc == 6) {
+    return run_cases(argv[2], std::atoi(argv[3]), std::atoi(argv[4]), argv[5]);
+  }
+  std::cerr << "slant tcl | slant cases FILE K N MODES\n";
+  return 2;
+}

@@ -1,0 +1,97 @@
+# Temporary, on a branch that's never merged: whether a slanted hole through a tube comes out
+# wrong, where OCCT goes wrong, and what other fuzzy values would change.
+name: probe slant cut
+on:
+  push:
+    branches: [probe/slant-cut]
+permissions:
+  contents: read
+env:
+  NEXTEST_PROFILE: ci
+  CARGO_INCREMENTAL: "0"
+  PROPTEST_RNG_SEED: "20261021"
+jobs:
+  occt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate-lint
+      - name: Build
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          pixi run -- bash probe/build.sh "$RUNNER_TEMP/slant" 2>&1 | grep -a 'error\|warning: unused\|undefined' -A 6 | head -120 || true
+          ls -l "$RUNNER_TEMP/slant"
+      - name: The part itself
+        run: |
+          code=0
+          timeout 1200 "$RUNNER_TEMP/slant" tcl >"$RUNNER_TEMP/out/tcl.txt" 2>&1 || code=$?
+          cut -c1-420 "$RUNNER_TEMP/out/tcl.txt" | head -420
+          exit $code
+      - name: FreeCAD
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          env FREECAD_USER_HOME="$RUNNER_TEMP/home" HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C \
+            timeout 900 .pixi/envs/oracle/bin/freecadcmd probe/freecad_slant.py >"$RUNNER_TEMP/out/freecad.txt" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/out/freecad.txt" | cut -c1-500
+      - name: The cases
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          for k in 0 1 2 3; do
+            timeout 3900 "$RUNNER_TEMP/slant" cases probe/cases.tsv $k 4 s0t >"$RUNNER_TEMP/out/cases-$k.jsonl" 2>"$RUNNER_TEMP/out/cases-$k.err" &
+          done
+          wait || true
+          wc -l "$RUNNER_TEMP"/out/cases-*.jsonl
+          python3 -I probe/summary.py "$RUNNER_TEMP"/out/cases-*.jsonl >"$RUNNER_TEMP/out/summary.txt"
+          head -300 "$RUNNER_TEMP/out/summary.txt" | cut -c1-900
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: slant-occt
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+  silico:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate
+      - name: The tests as Silico is
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          pixi run -- cargo build -p silico-kernel -p silico-sketch --bins >"$RUNNER_TEMP/out/bins.txt" 2>&1 || tail -40 "$RUNNER_TEMP/out/bins.txt"
+          for t in all_geometry all_naming; do
+            pixi run -- cargo test -p silico-kernel --test $t slanted_cut -- --nocapture --test-threads 2 >"$RUNNER_TEMP/out/slanted-$t.txt" 2>&1 || true
+            grep -a '^error' -A 12 "$RUNNER_TEMP/out/slanted-$t.txt" | head -100 || true
+            grep -a '^P \|^test \|test result\|panicked' -A 1 "$RUNNER_TEMP/out/slanted-$t.txt" | cut -c1-900
+          done
+      - name: The kernel's tests at other fuzzy values
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          git apply probe/fuzzy-mode.patch
+          pixi run -- cargo build -p silico-kernel -p silico-sketch --bins >"$RUNNER_TEMP/out/bins2.txt" 2>&1 || tail -40 "$RUNNER_TEMP/out/bins2.txt"
+          for mode in 0 t d; do
+            printf %s $mode >/tmp/silico-fuzzy-mode
+            date
+            timeout 2400 pixi run -- cargo nextest run -p silico-kernel --no-fail-fast --status-level fail --final-status-level fail \
+              >"$RUNNER_TEMP/out/suite-$mode.txt" 2>&1 || true
+            echo "== mode $mode"
+            grep -a ' FAIL \| TIMEOUT \|Summary\|SIGABRT' "$RUNNER_TEMP/out/suite-$mode.txt" | sed 's/^ *//' | sed 's/\[ *[0-9.]*s\]//' | sort -u | head -120
+          done
+          rm -f /tmp/silico-fuzzy-mode
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: slant-silico
+          path: ${{ runner.temp }}/out
+          retention-days: 7
