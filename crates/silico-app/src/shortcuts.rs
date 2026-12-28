@@ -36,6 +36,7 @@
 //! commands), as the prototype's does.
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Ui};
+use silico_ui::navigation_bar::{self, Gesture};
 use silico_ui::words;
 
 use crate::icons::Icon;
@@ -229,6 +230,16 @@ const fn command(key: Key) -> Chord {
 
 const fn bare(key: Key) -> Chord {
     Chord::Key(KeyboardShortcut::new(Modifiers::NONE, key))
+}
+
+/// `gesture` as a chord.
+pub const fn pointer(gesture: Gesture) -> Chord {
+    let modifiers = if gesture.shift {
+        Modifiers::SHIFT
+    } else {
+        Modifiers::NONE
+    };
+    Chord::Pointer(modifiers, gesture.pointer)
 }
 
 const SHIFT_COMMAND: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
@@ -578,28 +589,28 @@ const LOOK_AT: Entry = entry(
 .with_icon(Icon::LookAt);
 const ORBIT: Entry = entry(
     Command::Orbit,
-    "Orbit",
+    navigation_bar::ORBIT.word,
     Group::View,
-    &[Chord::Pointer(Modifiers::SHIFT, "Middle-drag")],
+    &[pointer(navigation_bar::ORBIT.gesture)],
     None,
 )
-.with_icon(Icon::Orbit);
+.with_icon(navigation_bar::ORBIT.icon);
 const PAN: Entry = entry(
     Command::Pan,
-    "Pan",
+    navigation_bar::PAN.word,
     Group::View,
-    &[Chord::Pointer(Modifiers::NONE, "Middle-drag")],
+    &[pointer(navigation_bar::PAN.gesture)],
     None,
 )
-.with_icon(Icon::Pan);
+.with_icon(navigation_bar::PAN.icon);
 const ZOOM: Entry = entry(
     Command::Zoom,
     "Zoom to the pointer",
     Group::View,
-    &[Chord::Pointer(Modifiers::NONE, "Wheel")],
+    &[pointer(navigation_bar::ZOOM.gesture)],
     None,
 )
-.with_icon(Icon::Zoom);
+.with_icon(navigation_bar::ZOOM.icon);
 const CLEAR_SELECTION: Entry = entry(
     Command::ClearSelection,
     words::CLEAR_SELECTION,

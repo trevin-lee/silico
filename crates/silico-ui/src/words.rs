@@ -60,6 +60,19 @@ pub const ISOMETRIC: &str = "Isometric";
 pub const LOOK_AT: &str = "Look At";
 pub const LOOK_AT_DOES: &str = "Turns the view square to the selected face or the sketch";
 
+/// The navigation bar, and what its Look At's tooltip says under its name (app.js's
+/// `renderCanvasUI`).
+pub const NAVIGATION_BAR: &str = "Navigation bar";
+pub const LOOK_AT_ON_THE_BAR: &str = "Square to the selected face";
+
+/// Display settings: its button's tooltip's title (app.js's `displayMenu` button), and what a
+/// screen reader finds the button and its menu by; and, under its menu's first head (interact.js's
+/// `displayMenu`), the one visual style the renderer draws, the prototype's others left out until
+/// it draws them.
+pub const DISPLAY_SETTINGS: &str = "Display settings";
+pub const VISUAL_STYLE: &str = "Visual style";
+pub const SHADED_WITH_VISIBLE_EDGES: &str = "Shaded with visible edges";
+
 /// What Look At says with no flat face to look at: nothing selected, several things, one that
 /// isn't a face, or a face the core measured not planar. The prototype's words.
 pub const LOOK_AT_NO_FACE: &str = "Look At: select a flat face first.";
@@ -92,7 +105,8 @@ pub fn projection_words(projection: &silico_protocol::Projection) -> &'static st
 
 /// The ViewCube, its body's name, which a drag turns the view by, and its menu's: its ▾'s
 /// tooltip's title and what's under it (app.js's `cubeMenu` button), and what a screen reader
-/// finds the ▾ and the menu by; and the menu's heads (interact.js's `cubeMenu`).
+/// finds the ▾ and the menu by; and the menu's heads (interact.js's `cubeMenu`), *Camera* Display
+/// settings' too.
 pub const VIEW_CUBE: &str = "ViewCube";
 pub const ORBIT_THE_VIEW: &str = "Orbit the view";
 pub const CUBE_MENU: &str = "View cube options";

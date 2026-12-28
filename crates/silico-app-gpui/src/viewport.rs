@@ -4,7 +4,7 @@
 //! buffer on that device and resolved at once to the element's name, from the mesh read that
 //! drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their state's
 //! colour. The camera is the one both apps share ([`ViewCamera`]): placed by the document's first
-//! read, then moved by the person's drags and wheel ([`Viewport::navigate`], [`Viewport::zoom`])
+//! read, then moved by the person's drags and wheel ([`Viewport::dragged`], [`Viewport::zoom`])
 //! and by the views they ask for ([`Viewport::ask`]), which it eases to.
 //!
 //! A frame is drawn only when something it shows has changed (the camera, the size, the
@@ -30,6 +30,7 @@ use silico_core::naming::Name;
 use silico_core::views::{NamedView, joined};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh, Projection};
 use silico_render::render::{Lines, Look, Strips};
+use silico_ui::navigate::Navigation;
 use silico_ui::sketch::bounds::model_box;
 use silico_ui::transition::Motion;
 use silico_ui::view_camera::{ViewAsk, ViewCamera, extent, nothing_to_fit};
@@ -469,38 +470,42 @@ impl Viewport {
         }
     }
 
-    /// The camera `step` makes of the document's, taken if it makes a view of the frame's size
-    /// ([`Camera::check`]), at once, ending any transition under way where it had reached;
-    /// otherwise the view stays as it was. Whether it was taken: never before the document's
-    /// first read, which places the view.
-    pub fn navigate(&mut self, step: impl FnOnce(&Camera) -> Option<Camera>) -> bool {
-        if !self.looking.placed() {
-            return false;
-        }
-        let [width, height] = self.size;
-        let moved = step(self.looking.camera())
-            .filter(|moved| moved.check(width.max(1), height.max(1)).is_ok());
-        let drawn = self.drawn_boxes();
-        let taken = self.looking.moved(moved, &drawn);
-        if taken {
-            self.view_moved();
-        }
-        taken
+    /// The view moved by a drag of `by` points, rightward and down, in a pane `height` points
+    /// high, as `navigation` takes it ([`ViewCamera::dragged`]), at once, ending any transition
+    /// under way where it had reached; or, where it would make no view of the frame's size
+    /// ([`Camera::check`]), staying as it was. Whether it moved.
+    pub fn dragged(&mut self, navigation: Navigation, by: [f64; 2], height: f64) -> bool {
+        let [columns, rows] = self.size.map(|side| side.max(1));
+        self.controlled(|looking, drawn| {
+            let mut moved = looking.clone();
+            let taken = moved.dragged(navigation, by, height, drawn)
+                && moved.camera().check(columns, rows).is_ok();
+            if taken {
+                *looking = moved;
+            }
+            taken
+        })
     }
 
     /// Zooms by `scroll` points toward `cursor`, from the pane's centre, in a pane `height`
     /// points high, stopping at the least view the bodies allow ([`ViewCamera::zoom`]). Whether
     /// the view moved.
     pub fn zoom(&mut self, scroll: f64, cursor: [f64; 2], height: f64) -> bool {
-        if !self.looking.placed() {
-            return false;
-        }
+        self.controlled(|looking, drawn| looking.zoom(scroll, cursor, height, drawn))
+    }
+
+    /// The view moved as `control` moves it, given the boxes drawn. Whether it moved: never before
+    /// the document's first read, which places it.
+    fn controlled(
+        &mut self,
+        control: impl FnOnce(&mut ViewCamera, &[[[f64; 3]; 2]]) -> bool,
+    ) -> bool {
         let drawn = self.drawn_boxes();
-        let zoomed = self.looking.zoom(scroll, cursor, height, &drawn);
-        if zoomed {
+        let moved = self.looking.placed() && control(&mut self.looking, &drawn);
+        if moved {
             self.view_moved();
         }
-        zoomed
+        moved
     }
 
     /// `ask`ed of the view: given at the next [`turn`](Self::turn) once the document's first
@@ -1371,7 +1376,6 @@ mod tests {
     use silico_core::kernel::Op;
     use silico_core::naming::{Maker, PrimitiveKind};
     use silico_protocol::{Reply, ShapeSummary};
-    use silico_ui::navigate;
 
     const FACE: &str = "k7f2qx3m.box.Face1";
     const EDGE: &str = "k7f2qx3m.box.Edge1";
@@ -1737,7 +1741,7 @@ mod tests {
     }
 
     fn orbited(viewport: &mut Viewport) -> bool {
-        viewport.navigate(|camera| navigate::orbit(camera, 30.0, 10.0))
+        viewport.dragged(Navigation::Orbit, [30.0, 10.0], 100.0)
     }
 
     #[test]
@@ -1838,12 +1842,19 @@ mod tests {
         let half = 2100f64.sqrt() / 2.0;
         assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
         top_of_the_block(viewport.camera(), least(100.0, half));
-        // Nor does a drag's step take it under.
-        let closer = Camera {
-            projection: Projection::Orthographic { view_height: 1e-4 },
-            ..viewport.camera().cloned().unwrap()
+        // Nor does a drag take it under: moved 100 mm along x, where the block's far corner is
+        // (120, 10, 5) from where the view looks, and back, to zoom in to the first least again.
+        let moved_by = |viewport: &mut Viewport, mm: f64| {
+            let points = mm * 100.0 / height(viewport.camera().unwrap());
+            assert!(viewport.dragged(Navigation::Pan, [-points, 0.0], 100.0));
         };
-        assert!(viewport.navigate(|_| Some(closer)));
+        moved_by(&mut viewport, 100.0);
+        let camera = viewport.camera().unwrap();
+        assert!((camera.target[0] - 120.0).abs() < 1e-9, "{camera:?}");
+        let farther = least(100.0, 14_525f64.sqrt());
+        assert!((height(camera) - farther).abs() < 1e-9, "{camera:?}");
+        moved_by(&mut viewport, -100.0);
+        assert!(viewport.dragged(Navigation::Zoom, [0.0, -4000.0], 100.0));
         top_of_the_block(viewport.camera(), least(100.0, half));
         viewport.turn([200, 400], Motion::JUMP);
         top_of_the_block(viewport.camera(), least(400.0, half));
@@ -1852,6 +1863,37 @@ mod tests {
         viewport.model_changed();
         read_once(&mut viewport, &sessions, &session, [200, 400]);
         top_of_the_block(viewport.camera(), least(400.0, 144_525f64.sqrt()));
+    }
+
+    #[test]
+    fn a_drag_to_a_view_that_makes_no_frame_at_the_panes_size_leaves_it_as_it_was() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        viewport.project(true);
+        // Easing to another view as its pane is made 4096 pixels wide and 1 high, where a view 30
+        // degrees high can't be drawn to an eighth of a pixel: 1 + tan² 15° · (1 + 4096²) is 1.2
+        // million, past the 2²⁰ tan 15° = 281 thousand it may be.
+        viewport.ask(ViewAsk::Named(NamedView::Front));
+        let easing = Motion {
+            now: 0.0,
+            seconds: 0.2,
+        };
+        viewport.turn([200, 100], easing);
+        viewport.size = [4096, 1];
+        let before = viewport.camera().cloned();
+        for navigation in [Navigation::Orbit, Navigation::Pan, Navigation::Zoom] {
+            assert!(!viewport.dragged(navigation, [30.0, 10.0], 0.5));
+            assert_eq!(viewport.camera().cloned(), before, "{navigation:?}");
+            assert!(viewport.turning(), "{navigation:?}");
+        }
+        viewport.size = [200, 100];
+        for navigation in [Navigation::Orbit, Navigation::Pan, Navigation::Zoom] {
+            let before = viewport.camera().cloned();
+            assert!(viewport.dragged(navigation, [30.0, 10.0], 100.0));
+            assert_ne!(viewport.camera().cloned(), before, "{navigation:?}");
+            assert!(!viewport.turning(), "{navigation:?}");
+        }
     }
 
     #[test]

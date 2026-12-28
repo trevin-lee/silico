@@ -18,6 +18,15 @@ use silico_core::views::{self, NamedView};
 use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{Camera, Frame, Projection, least_view_height};
 
+/// What a drag in the viewport does (docs/ux/fusion.md, *Navigation defaults*), and the navigation
+/// bar's tool, which a primary drag is while it's chosen (*ViewCube and Navigation Bar*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Navigation {
+    Orbit,
+    Pan,
+    Zoom,
+}
+
 /// How far a drag of one point orbits, in degrees: half a turn across 360 points.
 pub const ORBIT_DEGREES_PER_POINT: f64 = 0.5;
 

@@ -3,8 +3,9 @@
 //! the egui app's `theme` turns into egui's colours and the GPUI app's into GPUI's, and which
 //! `silico-render`'s frames take as they are ([`rgb_of`] for those it takes without alpha).
 //! Rerun's greys, the surfaces, text, selection, and state colours the GPUI app draws so far,
-//! the axes, the sketch states' colours, the viewport's, and how long its view transitions
-//! take. The egui app's other tokens move here as the panes that use them are ported.
+//! the axes, the sketch states' colours, the viewport's, its overlays', the bar buttons', the key
+//! caps', and the tooltips', and how long its view transitions take. The egui app's other tokens
+//! move here as the panes that use them are ported.
 //!
 //! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
 //! `data/color_table.ron`, and `src/design_tokens.rs`), but for the few the prototype proposes
@@ -29,7 +30,7 @@
 
 use silico_core::sketch_states::SketchState;
 
-// ---- Colour forms ----
+// ---- Colour and shadow forms ----
 
 /// A colour as the renderer takes it: sRGB red, green, and blue, and alpha (not
 /// premultiplied).
@@ -46,6 +47,15 @@ pub const fn rgba8(rgb: u32) -> Rgba8 {
 pub const fn rgb_of(colour: Rgba8) -> [u8; 3] {
     let [r, g, b, _] = colour;
     [r, g, b]
+}
+
+/// A shadow a box casts, as CSS's `box-shadow` has it: how far right and down it falls, its blur's
+/// radius (twice its Gaussian's standard deviation), and its colour, in points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shadow {
+    pub offset: [i8; 2],
+    pub blur: u8,
+    pub colour: Rgba8,
 }
 
 // ---- Rerun's greys (`color_table.ron`'s Gray scale), which the tokens below name ----
@@ -227,7 +237,7 @@ pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
 /// whether the view moves at all (0: it jumps).
 pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
-// ---- The viewport's overlays: the ViewCube, the triad, and the view label ----
+// ---- The viewport's overlays: the ViewCube, the triad, the view label, and the navigation bar ----
 
 /// The ViewCube's side, and its margin from the canvas's top and right (the prototype's
 /// viewport.js:101, `CUBE` and `CUBE_M`).
@@ -305,6 +315,86 @@ pub const VIEW_LABEL_LINE_HEIGHT: f32 = 16.0;
 /// Its words: small text (`--fs-small`, 11) in Gray.500 (`--g500`).
 pub const VIEW_LABEL_SIZE: f32 = 11.0;
 pub const VIEW_LABEL_TEXT: Rgba8 = GRAY_500;
+
+/// The navigation bar's margin from the canvas's bottom, about its middle (styles.css's
+/// `.nav-bar`), and its frame: Gray.200 inside a 1 Gray.250 border, its corners
+/// [`NORMAL_CORNER_RADIUS`], 3 of padding inside that, 1 between its items, and its shadow
+/// (`0 4px 14px`, black at half).
+pub const NAVIGATION_BAR_MARGIN: f32 = 12.0;
+pub const NAVIGATION_BAR_BG: Rgba8 = FLOATING_BG;
+pub const NAVIGATION_BAR_BORDER: Rgba8 = PANEL_BORDER;
+pub const NAVIGATION_BAR_PADDING: f32 = 3.0;
+pub const NAVIGATION_BAR_GAP: f32 = 1.0;
+pub const NAVIGATION_BAR_SHADOW: Shadow = Shadow {
+    offset: [0, 4],
+    blur: 14,
+    colour: [0, 0, 0, 128],
+};
+/// A navigation bar button's height and least width (`.nav-bar .ab-btn`: 24 and 26), and its
+/// separator's height and its margin at each side (`.nav-bar .ab-sep`: 14 and 3), 1 wide in the
+/// border's colour.
+pub const NAVIGATION_BAR_BUTTON_HEIGHT: f32 = 24.0;
+pub const NAVIGATION_BAR_BUTTON_WIDTH: f32 = 26.0;
+pub const NAVIGATION_BAR_SEPARATOR_HEIGHT: f32 = 14.0;
+pub const NAVIGATION_BAR_SEPARATOR_MARGIN: f32 = 3.0;
+
+// ---- Corners ----
+
+/// Buttons' and frames' corners (`re_ui`'s `normal_corner_radius`, the prototype's `--r`).
+pub const NORMAL_CORNER_RADIUS: u8 = 6;
+/// Small controls' corners (`re_ui`'s `small_corner_radius`, the prototype's `--r-sm`).
+pub const SMALL_CORNER_RADIUS: u8 = 4;
+
+// ---- Bar buttons (`.ab-btn`): the app bar's, the ViewCube's, and the navigation bar's ----
+
+/// A bar button's padding at its sides, and the gap between its icons and its text; its corners
+/// are [`SMALL_CORNER_RADIUS`].
+pub const APP_BAR_BUTTON_PADDING: f32 = 5.0;
+pub const APP_BAR_BUTTON_GAP: f32 = 4.0;
+/// A bar button hovered (`.ab-btn:hover`, Gray.300), which outweighs one on, as Home is on the
+/// start page and a chosen tool is (`.ab-btn.on`, Gray.250); each draws its icon and text
+/// [`TEXT_STRONG`]. At rest it has no fill and is [`TEXT_DEFAULT`].
+pub const APP_BAR_BUTTON_HOVER_BG: Rgba8 = WIDGET_BG;
+pub const APP_BAR_BUTTON_ON_BG: Rgba8 = GRAY_250;
+
+// ---- Key caps (`.kbd`) ----
+
+/// A key cap's fill (Gray.250), its outline (Gray.350), and its text (Gray.800) and its size.
+pub const KEY_CAP_BG: Rgba8 = GRAY_250;
+pub const KEY_CAP_STROKE: Rgba8 = GRAY_350;
+pub const KEY_CAP_TEXT: Rgba8 = GRAY_800;
+pub const KEY_CAP_TEXT_SIZE: f32 = 10.5;
+/// A key cap's height and least width, its padding at each side of its text, and its border's
+/// width at its top and sides, inside its width and height as `.kbd`'s `border-box` has them.
+pub const KEY_CAP_HEIGHT: f32 = 16.0;
+pub const KEY_CAP_MIN_WIDTH: f32 = 16.0;
+pub const KEY_CAP_PADDING: f32 = 4.0;
+pub const KEY_CAP_BORDER: f32 = 1.0;
+/// A key cap's border at its bottom (`.kbd { border-bottom-width: 2px }`), in every key cap, a
+/// button's (`.btn .kbd`) too.
+pub const KEY_CAP_BORDER_BOTTOM: f32 = 2.0;
+/// A key cap's line (`.kbd { line-height: 16px }`), from under its top border: its words sit in
+/// its middle, a top border's width below the cap's.
+pub const KEY_CAP_LINE_HEIGHT: f32 = 16.0;
+/// A key cap's corners, and the space between two caps of one shortcut (`.keys`).
+pub const KEY_CAP_CORNER_RADIUS: u8 = 3;
+pub const KEY_CAP_GAP: f32 = 2.0;
+
+// ---- Tooltips (`.tooltip`) ----
+
+/// A tooltip's padding inside its 1 border, at its sides and over and under (`6px 8px`), its
+/// corners, and its shadow (`0 6px 18px`, black at 60%).
+pub const TOOLTIP_PADDING: [i8; 2] = [8, 6];
+pub const TOOLTIP_CORNER_RADIUS: u8 = SMALL_CORNER_RADIUS;
+pub const TOOLTIP_SHADOW: Shadow = Shadow {
+    offset: [0, 6],
+    blur: 18,
+    colour: [0, 0, 0, 153],
+};
+/// The gap between a tooltip's title and its key caps, at least (`.tt-title`), and between its
+/// title and its description (`.tt-desc`).
+pub const TOOLTIP_TITLE_GAP: f32 = 8.0;
+pub const TOOLTIP_DESCRIPTION_GAP: f32 = 2.0;
 
 #[cfg(test)]
 mod tests {

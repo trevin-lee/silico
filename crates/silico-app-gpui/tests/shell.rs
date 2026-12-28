@@ -26,6 +26,7 @@ use silico_core::kernel::{Clients, Op};
 use silico_core::views::NamedView;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Camera, Projection, Reply, Surface};
+use silico_ui::navigate::Navigation;
 use silico_ui::pane_widths::{KeptLayout, Widths};
 use tracing_subscriber::layer::{Layer, SubscriberExt as _};
 
@@ -809,10 +810,7 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             let moved = vcx.update(|_, cx| {
                 shell.update(cx, |s, _| {
                     let viewport = s.viewport_mut();
-                    assert!(
-                        viewport
-                            .navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) })
-                    );
+                    assert!(viewport.dragged(Navigation::Orbit, [30.0, 10.0], 540.0));
                     viewport.camera().cloned()
                 })
             });

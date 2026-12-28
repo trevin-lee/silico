@@ -40,7 +40,7 @@ use gpui::{
 use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_ui::navigate;
+use silico_ui::navigate::Navigation;
 use silico_ui::pane_widths::{Kept, KeptLayout};
 use silico_ui::transition::Motion;
 use silico_ui::view_camera::ViewAsk;
@@ -599,9 +599,6 @@ impl<P: Clients + 'static> Shell<P> {
         let Some(drag) = self.drag else {
             return;
         };
-        let height = self
-            .viewport_at
-            .map_or(0.0, |b| f64::from(f32::from(b.size.height)));
         self.drag = Some(match drag {
             Drag::Press { at: from } => {
                 if past_slop(from, at) {
@@ -614,32 +611,28 @@ impl<P: Clients + 'static> Shell<P> {
             Drag::Cube { from } if !past_slop(from, at) => drag,
             Drag::Cube { from } => {
                 self.cube_turned = true;
-                self.orbit(from, at)
+                self.navigated(Navigation::Orbit, from, at);
+                Drag::Orbit { last: at }
             }
-            Drag::Orbit { last } => self.orbit(last, at),
+            Drag::Orbit { last } => {
+                self.navigated(Navigation::Orbit, last, at);
+                Drag::Orbit { last: at }
+            }
             Drag::Pan { from, last } => {
-                let d = at - last;
-                self.viewport.navigate(|camera| {
-                    navigate::pan(
-                        camera,
-                        f64::from(f32::from(d.x)),
-                        f64::from(f32::from(d.y)),
-                        height,
-                    )
-                });
+                self.navigated(Navigation::Pan, last, at);
                 Drag::Pan { from, last: at }
             }
         });
         cx.notify();
     }
 
-    /// The view orbited by the pointer's move from `last` to `at`: the drag, gone on.
-    fn orbit(&mut self, last: Point<Pixels>, at: Point<Pixels>) -> Drag {
-        let d = at - last;
-        self.viewport.navigate(|camera| {
-            navigate::orbit(camera, f64::from(f32::from(d.x)), f64::from(f32::from(d.y)))
-        });
-        Drag::Orbit { last: at }
+    /// The view moved by a drag from `last` to `at`, as `navigation` takes it.
+    fn navigated(&mut self, navigation: Navigation, last: Point<Pixels>, at: Point<Pixels>) {
+        if let Some(bounds) = self.viewport_at {
+            let by = (at - last).map(|points| f64::from(f32::from(points)));
+            let height = f64::from(f32::from(bounds.size.height));
+            self.viewport.dragged(navigation, [by.x, by.y], height);
+        }
     }
 
     /// A button released anywhere in the window: a press that didn't move a click, its

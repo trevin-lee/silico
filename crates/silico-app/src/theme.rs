@@ -85,6 +85,16 @@ const fn rgba8_of(color: Color32, alpha: u8) -> Rgba8 {
     [color.r(), color.g(), color.b(), alpha]
 }
 
+/// `shadow` as egui's.
+const fn shadow_of(shadow: ui::Shadow) -> Shadow {
+    Shadow {
+        offset: shadow.offset,
+        blur: shadow.blur,
+        spread: 0,
+        color: color32(shadow.colour),
+    }
+}
+
 // ---- Rerun's greys (`color_table.ron`'s Gray scale), which the tokens below name ----
 
 /// Gray.0.
@@ -642,17 +652,10 @@ pub const FIELD_HEIGHT: f32 = 22.0;
 pub const TIMELINE_RENAME_WIDTH: f32 = 180.0;
 pub const TIMELINE_RENAME_GAP: f32 = 4.0;
 
-/// A key cap's height.
-pub const KEY_CAP_HEIGHT: f32 = 16.0;
-
 /// Windows' corners (`window_corner_radius`).
 pub const WINDOW_CORNER_RADIUS: u8 = 6;
 
-/// Buttons' and frames' corners (`normal_corner_radius`).
-pub const NORMAL_CORNER_RADIUS: u8 = 6;
-
-/// Small controls' corners (`small_corner_radius`).
-pub const SMALL_CORNER_RADIUS: u8 = 4;
+pub use silico_ui::theme::{NORMAL_CORNER_RADIUS, SMALL_CORNER_RADIUS};
 
 /// A menu's padding (the prototype's `.menu`; `re_ui`'s is the view's 12).
 pub const MENU_PADDING: i8 = 4;
@@ -725,19 +728,13 @@ pub const SELECT_OTHER_OFFSET: [f32; 2] = [28.0, -18.0];
 /// a few).
 pub const SELECT_OTHER_ROWS: usize = 16;
 
-/// A tooltip's padding: 6 over and under, 8 at the sides (the prototype's `.tooltip`). egui
-/// draws its own tooltips in a menu's frame ([`MENU_PADDING`], [`NORMAL_CORNER_RADIUS`],
-/// [`POPUP_SHADOW`]); these are for where the app draws one.
-pub const TOOLTIP_PADDING: Margin = Margin::symmetric(8, 6);
-/// A tooltip's corners (`.tooltip`).
-pub const TOOLTIP_CORNER_RADIUS: u8 = SMALL_CORNER_RADIUS;
-/// A tooltip's shadow (`.tooltip`: `0 6px 18px`, black at 60%).
-pub const TOOLTIP_SHADOW: Shadow = Shadow {
-    offset: [0, 6],
-    blur: 18,
-    spread: 0,
-    color: with_alpha(GRAY_0, 153),
-};
+// A tooltip's look (`silico_ui::theme`'s), in egui's terms. egui draws its own tooltips in a
+// menu's frame ([`MENU_PADDING`], [`NORMAL_CORNER_RADIUS`], [`POPUP_SHADOW`]); its padding,
+// corners, and shadow here are for where the app draws one.
+pub use silico_ui::theme::{TOOLTIP_CORNER_RADIUS, TOOLTIP_DESCRIPTION_GAP, TOOLTIP_TITLE_GAP};
+pub const TOOLTIP_PADDING: Margin =
+    Margin::symmetric(ui::TOOLTIP_PADDING[0], ui::TOOLTIP_PADDING[1]);
+pub const TOOLTIP_SHADOW: Shadow = shadow_of(ui::TOOLTIP_SHADOW);
 
 // The ViewCube, the triad, and the view label (`silico_ui::theme`'s), in egui's terms.
 pub use silico_ui::theme::{
@@ -805,35 +802,22 @@ pub const ARROW_HIT_SHAFT: f32 = 6.0;
 /// so it's drawn as the distance arrow is, shorter, with no dot and no label.
 pub const FLIP_ARROW_LENGTH: f32 = 28.0;
 
-/// The navigation bar's width and height, and its margin from the canvas's bottom (the
-/// prototype's `.nav-bar`, 12 from the bottom). Its height is a 24 high button, 3 of padding,
-/// and a 1 border, each above and below; its width, its seven buttons as app.js's
-/// `renderCanvasUI` lays them out (five of 26, the display menu's 42, and the grid's 26),
-/// its separator (7), the 1 between each, and the same padding and border at each side.
+/// The navigation bar's width and height (the prototype's `.nav-bar`). Its height is a 24 high
+/// button, 3 of padding, and a 1 border, each above and below; its width, its seven buttons as
+/// app.js's `renderCanvasUI` lays them out (five of 26, the display menu's 42, and the grid's
+/// 26), its separator (7), the 1 between each, and the same padding and border at each side.
 pub const NAVIGATION_BAR_WIDTH: f32 = 220.0;
 pub const NAVIGATION_BAR_HEIGHT: f32 = 32.0;
-pub const NAVIGATION_BAR_MARGIN: f32 = 12.0;
 
-/// The navigation bar's frame (`.nav-bar`): Gray.200 inside a 1 Gray.250 border, `--r`'s
-/// corners, 3 of padding inside the border, 1 between its items, and its shadow (`0 4px
-/// 14px`, black at half).
-pub const NAVIGATION_BAR_BG: Color32 = FLOATING_BG;
-pub const NAVIGATION_BAR_BORDER: Color32 = PANEL_BORDER;
-pub const NAVIGATION_BAR_PADDING: f32 = 3.0;
-pub const NAVIGATION_BAR_GAP: f32 = 1.0;
-pub const NAVIGATION_BAR_SHADOW: Shadow = Shadow {
-    offset: [0, 4],
-    blur: 14,
-    spread: 0,
-    color: with_alpha(GRAY_0, 128),
+// The rest of the navigation bar's look (`silico_ui::theme`'s), in egui's terms.
+pub use silico_ui::theme::{
+    NAVIGATION_BAR_BUTTON_HEIGHT, NAVIGATION_BAR_BUTTON_WIDTH, NAVIGATION_BAR_GAP,
+    NAVIGATION_BAR_MARGIN, NAVIGATION_BAR_PADDING, NAVIGATION_BAR_SEPARATOR_HEIGHT,
+    NAVIGATION_BAR_SEPARATOR_MARGIN,
 };
-
-/// A navigation bar button's height and least width (`.nav-bar .ab-btn`: 24 and 26), and
-/// its separator's height and its margin at each side (`.nav-bar .ab-sep`: 14 and 3).
-pub const NAVIGATION_BAR_BUTTON_HEIGHT: f32 = 24.0;
-pub const NAVIGATION_BAR_BUTTON_WIDTH: f32 = 26.0;
-pub const NAVIGATION_BAR_SEPARATOR_HEIGHT: f32 = 14.0;
-pub const NAVIGATION_BAR_SEPARATOR_MARGIN: f32 = 3.0;
+pub const NAVIGATION_BAR_BG: Color32 = color32(ui::NAVIGATION_BAR_BG);
+pub const NAVIGATION_BAR_BORDER: Color32 = color32(ui::NAVIGATION_BAR_BORDER);
+pub const NAVIGATION_BAR_SHADOW: Shadow = shadow_of(ui::NAVIGATION_BAR_SHADOW);
 
 /// How far above its button the display settings' menu opens (interact.js's
 /// `displayMenu(r.left, r.top - 4, true)`: its bottom 4 above the button's top, its left at
@@ -895,15 +879,11 @@ pub const APP_BAR_BORDER: Color32 = PANEL_BORDER;
 /// A bar button's height and least width (`.ab-btn`, `--btn`: `large_button_size`).
 pub const APP_BAR_BUTTON_SIZE: f32 = 22.0;
 
-/// A bar button's padding at its sides, and the gap between its icon and its text.
-pub const APP_BAR_BUTTON_PADDING: f32 = 5.0;
-pub const APP_BAR_BUTTON_GAP: f32 = 4.0;
-
-/// A bar button hovered (`.ab-btn:hover`, Gray.300), and on, as Home is on the start page
-/// (`.ab-btn.on`, Gray.250); each draws its icon and text [`TEXT_STRONG`]. At rest a bar
-/// button has no fill and is [`TEXT_DEFAULT`]; disabled, [`TEXT_DISABLED`].
-pub const APP_BAR_BUTTON_HOVER_BG: Color32 = WIDGET_BG;
-pub const APP_BAR_BUTTON_ON_BG: Color32 = HOVER_BG;
+// A bar button's padding, the gap between its icon and its text, and its fills hovered and on
+// (`silico_ui::theme`'s), in egui's terms; disabled, its icon and text are [`TEXT_DISABLED`].
+pub use silico_ui::theme::{APP_BAR_BUTTON_GAP, APP_BAR_BUTTON_PADDING};
+pub const APP_BAR_BUTTON_HOVER_BG: Color32 = color32(ui::APP_BAR_BUTTON_HOVER_BG);
+pub const APP_BAR_BUTTON_ON_BG: Color32 = color32(ui::APP_BAR_BUTTON_ON_BG);
 
 /// The separator between the bar's buttons and the documents' tabs (`.ab-sep`): its height,
 /// its colour, and its margin at each side.
@@ -945,11 +925,6 @@ pub const DOC_TAB_CLOSE_CORNER_RADIUS: u8 = 3;
 pub const DOC_TAB_CLOSE: Color32 = TEXT_SUBDUED;
 pub const DOC_TAB_CLOSE_HOVER_BG: Color32 = GRAY_350;
 pub const DOC_TAB_CLOSE_HOVER: Color32 = TEXT_STRONG;
-
-/// The gap between a tooltip's title and its shortcut's key caps (`.tt-title`), and the
-/// space above its description (`.tt-desc`, [`HEADER_SIZE`] text, [`TEXT_SUBDUED`]).
-pub const TOOLTIP_TITLE_GAP: f32 = 8.0;
-pub const TOOLTIP_DESCRIPTION_GAP: f32 = 2.0;
 
 // ---- The toolbar (`#toolbar`, `.tb-*`, `.btn-finish`) ----
 
@@ -1193,39 +1168,20 @@ pub const TIMELINE_SUMMARY_GAP: f32 = 6.0;
 
 // ---- Key caps (`.kbd`) ----
 
-/// A key cap's fill (Gray.250).
-pub const KEY_CAP_BG: Color32 = GRAY_250;
-
-/// A key cap's outline (Gray.350).
-pub const KEY_CAP_STROKE: Color32 = GRAY_350;
-
-/// A key cap's text (Gray.800).
-pub const KEY_CAP_TEXT: Color32 = GRAY_800;
+// A key cap's box, its words, and the space between two (`silico_ui::theme`'s), in egui's terms.
+pub use silico_ui::theme::{
+    KEY_CAP_BORDER, KEY_CAP_BORDER_BOTTOM, KEY_CAP_CORNER_RADIUS, KEY_CAP_GAP, KEY_CAP_HEIGHT,
+    KEY_CAP_LINE_HEIGHT, KEY_CAP_MIN_WIDTH, KEY_CAP_PADDING, KEY_CAP_TEXT_SIZE,
+};
+pub const KEY_CAP_BG: Color32 = color32(ui::KEY_CAP_BG);
+pub const KEY_CAP_STROKE: Color32 = color32(ui::KEY_CAP_STROKE);
+pub const KEY_CAP_TEXT: Color32 = color32(ui::KEY_CAP_TEXT);
 
 /// A key cap's outline on a primary button: black at 25%.
 pub const KEY_CAP_ON_PRIMARY_STROKE: Color32 = hex_alpha(0x000000, 64);
 
 /// A key cap's text on a primary button (the prototype's `#444`).
 pub const KEY_CAP_ON_PRIMARY_TEXT: Color32 = hex(0x444444);
-
-/// A key cap's text size.
-pub const KEY_CAP_TEXT_SIZE: f32 = 10.5;
-
-/// A key cap's least width, its padding at each side of its text, and its border's width at
-/// its top and sides, inside its width and height as `.kbd`'s `border-box` has them.
-pub const KEY_CAP_MIN_WIDTH: f32 = 16.0;
-pub const KEY_CAP_PADDING: f32 = 4.0;
-pub const KEY_CAP_BORDER: f32 = 1.0;
-/// A key cap's border at its bottom (`.kbd { border-bottom-width: 2px }`), in every key cap,
-/// a button's (`.btn .kbd`) too.
-pub const KEY_CAP_BORDER_BOTTOM: f32 = 2.0;
-/// A key cap's line (`.kbd { line-height: 16px }`), from under its top border: its words sit
-/// in its middle, a top border's width below the cap's.
-pub const KEY_CAP_LINE_HEIGHT: f32 = 16.0;
-
-/// A key cap's corners, and the space between two caps of one shortcut (`.keys`).
-pub const KEY_CAP_CORNER_RADIUS: u8 = 3;
-pub const KEY_CAP_GAP: f32 = 2.0;
 
 // ---- The status bar's marks ----
 
