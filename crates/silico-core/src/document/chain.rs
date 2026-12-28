@@ -203,7 +203,7 @@ pub fn remove_all(checked: &Checked, id: &FeatureId, listed: usize) -> Result<Re
     let index = Index::of(document);
     let at = index
         .place(id)
-        .ok_or_else(|| Refusals::one(document.no_such_feature(id)))?;
+        .ok_or_else(|| Refusals::one(document.no_feature_to_edit(id)))?;
     let removed = &document.features[at];
     let refusals = removal_refusals(checked, id, listed);
     if refusals.total > 0 {
@@ -356,7 +356,7 @@ pub fn move_feature(
     let index = Index::of(document);
     let from = index
         .place(id)
-        .ok_or_else(|| document.no_such_feature(id))?;
+        .ok_or_else(|| document.no_feature_to_edit(id))?;
     let target = match before {
         None => document.features.len(),
         Some(target) => index

@@ -142,11 +142,14 @@ impl Document {
         }
     }
 
-    /// The refusal of an edit whose `feature` is `id`, which no feature has.
-    pub(crate) fn no_such_feature(&self, id: &FeatureId) -> crate::Error {
-        crate::Error::new(crate::ErrorCode::InvalidInput, self.no_place(id, ""))
-            .with_parameter("feature")
-            .with_suggestion("name a feature by its ID, as the document holds it")
+    /// The refusal of an edit of the timeline whose `feature` is `id`, which no feature has:
+    /// as a read's ([`no_feature`]), but it says what a material's ID is, which an edit may be
+    /// given ([`no_place`](Self::no_place)).
+    pub(crate) fn no_feature_to_edit(&self, id: &FeatureId) -> crate::Error {
+        feature_refused(
+            self.no_place(id, ""),
+            "name a feature by its ID, as the document holds it",
+        )
     }
 
     /// The material `id` as a message names it ([`Material::named`]), or its ID alone where
@@ -245,7 +248,8 @@ impl JsonSchema for Units {
     }
 }
 
-/// The refusal of a request whose `feature` names no feature of the document.
+/// The refusal of a read whose `feature` names no feature of the document. An edit of the
+/// timeline's is [`Document::no_feature_to_edit`].
 pub(crate) fn no_feature(id: &FeatureId) -> crate::Error {
     feature_refused(
         format!("the document has no feature {id}"),
@@ -298,43 +302,6 @@ impl Ord for FeatureId {
         #[cfg(test)]
         count_comparison();
         self.0.cmp(&other.0)
-    }
-}
-
-/// The ID of a feature or a material, as an edit that takes either is given one: a document
-/// spells the two alike and gives no ID to both, so which it is of is the document's to say.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemId(String);
-
-impl ItemId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<FeatureId> for ItemId {
-    fn from(id: FeatureId) -> Self {
-        ItemId(id.0)
-    }
-}
-
-impl From<MaterialId> for ItemId {
-    fn from(id: MaterialId) -> Self {
-        ItemId(id.as_str().to_owned())
-    }
-}
-
-/// For an edit whose item may be none.
-impl From<FeatureId> for Option<ItemId> {
-    fn from(id: FeatureId) -> Self {
-        Some(id.into())
-    }
-}
-
-/// For an edit whose item may be none.
-impl From<MaterialId> for Option<ItemId> {
-    fn from(id: MaterialId) -> Self {
-        Some(id.into())
     }
 }
 
@@ -426,6 +393,49 @@ impl JsonSchema for FeatureId {
             "type": "string",
             "pattern": id_pattern()
         })
+    }
+}
+
+/// The ID of a feature or a material, as an edit that takes either is given one: a document
+/// spells the two alike and gives no ID to both, so which it is of is the document's to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemId(String);
+
+impl ItemId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<FeatureId> for ItemId {
+    fn from(id: FeatureId) -> Self {
+        ItemId(id.0)
+    }
+}
+
+impl From<MaterialId> for ItemId {
+    fn from(id: MaterialId) -> Self {
+        ItemId(id.as_str().to_owned())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<FeatureId> for Option<ItemId> {
+    fn from(id: FeatureId) -> Self {
+        Some(id.into())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<MaterialId> for Option<ItemId> {
+    fn from(id: MaterialId) -> Self {
+        Some(id.into())
+    }
+}
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 

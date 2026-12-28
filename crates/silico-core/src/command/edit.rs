@@ -108,17 +108,6 @@ pub(super) fn candidate(document: &Document, field: &str) -> Result<Candidate, P
     })
 }
 
-/// The feature `id` of `document` and its place in the timeline, or the refusal of a
-/// request whose `feature` names none, saying so where it names a material.
-fn place_of<'a>(document: &'a Document, id: &FeatureId) -> Result<(usize, &'a Feature), Error> {
-    document
-        .features
-        .iter()
-        .enumerate()
-        .find(|(_, feature)| feature.id == *id)
-        .ok_or_else(|| document.no_such_feature(id))
-}
-
 /// What the ID a `set_field` or `remove_feature` names is of, with its place among the
 /// document's features, or its materials, which share no ID.
 enum Item<'a> {
@@ -293,7 +282,7 @@ pub(super) fn value_of(document: &Document, of: &FieldOf, field: &str) -> Option
             let material = document.material_of(id.as_str())?;
             return Some(material_edit::held(material, field));
         }
-        FieldOf::Feature(id) => place_of(document, id).ok()?.1,
+        FieldOf::Feature(id) => document.features.iter().find(|held| held.id == *id)?,
     };
     let (_, tree) = feature_tree(feature).ok()?;
     let target = resolve(feature, &tree, field).ok()?;
@@ -1376,7 +1365,6 @@ pub(super) fn move_feature(
     id: &FeatureId,
     before: Option<&FeatureId>,
 ) -> Result<(chain::Moved, Option<Candidate>), Problems> {
-    place_of(checked.document(), id)?;
     let moved = chain::move_feature(checked, id, before)?;
     if !moved.changed {
         return Ok((moved, None));
@@ -1395,7 +1383,6 @@ pub(super) fn suppress_feature(
     id: &FeatureId,
     suppressed: bool,
 ) -> Result<(suppression::Suppression, Option<Candidate>), Problems> {
-    place_of(checked.document(), id)?;
     let done = suppression::set_suppressed(checked, id, suppressed)?;
     if !done.changed() {
         return Ok((done, None));

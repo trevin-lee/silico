@@ -267,6 +267,20 @@ fn misplaced_materials_among_many_are_refused_promptly() {
     // The count of materials; then of the cuts, a tool nothing has (n), a base another cut has
     // used (n - 1), and a material misplaced (n).
     assert_eq!(invalid.total(), 3 * n);
+    // Each misplaced one found the box's, by its name.
+    let misplaced: Vec<&Error> = invalid
+        .errors()
+        .iter()
+        .filter(|error| error.parameter() == Some("material"))
+        .collect();
+    assert!(misplaced.len() > 1);
+    for error in misplaced {
+        let suggestion = error.suggestion().unwrap();
+        assert!(
+            suggestion.ends_with(r#"which holds m0199999 "M""#),
+            "{suggestion}"
+        );
+    }
 }
 
 #[test]

@@ -681,7 +681,7 @@ pub fn suppress(checked: &Checked, id: &FeatureId) -> Result<Suppression, Error>
     let features = &document.features;
     let at = checked
         .place(id)
-        .ok_or_else(|| document.no_such_feature(id))?;
+        .ok_or_else(|| document.no_feature_to_edit(id))?;
     let mut flags: Vec<bool> = features.iter().map(|f| f.suppressed).collect();
     if flags.get(at).copied().unwrap_or(true) {
         return Ok(unchanged(document));
@@ -719,7 +719,7 @@ pub fn unsuppress(checked: &Checked, id: &FeatureId) -> Result<Suppression, Erro
     let features = &document.features;
     let at = checked
         .place(id)
-        .ok_or_else(|| document.no_such_feature(id))?;
+        .ok_or_else(|| document.no_feature_to_edit(id))?;
     let flags: Vec<bool> = features.iter().map(|f| f.suppressed).collect();
     if !flags.get(at).copied().unwrap_or(false) {
         return Ok(unchanged(document));
