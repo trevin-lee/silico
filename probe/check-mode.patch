@@ -1,0 +1,133 @@
+diff --git a/crates/silico-kernel/cpp/bridge.cpp b/crates/silico-kernel/cpp/bridge.cpp
+index 2fee1011..540e8a9a 100644
+--- a/crates/silico-kernel/cpp/bridge.cpp
++++ b/crates/silico-kernel/cpp/bridge.cpp
+@@ -2,6 +2,7 @@
+ #include "silico-kernel/cpp/sweep.h"
+ #include "silico-kernel/cpp/wire.h"
+ #include "silico-kernel/cpp/boolean.h"
++#include "silico-kernel/cpp/pieces.h"
+ #include "silico-kernel/cpp/draft.h"
+ #include "silico-kernel/cpp/helix.h"
+ #include "silico-kernel/cpp/loft.h"
+@@ -12,6 +13,12 @@
+ #include <BRepAdaptor_Curve.hxx>
+ #include <BRepAdaptor_Surface.hxx>
+ #include <algorithm>
++#include <cfenv>
++#include <chrono>
++#include <cstdio>
++#include <fstream>
++#include <iterator>
++#include <unistd.h>
+ #include <limits>
+ #include <Geom_Curve.hxx>
+ #include <Geom2d_Curve.hxx>
+@@ -2008,6 +2015,99 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
+ }
+ } // namespace
+ 
++namespace {
++std::string probe_words(const char *file) {
++  std::ifstream in(file, std::ios::binary);
++  std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++  for (char &c : all) {
++    c = c == '\0' || c == '"' || c == '\\' || c == '\n' ? ' ' : c;
++  }
++  return all;
++}
++
++double probe_volume(const TopoDS_Shape &s) {
++  GProp_GProps v;
++  BRepGProp::VolumeProperties(s, v, 1e-9);
++  return v.Mass();
++}
++
++// /tmp/silico-check-mode: l logs what the pieces' check says of each boolean; r also takes
++// the boolean built again with no fuzzy value where the first is wrong and it isn't; x also
++// refuses one wrong both ways.
++void probe_check(std::unique_ptr<BRepAlgoAPI_BooleanOperation> &maker, BooleanOp op,
++                 const TopoDS_Shape &a, const TopoDS_Shape &b,
++                 const NCollection_List<TopoDS_Shape> &arguments,
++                 const NCollection_List<TopoDS_Shape> &tools) {
++  std::FILE *file = std::fopen("/tmp/silico-check-mode", "r");
++  if (file == nullptr) {
++    return;
++  }
++  const int mode = std::fgetc(file);
++  std::fclose(file);
++  std::fenv_t before;
++  std::feholdexcept(&before);
++  const char kind = op == BooleanOp::Fuse ? 'f' : op == BooleanOp::Cut ? 'k' : 'c';
++  std::ostringstream o;
++  o.precision(12);
++  bool refuse = false;
++  if (tools.Extent() > 1) {
++    o << "{\"skipped\":" << tools.Extent();
++  } else {
++    try {
++      const probe::Pieces c = probe::check_pieces(*maker, a, b, kind);
++      o << "{\"op\":\"" << kind << "\",\"pieces\":" << c.pieces << ",\"asked\":" << c.asked
++        << ",\"wrong\":" << c.wrong << ",\"kept_wrong\":" << c.kept_wrong << ",\"unsure\":" << c.unsure
++        << ",\"t_pieces\":" << c.seconds << ",\"f\":" << maker->FuzzyValue();
++      // What the boolean itself takes, built again the same, for the share of the check.
++      std::unique_ptr<BRepAlgoAPI_BooleanOperation> same = boolean_maker(op);
++      const auto t = std::chrono::steady_clock::now();
++      silico_boolean::set_up(*same, arguments, tools);
++      same->Build();
++      o << ",\"t\":"
++        << std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
++      if (c.wrong > 0) {
++        o << ",\"v\":" << probe_volume(maker->Shape()) << ",\"a\":" << probe_volume(a)
++          << ",\"b\":" << probe_volume(b)
++          << ",\"valid\":" << (BRepCheck_Analyzer(maker->Shape()).IsValid() ? "true" : "false");
++        std::unique_ptr<BRepAlgoAPI_BooleanOperation> again = boolean_maker(op);
++        silico_boolean::set_up(*again, arguments, tools);
++        again->SetFuzzyValue(0.0);
++        again->Build();
++        bool right = false;
++        if (again->HasErrors() || !again->IsDone()) {
++          o << ",\"again\":\"failed\"";
++        } else {
++          const probe::Pieces d = probe::check_pieces(*again, a, b, kind);
++          const bool valid = BRepCheck_Analyzer(again->Shape()).IsValid();
++          right = d.wrong == 0 && valid;
++          o << ",\"again\":{\"wrong\":" << d.wrong << ",\"unsure\":" << d.unsure
++            << ",\"v\":" << probe_volume(again->Shape())
++            << ",\"valid\":" << (valid ? "true" : "false") << "}";
++        }
++        if (right && mode != 'l') {
++          maker = std::move(again);
++        }
++        refuse = !right && mode == 'x';
++      }
++    } catch (const Standard_Failure &e) {
++      o.str(std::string()), o << "{\"threw\":\"" << e.DynamicType()->Name() << "\"";
++    }
++  }
++  o << ",\"by\":\"" << probe_words("/proc/self/cmdline").substr(0, 300) << "\",\"of\":\""
++    << probe_words(("/proc/" + std::to_string(getppid()) + "/cmdline").c_str()).substr(0, 300)
++    << "\"}\n";
++  const std::string line = o.str();
++  if (std::FILE *log = std::fopen("/tmp/silico-check.log", "a")) {
++    std::fwrite(line.data(), 1, line.size(), log);
++    std::fclose(log);
++  }
++  std::fesetenv(&before);
++  if (refuse) {
++    throw Standard_Failure("probe: the boolean is wrong by its own pieces");
++  }
++}
++} // namespace
++
+ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &tool,
+                                rust::Vec<HistoryEntry> &history,
+                                rust::Vec<rust::String> &warnings,
+@@ -2033,6 +2133,7 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
+     tools.Append(tool.shape);
+   }
+   run_boolean(*maker, arguments, tools, {&base.shape, &tool.shape}, warnings, skipped);
++  probe_check(maker, op, base.shape, tool.shape, arguments, tools);
+   const TopoDS_Shape result = maker->Shape();
+   const ResultMaps maps(result);
+   capture_history(*maker, 0, base.shape, maps, history);

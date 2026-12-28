@@ -63,28 +63,54 @@ fn tube() -> Shape {
     swept(SketchPlane::Xy, outer, vec![inner], [0.0, 0.0, 1.0], 500.0)
 }
 
-fn rod() -> Shape {
+/// The rod drawn on a plane whose x follows `axis`, on which its centre is at `center`, and
+/// slid `along` the tube. Its seam is on its +x side, so `axis` says where that is.
+fn rod(axis: [f64; 3], center: [f64; 2], along: f64) -> Shape {
     let lean = 13f64.to_radians();
     let normal = [libm::sin(lean), 0.0, libm::cos(lean)];
-    let frame = FaceFrame::from_normal([0.0; 3], normal, [1.0, 0.0, 0.0]).unwrap();
+    // On the plane through (0, 0, along), its origin the foot of the normal from the global
+    // origin, so the centre is set off by (0, 0, along)'s own place on it.
+    let frame = FaceFrame::from_normal([0.0, 0.0, along], normal, axis).unwrap();
+    let from = [-frame.origin[0], -frame.origin[1], along - frame.origin[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let center = [
+        center[0] + dot(from, frame.x),
+        center[1] + dot(from, frame.y),
+    ];
     swept(
         SketchPlane::Face(frame),
-        circle([0.0, 50.0], 50.0),
+        circle(center, 50.0),
         Vec::new(),
         normal,
         2000.0,
     )
 }
 
+/// The rod's four seams, each its plane's x and its centre on that plane: in the plane it
+/// leans in, or square to it, towards the tube's axis or away.
+const SEAMS: [([f64; 3], [f64; 2]); 4] = [
+    ([1.0, 0.0, 0.0], [0.0, 50.0]),
+    ([0.0, 1.0, 0.0], [50.0, 0.0]),
+    ([-1.0, 0.0, 0.0], [0.0, -50.0]),
+    ([0.0, -1.0, 0.0], [-50.0, 0.0]),
+];
+
 /// That `op` of the tube and the rod is one valid solid within a thousandth of `want`.
 #[track_caller]
 fn assert_right(op: BooleanOp, want: f64) {
-    let (tube, rod) = (tube(), rod());
+    assert_right_from(0, op, want);
+}
+
+/// The same with the rod's seam `SEAMS[seam]`.
+#[track_caller]
+fn assert_right_from(seam: usize, op: BooleanOp, want: f64) {
+    let (axis, center) = SEAMS[seam];
+    let (tube, rod) = (tube(), rod(axis, center, 0.0));
     assert!((summarize(&tube).unwrap().volume / TUBE - 1.0).abs() < 1e-9);
     assert!((summarize(&rod).unwrap().volume / ROD - 1.0).abs() < 1e-9);
     let (built, warnings) = warnings_of(|| boolean(op, &tube, &rod).unwrap());
     let s = summarize(&built.shape).unwrap();
-    println!("P kernel {op:?}: {s:?} for {want}; warnings: {warnings}");
+    println!("P kernel {op:?}, x {axis:?}: {s:?} for {want}; warnings: {warnings}");
     assert!(s.valid, "{op:?}: {s:?}");
     assert!(
         (s.volume / want - 1.0).abs() < 1e-3,
@@ -106,4 +132,68 @@ fn a_tube_cut_by_a_slanted_rod_is_as_integrated() {
 #[test]
 fn a_tube_fused_with_a_slanted_rod_is_as_integrated() {
     assert_right(BooleanOp::Fuse, TUBE + ROD - COMMON);
+}
+
+// The rod drawn on the same plane with its x along +y instead, so its seam is on the side
+// away from the tube's axis. The same solids, and the same volumes.
+
+#[test]
+fn what_a_tube_and_a_slanted_rod_drawn_along_y_share_is_as_integrated() {
+    assert_right_from(1, BooleanOp::Common, COMMON);
+}
+
+#[test]
+fn a_tube_cut_by_a_slanted_rod_drawn_along_y_is_as_integrated() {
+    assert_right_from(1, BooleanOp::Cut, TUBE - COMMON);
+}
+
+#[test]
+fn a_tube_fused_with_a_slanted_rod_drawn_along_y_is_as_integrated() {
+    assert_right_from(1, BooleanOp::Fuse, TUBE + ROD - COMMON);
+}
+
+/// What the tube and the rod share with the rod slid 0, 2.5, 5, ..., 30 along the tube, either
+/// way: integrated as `COMMON` is.
+const SLID: [f64; 13] = [
+    857_818.141_121,
+    857_807.748_313,
+    857_777.924_238,
+    857_724.516_332,
+    857_643.352_759,
+    857_530.849_992,
+    857_383.825_566,
+    857_199.394_409,
+    856_974.904_08,
+    856_707.891_042,
+    856_396.049_449,
+    856_037.207_933,
+    855_629.311_778,
+];
+
+#[test]
+fn a_tube_cut_by_the_rod_slid_along_it_is_as_integrated_wherever_its_seam_is() {
+    let tube = tube();
+    let mut wrong = Vec::new();
+    for (axis, center) in SEAMS {
+        let mut of_seam = 0;
+        for k in -12_i32..=12 {
+            let along = 2.5 * f64::from(k);
+            let want = TUBE - SLID[k.unsigned_abs() as usize];
+            let said = match boolean(BooleanOp::Cut, &tube, &rod(axis, center, along)) {
+                Ok(built) => {
+                    let s = summarize(&built.shape).unwrap();
+                    if (s.volume / want - 1.0).abs() < 1e-3 {
+                        continue;
+                    }
+                    format!("{} of {want}, valid {}", s.volume, s.valid)
+                }
+                Err(refused) => format!("{refused:?}"),
+            };
+            of_seam += 1;
+            println!("P slid x {axis:?} along {along}: {said}");
+            wrong.push((axis, along));
+        }
+        println!("P slid x {axis:?}: {of_seam} of 25 wrong");
+    }
+    assert!(wrong.is_empty(), "{} of 100: {wrong:?}", wrong.len());
 }

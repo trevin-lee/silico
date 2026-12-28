@@ -1,5 +1,6 @@
 # Temporary, on a branch that's never merged: whether a slanted hole through a tube comes out
-# wrong, where OCCT goes wrong, and what other fuzzy values would change.
+# wrong, where OCCT goes wrong, and what a check of each boolean's own pieces would catch,
+# cost, and change. (Its first run tried other fuzzy values: probe/fuzzy-mode.patch.)
 name: probe slant cut
 on:
   push:
@@ -13,7 +14,7 @@ env:
 jobs:
   occt:
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/prepare
@@ -25,31 +26,53 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           pixi run -- bash probe/build.sh "$RUNNER_TEMP/slant" 2>&1 | grep -a 'error\|warning: unused\|undefined' -A 6 | head -120 || true
           ls -l "$RUNNER_TEMP/slant"
-      - name: The part itself
+      - name: The part itself, its rod's seam towards the offset
         run: |
-          code=0
-          timeout 1200 "$RUNNER_TEMP/slant" tcl >"$RUNNER_TEMP/out/tcl.txt" 2>&1 || code=$?
-          cut -c1-420 "$RUNNER_TEMP/out/tcl.txt" | head -420
-          exit $code
+          cd "$SILICO_GATE_TREE"
+          out=$RUNNER_TEMP/out
+          for f in s 0; do
+            timeout 300 "$RUNNER_TEMP/slant" show probe/cases.tsv 22 $f >"$out/show-22-$f.txt" 2>&1 || echo "show $f: $?"
+          done
+          for n in 238 1927 2213; do
+            timeout 300 "$RUNNER_TEMP/slant" show probe/cases.tsv $n s >"$out/show-$n-s.txt" 2>&1 || echo "show $n: $?"
+          done
+          timeout 300 "$RUNNER_TEMP/slant" show probe/cases.tsv 2213 0 >"$out/show-2213-0.txt" 2>&1 || true
+          timeout 900 "$RUNNER_TEMP/slant" sweep probe/cases.tsv 22 >"$out/sweep.txt" 2>&1 || echo "sweep: $?"
+          grep -a '^S' "$out/sweep.txt" | cut -c1-200
+          for n in 22 238 1927 2213; do
+            mkdir -p "$RUNNER_TEMP/breps/$n"
+            "$RUNNER_TEMP/slant" write probe/cases.tsv $n "$RUNNER_TEMP/breps/$n" || echo "write $n: $?"
+          done
       - name: FreeCAD
         if: ${{ !cancelled() }}
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           mkdir -p "$RUNNER_TEMP/home"
-          env FREECAD_USER_HOME="$RUNNER_TEMP/home" HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C \
-            timeout 900 .pixi/envs/oracle/bin/freecadcmd probe/freecad_slant.py >"$RUNNER_TEMP/out/freecad.txt" 2>&1 || true
-          tail -40 "$RUNNER_TEMP/out/freecad.txt" | cut -c1-500
+          env FREECAD_USER_HOME="$RUNNER_TEMP/home" HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C SLANT_BREPS="$RUNNER_TEMP/breps" \
+            timeout 1500 .pixi/envs/oracle/bin/freecadcmd probe/freecad_slant.py >"$RUNNER_TEMP/out/freecad.txt" 2>&1 || true
+          grep -a '^P \|Error\|error' "$RUNNER_TEMP/out/freecad.txt" | cut -c1-400
+      - name: Real parts
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          pixi run corpus >"$RUNNER_TEMP/out/corpus.txt" 2>&1 || tail -20 "$RUNNER_TEMP/out/corpus.txt"
+          ls ~/.cache/silico/corpus/nist/brep | wc -l
+          printf '%s\0' ~/.cache/silico/corpus/nist/brep/*.brep |
+            timeout 1800 xargs -0 -n 1 -P 4 "$RUNNER_TEMP/slant" real >"$RUNNER_TEMP/out/real.txt" 2>&1 || echo "real: $?"
+          grep -ac '^R' "$RUNNER_TEMP/out/real.txt"
       - name: The cases
         if: ${{ !cancelled() }}
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
-          for k in 0 1 2 3; do
-            timeout 3900 "$RUNNER_TEMP/slant" cases probe/cases.tsv $k 4 s0t >"$RUNNER_TEMP/out/cases-$k.jsonl" 2>"$RUNNER_TEMP/out/cases-$k.err" &
+          for file in again cases; do
+            for k in 0 1 2 3; do
+              timeout 3600 "$RUNNER_TEMP/slant" cases probe/$file.tsv $k 4 s0 >"$RUNNER_TEMP/out/$file-$k.jsonl" 2>"$RUNNER_TEMP/out/$file-$k.err" &
+            done
+            wait || true
+            wc -l "$RUNNER_TEMP"/out/$file-*.jsonl
+            python3 -I probe/summary.py "$RUNNER_TEMP"/out/$file-*.jsonl >"$RUNNER_TEMP/out/summary-$file.txt" || true
+            grep -a '^==\|^cut\|^common' "$RUNNER_TEMP/out/summary-$file.txt" | cut -c1-700
           done
-          wait || true
-          wc -l "$RUNNER_TEMP"/out/cases-*.jsonl
-          python3 -I probe/summary.py "$RUNNER_TEMP"/out/cases-*.jsonl >"$RUNNER_TEMP/out/summary.txt"
-          head -300 "$RUNNER_TEMP/out/summary.txt" | cut -c1-900
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
@@ -74,21 +97,45 @@ jobs:
             grep -a '^error' -A 12 "$RUNNER_TEMP/out/slanted-$t.txt" | head -100 || true
             grep -a '^P \|^test \|test result\|panicked' -A 1 "$RUNNER_TEMP/out/slanted-$t.txt" | cut -c1-900
           done
-      - name: The kernel's tests at other fuzzy values
+      - name: The kernel's tests with each boolean's pieces checked
         if: ${{ !cancelled() }}
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
-          git apply probe/fuzzy-mode.patch
-          pixi run -- cargo build -p silico-kernel -p silico-sketch --bins >"$RUNNER_TEMP/out/bins2.txt" 2>&1 || tail -40 "$RUNNER_TEMP/out/bins2.txt"
-          for mode in 0 t d; do
-            printf %s $mode >/tmp/silico-fuzzy-mode
+          out=$RUNNER_TEMP/out
+          cp probe/pieces.h crates/silico-kernel/cpp/pieces.h
+          git apply probe/check-mode.patch
+          pixi run -- cargo build -p silico-kernel -p silico-sketch --bins >"$out/bins2.txt" 2>&1 || grep -a 'error' -A 8 "$out/bins2.txt" | head -80
+          # l only logs what the check says, r takes the boolean made again with no fuzzy value
+          # where that one is right, x refuses what's wrong both ways too.
+          for mode in l r x; do
+            printf %s $mode >/tmp/silico-check-mode
             date
-            timeout 2400 pixi run -- cargo nextest run -p silico-kernel --no-fail-fast --status-level fail --final-status-level fail \
-              >"$RUNNER_TEMP/out/suite-$mode.txt" 2>&1 || true
+            timeout 2700 pixi run -- cargo nextest run -p silico-kernel --no-fail-fast --status-level fail --final-status-level fail \
+              >"$out/suite-$mode.txt" 2>&1 || true
+            mv /tmp/silico-check.log "$out/checks-$mode.jsonl" || true
             echo "== mode $mode"
-            grep -a ' FAIL \| TIMEOUT \|Summary\|SIGABRT' "$RUNNER_TEMP/out/suite-$mode.txt" | sed 's/^ *//' | sed 's/\[ *[0-9.]*s\]//' | sort -u | head -120
+            grep -a ' FAIL \| TIMEOUT \|Summary\|SIGABRT' "$out/suite-$mode.txt" | sed 's/^ *//' | sed 's/\[ *[0-9.]*s\]//' | sort -u | head -120
           done
-          rm -f /tmp/silico-fuzzy-mode
+          python3 -I probe/checks.py "$out/checks-l.jsonl" >"$out/checks-l.txt" || true
+          head -150 "$out/checks-l.txt" | cut -c1-600
+      - name: The oracle and its sweep with each boolean's pieces checked
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          out=$RUNNER_TEMP/out
+          for mode in l r; do
+            printf %s $mode >/tmp/silico-check-mode
+            timeout 1500 pixi run oracle >"$out/oracle-$mode.txt" 2>&1 || echo "oracle in mode $mode: $?"
+            tail -5 "$out/oracle-$mode.txt" | cut -c1-400
+            for seed in 7101 7102 7103 7104; do
+              timeout 900 pixi run oracle-sweep -- --seed $seed >"$out/oracle-sweep-$mode-$seed.txt" 2>&1 || echo "sweep $seed in mode $mode: $?"
+              tail -3 "$out/oracle-sweep-$mode-$seed.txt" | cut -c1-400
+            done
+            mv /tmp/silico-check.log "$out/checks-oracle-$mode.jsonl" || true
+          done
+          rm -f /tmp/silico-check-mode
+          python3 -I probe/checks.py "$out/checks-oracle-l.jsonl" >"$out/checks-oracle-l.txt" || true
+          head -80 "$out/checks-oracle-l.txt" | cut -c1-600
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

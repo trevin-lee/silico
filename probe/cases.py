@@ -2,6 +2,7 @@
 # along the tube and across it, and by tanh-sinh over the pieces of the third direction. The
 # same overlap in the tube's own cylindrical coordinates comes to within 1e-6 of it.
 #   python3 -I cases.py random.jsonl > cases.tsv     (random.jsonl: 3,000 tubes and rods)
+#   python3 -I cases.py again cases.tsv > again.tsv  (the rod drawn from other angles)
 import json, math, random, sys
 
 TS = []
@@ -132,4 +133,19 @@ def main():
         row("random", b, c["inner"], h, r, c["off"], c["lean"], c["at"], 2 * (h + 2 * b + r))
 
 
-main()
+
+def again():
+    # The bug's part, the rod slid along the tube and drawn from each quarter turn.
+    for k in range(-60, 61):
+        for seam in (0, 90, 180, 270):
+            row("slid-%d" % seam, 75, 65, 1000, 50, 50, 13, 500 + k / 2, 4000, 0, seam)
+    # The tangent rods, drawn from the other quarter turns.
+    for line in open(sys.argv[2]):
+        tag, *v = line.rstrip("\n").split("\t")
+        if tag == "tangent":
+            for seam in (90, 180, 270):
+                v[9] = str(seam)
+                print("tangent-rod-%d" % seam, *v, sep="\t")
+
+
+again() if sys.argv[1] == "again" else main()

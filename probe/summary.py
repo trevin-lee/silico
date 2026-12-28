@@ -32,18 +32,25 @@ for kind in kinds:
             right = [q for q in x if "error" not in q and abs(q["rel"]) <= 1e-3]
             print(op, MODES[m], "n", len(T), "errors", sum(q is None for q in e), "off by more than", bad,
                   "| of those off by 1e-3: valid", sum(q["valid"] for q in wrong), "warned", sum(bool(q["warn"]) for q in wrong),
-                  "caught by a point a face", sum(q["points_wrong"] > 0 for q in wrong),
-                  "by area", sum(max(q.get("area_a", 0), q.get("area_b", 0)) > 1e-3 * q["v"] ** (2 / 3) for q in wrong),
-                  "| of the right: warned", sum(bool(q["warn"]) for q in right), "points wrong", sum(q["points_wrong"] > 0 for q in right),
-                  "area off", sum(max(q.get("area_a", 0), q.get("area_b", 0)) > 1e-3 * max(q["v"], 1e-9) ** (2 / 3) for q in right),
-                  "| seconds: boolean %.1f measure %.1f points %.2f area %.1f" % tuple(sum(q.get(k, 0) for q in x if "error" not in q) for k in ("t", "t_measure", "t_points", "t_area")))
+                  "caught by a point a face", sum(q["points_wrong"] > 0 for q in wrong), "by every piece", sum(q.get("pieces_wrong", 0) > 0 for q in wrong),
+                  "by area", sum(max(q.get("area_a", 0), q.get("area_b", 0)) > 1e-3 * abs(q["v"]) ** (2 / 3) for q in wrong),
+                  "| of the right: warned", sum(bool(q["warn"]) for q in right), "points wrong", sum(q["points_wrong"] > 0 for q in right), "pieces wrong", sum(q.get("pieces_wrong", 0) > 0 for q in right),
+                  "area off", sum(max(q.get("area_a", 0), q.get("area_b", 0)) > 1e-3 * max(abs(q["v"]), 1e-9) ** (2 / 3) for q in right),
+                  "| seconds: boolean %.1f measure %.1f points %.2f area %.1f pieces %.2f" % tuple(sum(q.get(k, 0) for q in x if "error" not in q) for k in ("t", "t_measure", "t_points", "t_area", "t_whole")))
 print("\n== every case off by more than 1e-3 at any fuzzy value")
 for r in rows:
     ms = [m for m in MODES if "cut_" + m in r]
     if any((rel(r, op, m) is None or rel(r, op, m) > 1e-3) for op in ("cut", "common") for m in ms):
         def s(q):
-            return "ERR" if "error" in q else "%.6f%s%s%s" % (q["rel"] + 1, "" if q["valid"] else "!", "w" if q["warn"] else "", "p%d/%d" % (q["points_wrong"], q["points"]))
+            return "ERR" if "error" in q else "%.6f%s%s%s" % (q["rel"] + 1, "" if q["valid"] else "!", "w" if q["warn"] else "", "p%d/%d q%d/%d" % (q["points_wrong"], q["points"], q.get("pieces_wrong", -1), q.get("pieces", -1)))
         print(r["tag"], r["case"], "f %.3g" % r.get("f", 0), *("%s cut %s common %s;" % (MODES[m], s(r["cut_" + m]), s(r["common_" + m])) for m in ms))
+print("\n== right results whose pieces are said to be wrong")
+for r in rows:
+    for m in MODES:
+        for op in ("cut", "common"):
+            q = r.get(op + "_" + m)
+            if q and "error" not in q and abs(q["rel"]) <= 1e-3 and q.get("pieces_wrong"):
+                print(r["tag"], r["case"], MODES[m], op, q["rel"], q["pieces_wrong"], q["pieces"])
 print("\n== the bug's part, changed")
 for r in rows:
     if r["tag"].startswith("bug"):

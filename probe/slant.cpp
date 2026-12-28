@@ -5,6 +5,11 @@
 //   slant tcl OUT            OCCT's own bugs/modalg_7/bug24905, by its script's steps: the
 //                            booleans, their fuzzy value swept, and what the intersection made
 //   slant cases FILE K N MODES   every Nth case from the Kth, a JSON line each
+//   slant show FILE LINE s|0     what one case's intersection made (LINE from 1)
+//   slant sweep FILE LINE        that case's cut and common as the fuzzy value goes up
+//   slant real FILE...           each part (an OCCT B-rep) cut by a rod along each axis: the
+//                                check of its pieces, and what it costs
+//   slant write FILE LINE DIR    that case's two solids, bit for bit, for FreeCAD
 //
 // A case is a tube along z from 0 to h (radii a < b), its seam `seam` degrees round from x,
 // and a rod of radius r and length L about the line through (0, off, at) leaning `lean`
@@ -12,6 +17,7 @@
 // prisms of circles, as Silico's pads and pockets make them.
 
 #include "silico-kernel/cpp/boolean.h"
+#include "pieces.h"
 
 #include <BOPAlgo_BOP.hxx>
 #include <BOPAlgo_Builder.hxx>
@@ -39,8 +45,11 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BinTools.hxx>
 #include <Bnd_Box.hxx>
+#include <Geom2d_Curve.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
 #include <IntTools_Context.hxx>
@@ -361,6 +370,9 @@ std::string result_of(char op, const Pair &p, double f, double want, double base
       o << ",\"points\":" << c.faces << ",\"points_wrong\":" << c.wrong
         << ",\"points_unsure\":" << c.unsure << ",\"t_points\":" << c.seconds;
     }
+    const probe::Pieces whole = probe::check_pieces(*m, p.shape[0], p.shape[1], op);
+    o << ",\"pieces\":" << whole.pieces << ",\"pieces_wrong\":" << whole.wrong
+      << ",\"pieces_unsure\":" << whole.unsure << ",\"t_whole\":" << whole.seconds;
     if (op == 'k') {
       t = now();
       const double da = area_defect(*m->Builder(), p.shape[0]);
@@ -423,6 +435,28 @@ void show_piece(const Pair &p, int side, const TopoDS_Face &piece, const char *i
               indent, area_of(piece), u0, u1, v0, v1, count(piece, TopAbs_WIRE),
               count(piece, TopAbs_EDGE), in, out,
               in > 0 && out > 0 ? "  <== ON BOTH SIDES" : "");
+}
+
+// The edges a face is bounded by, as they run on it.
+void show_edges(const TopoDS_Face &piece) {
+  for (TopExp_Explorer w(piece, TopAbs_WIRE); w.More(); w.Next()) {
+    std::printf("      a wire:\n");
+    for (TopExp_Explorer e(w.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+      const TopoDS_Edge edge = TopoDS::Edge(e.Current());
+      double a, b;
+      const Handle(Geom2d_Curve) c = BRep_Tool::CurveOnSurface(edge, piece, a, b);
+      std::printf("        %s tol %.3g length %.4f", edge.Orientation() == TopAbs_FORWARD ? "+" : "-",
+                  BRep_Tool::Tolerance(edge),
+                  BRep_Tool::Degenerated(edge) ? 0.0
+                                               : GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)));
+      if (!c.IsNull()) {
+        const gp_Pnt2d p = c->Value(a), m = c->Value((a + b) / 2), q = c->Value(b);
+        std::printf(" on the face (%.7f, %.4f) (%.7f, %.4f) (%.7f, %.4f)", p.X(), p.Y(), m.X(),
+                    m.Y(), q.X(), q.Y());
+      }
+      std::printf("%s\n", BRep_Tool::IsClosed(edge, piece) ? " seam" : "");
+    }
+  }
 }
 
 // Everything the intersection made, and which piece of which face is where.
@@ -546,6 +580,7 @@ void dump(const Pair &p, double f) {
           if (pieces) {
             for (const TopoDS_Shape &piece : *pieces) {
               show_piece(p, i, TopoDS::Face(piece), "    ");
+              show_edges(TopoDS::Face(piece));
             }
           }
         }
@@ -613,6 +648,113 @@ int run_tcl() {
   return 0;
 }
 
+// Line `n` (from 1) of the cases in `file`.
+Case read_case(const char *file, int n) {
+  std::ifstream in(file);
+  std::string line;
+  for (int i = 0; i < n; ++i) {
+    std::getline(in, line);
+  }
+  std::istringstream row(line);
+  Case c;
+  row >> c.tag >> c.b >> c.a >> c.h >> c.r >> c.off >> c.lean >> c.at >> c.L >> c.seam >>
+      c.rodseam >> c.overlap;
+  std::printf("%s\n", line.c_str());
+  return c;
+}
+
+int run_show(const char *file, int n, bool silicos) {
+  const Pair p = make(read_case(file, n));
+  dump(p, silicos ? fuzzy_of(p) : 0.0);
+  return 0;
+}
+
+int run_sweep(const char *file, int n) {
+  const Case c = read_case(file, n);
+  const Pair p = make(c);
+  const double tube = M_PI * (c.b * c.b - c.a * c.a) * c.h;
+  std::vector<double> sweep{0.0, fuzzy_of(p), tight_of(p)};
+  for (int k = -56; k <= -12; ++k) {
+    sweep.push_back(std::pow(10.0, k / 8.0));
+  }
+  std::sort(sweep.begin(), sweep.end());
+  for (const double v : sweep) {
+    std::printf("S f=%.6g cut %s\n", v, result_of('k', p, v, tube - c.overlap, tube).c_str());
+    std::printf("S f=%.6g common %s\n", v, result_of('c', p, v, c.overlap, tube).c_str());
+  }
+  return 0;
+}
+
+int run_real(int n, char **files) {
+  for (int i = 0; i < n; ++i) {
+    TopoDS_Shape part;
+    BRep_Builder builder;
+    if (!BRepTools::Read(part, files[i], builder)) {
+      std::printf("R {\"part\":\"%s\",\"error\":\"unread\"}\n", files[i]);
+      continue;
+    }
+    if (part.ShapeType() != TopAbs_SOLID) {
+      TopExp_Explorer e(part, TopAbs_SOLID);
+      if (!e.More()) {
+        continue;
+      }
+      part = e.Current();
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(part, box, false);
+    double low[3], high[3];
+    box.Get(low[0], low[1], low[2], high[0], high[1], high[2]);
+    const double across = std::sqrt(box.SquareExtent());
+    const double whole = volume_of(part);
+    // Off the middle, so the rod's wall is on no plane of the part's.
+    const gp_Pnt mid(low[0] + 0.4637 * (high[0] - low[0]), low[1] + 0.4637 * (high[1] - low[1]),
+                     low[2] + 0.4637 * (high[2] - low[2]));
+    for (int axis = 0; axis < 3; ++axis) {
+      const gp_Dir along(axis == 0, axis == 1, axis == 2);
+      Pair p;
+      p.shape[0] = part;
+      p.shape[1] = swept(gp_Ax2(mid, along), 0, across / 17, -across, across);
+      for (const char op : {'k', 'c', 'f'}) {
+        std::ostringstream o;
+        o.precision(12);
+        o << "R {\"part\":\"" << files[i] << "\",\"axis\":" << axis << ",\"op\":\"" << op << "\"";
+        try {
+          OCC_CATCH_SIGNALS
+          double t = now();
+          auto m = build(op, p, -1.0);
+          o << ",\"t\":" << (now() - t);
+          if (m->HasErrors()) {
+            o << ",\"error\":\"failed\"";
+          } else {
+            const probe::Pieces c = probe::check_pieces(*m, p.shape[0], p.shape[1], op);
+            t = now();
+            const bool valid = BRepCheck_Analyzer(m->Shape()).IsValid();
+            const double t_check = now() - t;
+            o << ",\"faces\":" << count(part, TopAbs_FACE) << ",\"pieces\":" << c.pieces
+              << ",\"asked\":" << c.asked << ",\"wrong\":" << c.wrong << ",\"kept_wrong\":" << c.kept_wrong
+              << ",\"unsure\":" << c.unsure << ",\"t_pieces\":" << c.seconds << ",\"t_check\":" << t_check
+              << ",\"valid\":" << (valid ? "true" : "false") << ",\"v\":" << volume_of(m->Shape())
+              << ",\"whole\":" << whole << ",\"rod\":" << volume_of(p.shape[1]) << ",\"warn\":\""
+              << warnings_of(m->GetReport()) << "\"";
+          }
+        } catch (const Standard_Failure &e) {
+          o << ",\"error\":\"" << e.DynamicType()->Name() << "\"";
+        }
+        std::printf("%s}\n", o.str().c_str());
+        std::fflush(stdout);
+      }
+    }
+  }
+  return 0;
+}
+
+int run_write(const char *file, int n, const std::string &dir) {
+  const Pair p = make(read_case(file, n));
+  const bool a = BinTools::Write(p.shape[0], (dir + "/tube.bin").c_str());
+  const bool b = BinTools::Write(p.shape[1], (dir + "/rod.bin").c_str());
+  return a && b ? 0 : 1;
+}
+
 int run_cases(const char *file, int k, int n, const std::string &modes) {
   std::ifstream in(file);
   std::string line;
@@ -660,6 +802,18 @@ int main(int argc, char **argv) {
   }
   if (mode == "cases" && argc == 6) {
     return run_cases(argv[2], std::atoi(argv[3]), std::atoi(argv[4]), argv[5]);
+  }
+  if (mode == "show" && argc == 5) {
+    return run_show(argv[2], std::atoi(argv[3]), std::string(argv[4]) == "s");
+  }
+  if (mode == "sweep" && argc == 4) {
+    return run_sweep(argv[2], std::atoi(argv[3]));
+  }
+  if (mode == "real" && argc > 2) {
+    return run_real(argc - 2, argv + 2);
+  }
+  if (mode == "write" && argc == 5) {
+    return run_write(argv[2], std::atoi(argv[3]), argv[4]);
   }
   std::cerr << "slant tcl | slant cases FILE K N MODES\n";
   return 2;
