@@ -61,6 +61,8 @@ mod session_sketch_geometry_edits;
 mod sketch_edit;
 #[path = "sketch_read.rs"]
 mod sketch_read;
+#[path = "sketch_repeats.rs"]
+mod sketch_repeats;
 #[path = "sketch_states.rs"]
 mod sketch_states;
 #[path = "sketch_tools.rs"]

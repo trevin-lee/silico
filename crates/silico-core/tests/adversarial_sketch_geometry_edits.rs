@@ -647,14 +647,13 @@ fn a_cancel_during_a_merges_second_solve_the_one_before_it_stops_it_leaving_the_
     f.sketches.answer(move |system| {
         let mut solved = FakeSketches::as_sent(system);
         if points_sent(system) == 7 {
-            solved.redundant = system
-                .constraints
-                .iter()
-                .find_map(|c| c.tag())
-                .into_iter()
-                .collect();
-            // The next solve, the one before the merge, is held.
-            holder.hold();
+            let flagged = system.constraints.iter().find_map(|c| c.tag());
+            solved.redundant = flagged.into_iter().collect();
+            // The merge's geometry sent alone, for its freedoms, comes after its solve: the next
+            // solve, the one before the merge, is held.
+            if flagged.is_none() {
+                holder.hold();
+            }
         }
         Ok(solved)
     });
@@ -776,10 +775,9 @@ fn a_merge_whose_solve_before_failed_with_the_same_redundancy_is_no_worse_and_is
     // main's shouldRejectCoincidentSolve: not Success; 1 > 4 is false; the redundant
     // identities after ({ka000001}) are all among those before ({ka000001}): no new
     // diagnostic, so the coincidence stands.
-    // BREAKS: Silico's `flagged` reads no redundancy from a failed solve (its error carries
-    // none), so ka000001 counts as new and the merge is refused with "the constraints named
-    // repeat others, as the sketch's solve before it found none of them do", though the
-    // solve before found exactly that one.
+    // Silico counts what repeats from the diagnosis, which a failed solve has too: read from
+    // its error, which carries none, the solve before would repeat nothing, and the merge be
+    // refused for the redundancy it had already.
     let f = opened(&bracket());
     f.begin();
     f.ran(

@@ -17,9 +17,9 @@
 //!   refined: a conflict the sketch had already isn't the edit's), by one rule for all of
 //!   them, as FreeCAD main's Coincident command rolls one back (`shouldRejectCoincidentSolve`,
 //!   `cb2780e2fa`; sketch-edit decision 10): a result the file can't hold, a solve that ranks
-//!   worse (a conflict, then over-constrained, then no solution), or one that flags a
-//!   constraint redundant or in conflict that the solve before didn't. No edit tries a
-//!   second seed, retries, snaps, or solves again; and the rebuild then takes the edit's
+//!   worse (a conflict, then over-constrained, then no solution), or one that leaves more of
+//!   the constraints' equations repeating the others than the solve before did. No edit tries
+//!   a second seed, retries, snaps, or solves again; and the rebuild then takes the edit's
 //!   solve of the text it wrote, offered to the session's engine, rather than solving it
 //!   again.
 //!
@@ -130,11 +130,10 @@ impl<P: Clients + 'static> Sessions<P> {
     /// are `ids`, in `added`'s order, or, if `None`, the core's. The sketch's solve then
     /// judges it: refused, the session as it was, where it's worse than the sketch's solve
     /// before the split (the module's rule: a result the file can't hold, a solve that ranks
-    /// worse, or one flagging a constraint the solve before didn't), as for what the split
-    /// itself refuses (a position
-    /// off the curve, at or near an end, the wrong number of positions or of `ids`) and a
-    /// feature that isn't a sketch. Its result lists the features storing a name made from
-    /// the curve or its points (`references`).
+    /// worse, or one with more of the constraints' equations repeating the others), as for
+    /// what the split itself refuses (a position off the curve, at or near an end, the wrong
+    /// number of positions or of `ids`) and a feature that isn't a sketch. Its result lists the
+    /// features storing a name made from the curve or its points (`references`).
     pub fn sketch_split(
         &self,
         session: &SessionId,
@@ -521,10 +520,10 @@ fn with_ids<T>(
 /// conflict the sketch had already isn't the edit's): its candidate's sketch `sketch` solved,
 /// and `made` given back unless that solve is worse than the solve of `before`, the document
 /// the edit was made to ([`judge`]): refused then, as `edit`'s. An edit that changes nothing
-/// isn't solved, nor is `before` where the edit's solve is clean. Its solves are stopped by
-/// the command `stop`, of the session `session` ([`solved`]). An edit made offers its solve
-/// to the session's engine, so the rebuild of the text it wrote, on the same solvers, takes
-/// it rather than solving that text again ([`Recompute::offer_solve`]).
+/// isn't solved, nor is `before` where the edit's solve is clean, nothing in it repeating. Its
+/// solves are stopped by the command `stop`, of the session `session` ([`solved`]). An edit
+/// made offers its solve to the session's engine, so the rebuild of the text it wrote, on the
+/// same solvers, takes it rather than solving that text again ([`Recompute::offer_solve`]).
 ///
 /// [`Recompute::offer_solve`]: crate::recompute::Recompute::offer_solve
 pub(super) fn judged<C: Kernel + 'static, T>(
@@ -543,9 +542,9 @@ pub(super) fn judged<C: Kernel + 'static, T>(
     let (after, answer) = solved(solvers, stop, session.id, written, sketch)?;
     // A clean solve is never worse, and one the file can't hold always is: neither needs the
     // solve before.
-    let refusal = match severity(&after) {
-        0 => None,
-        UNBUILDABLE => judge(None, &after, edit),
+    let refusal = match (severity(&after), after.repeats) {
+        (0, Some(0)) => None,
+        (UNBUILDABLE, _) => judge(None, &after, edit),
         _ => judge(
             Some(&solved(solvers, stop, session.id, before, sketch)?.0),
             &after,
@@ -586,8 +585,9 @@ impl Interrupt for SolveStop {
 /// The sketch `sketch` of `document` solved, as a rebuild solves it (M3.4: from the file's
 /// coordinates, FreeCAD's order), on a solver of `solvers`, given back after: the solution,
 /// or the solve's refusal of the sketch (a conflict, no solution, a result the file can't
-/// hold, or a sketch that can't be sent), and its diagnosis; and the solver's answer it was
-/// read from, none for a sketch that can't be sent. Stopped by the command `stop`:
+/// hold, or a sketch that can't be sent), its diagnosis, and how many of its constraints'
+/// equations repeat others' ([`Judged::read`]); and the solver's answer it was read from, none
+/// for a sketch that can't be sent. Stopped by the command `stop`:
 /// refused `not_open` if `session` closed, as a session that isn't open is, since no client
 /// stopped it; a cancel answers `cancelled` whatever the edit returns, as every command
 /// cancelled before it settles does ([`Ticket::answer`]). A solver that couldn't be had, or
@@ -611,37 +611,27 @@ fn solved(
     };
     let translation = match Translation::new(drawn) {
         Ok(translation) => translation,
-        Err(refused) => {
-            let judged = Judged {
-                outcome: Err(named(refused)),
-                diagnosis: None,
-            };
-            return Ok((judged, None));
-        }
+        Err(refused) => return Ok((Judged::unsent(named(refused)), None)),
     };
     let halt = Arc::new(SolveStop(DragStop::new()));
     stop.interrupt_with(Arc::downgrade(&halt) as Weak<dyn Interrupt>);
     let mut solver = solvers.take().map_err(Problems::from)?;
-    let answer = halt
-        .0
-        .run(solver.as_mut(), |solver| translation.solve(solver));
+    let answered = halt.0.run(solver.as_mut(), |solver| {
+        let answer = translation.solve(solver)?;
+        let judged = Judged::read(&translation, &answer, solver)?;
+        Ok((judged, answer))
+    });
     solvers.give_back(solver);
     // Its session's close stopped it, or came as it ended: either way the session is gone,
     // and the drag's words for a stopped solve never reach the client.
-    let answer = match answer {
+    let (mut judged, answer) = match answered {
         _ if stop.closed() => return Err(Problems::from(not_open(session))),
         Err(error) => return Err(Problems::from(named(error))),
-        Ok(answer) => answer,
+        Ok(answered) => answered,
     };
-    let Judged { outcome, diagnosis } = Judged::read(&answer);
-    match outcome {
-        Err(error) if error.code().is_kernel_fault() => Err(Problems::from(named(error))),
-        outcome => {
-            let judged = Judged {
-                outcome: outcome.map_err(named),
-                diagnosis,
-            };
-            Ok((judged, Some(answer)))
-        }
+    judged.outcome = judged.outcome.map_err(named);
+    match judged.outcome {
+        Err(error) if error.code().is_kernel_fault() => Err(Problems::from(error)),
+        _ => Ok((judged, Some(answer))),
     }
 }

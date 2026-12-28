@@ -6,11 +6,14 @@
 
 use super::systems;
 
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::path::Path;
 
+use silico_core::sketch::{SketchSolver, SketchWorker};
 use silico_protocol::{
     Algorithm, Geometry, PointOf, PointValues, SketchGeometry, SketchSystem, SolveStatus, Solved,
-    SolverConstraint, Value,
+    SolverConstraint, Tag, Value,
 };
 use systems::Builder;
 
@@ -473,4 +476,269 @@ fn anchored_sqp_meets_the_constraints_as_near_the_start_as_they_let_it() {
     let solved = solved_once(&s);
     assert_eq!(solved.algorithm, Some(Algorithm::AnchoredSqp));
     assert_at(at(&s, &solved.values, pv), [6.0, 8.0], 1e-7, "the point");
+}
+
+/// Two of each kind of curve, two points, and a value of each dimension's kind, all free but the
+/// dimensions, drawn where no two are level, plumb, parallel, square, tangent, or equal, so no
+/// constraint on them is at a value where its equation says nothing (or says it twice over).
+struct Scattered {
+    b: Builder,
+    lines: [Geometry; 2],
+    circles: [Geometry; 2],
+    arcs: [Geometry; 2],
+    points: [PointOf; 2],
+    length: Value,
+    angle: Value,
+}
+
+fn scattered() -> Scattered {
+    let mut b = Builder::default();
+    let lines = [
+        b.line((0.0, 0.0), (17.0, 3.0)),
+        b.line((5.0, 21.0), (13.0, 33.0)),
+    ];
+    let mut circle = |x: f64, y: f64, r: f64| {
+        let center = b.point_values(x, y);
+        let radius = b.unknown(r);
+        b.add(SketchGeometry::Circle { center, radius })
+    };
+    let circles = [circle(41.0, 7.0, 6.0), circle(58.0, 29.0, 9.0)];
+    // Each arc drawn by its own rules, from 0.3 to 2.1 radians.
+    let mut arc = |x: f64, y: f64, r: f64| {
+        let (from, to) = (0.3_f64, 2.1_f64);
+        let center = b.point_values(x, y);
+        let start = b.point_values(x + r * libm::cos(from), y + r * libm::sin(from));
+        let end = b.point_values(x + r * libm::cos(to), y + r * libm::sin(to));
+        let [radius, start_angle, end_angle] = [r, from, to].map(|v| b.unknown(v));
+        b.add(SketchGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            start,
+            end,
+        })
+    };
+    let arcs = [arc(83.0, 11.0, 8.0), arc(97.0, 37.0, 5.0)];
+    let points =
+        [(3.0, 47.0), (29.0, 53.0)].map(|(x, y)| PointOf::Point(free_point(&mut b, x, y).0));
+    let (length, angle) = (b.fixed(12.0), b.fixed(1.1));
+    Scattered {
+        b,
+        lines,
+        circles,
+        arcs,
+        points,
+        length,
+        angle,
+    }
+}
+
+/// Which constraint it is. A new one is added here, or this doesn't compile; and to
+/// [`every_constraint`], or the test says which place has none.
+fn which(c: &SolverConstraint) -> usize {
+    use SolverConstraint as S;
+    match c {
+        S::ArcRules { .. } => 0,
+        S::Coincident { .. } => 1,
+        S::Horizontal { .. } => 2,
+        S::Vertical { .. } => 3,
+        S::DistanceX { .. } => 4,
+        S::DistanceY { .. } => 5,
+        S::Distance { .. } => 6,
+        S::PointOnLine { .. } => 7,
+        S::Parallel { .. } => 8,
+        S::Perpendicular { .. } => 9,
+        S::Angle { .. } => 10,
+        S::EqualLength { .. } => 11,
+        S::Radius { .. } => 12,
+        S::HorizontalPoints { .. } => 13,
+        S::VerticalPoints { .. } => 14,
+        S::PointLineDistance { .. } => 15,
+        S::PointOnCircle { .. } => 16,
+        S::EqualRadius { .. } => 17,
+        S::TangentLine { .. } => 18,
+        S::TangentCircles { .. } => 19,
+        S::TangentOn { .. } => 20,
+        S::AngleViaPoint { .. } => 21,
+        S::SymmetricLine { .. } => 22,
+        S::MidpointOnLine { .. } => 23,
+        S::SymmetricPoint { .. } => 24,
+    }
+}
+
+/// Every constraint on `s`'s geometry, each on each kind of curve it takes.
+fn every_constraint(s: &Scattered) -> Vec<SolverConstraint> {
+    use SolverConstraint as S;
+    let tag = Tag(1);
+    let ([line, other], [circle, second], [arc, next]) = (s.lines, s.circles, s.arcs);
+    let ([p, q], value) = (s.points, s.length);
+    let (start, end, angle) = (PointOf::Start(line), PointOf::End(line), s.angle);
+    let mut all = vec![
+        S::ArcRules { arc },
+        S::Coincident { tag, a: p, b: q },
+        S::Horizontal { tag, line },
+        S::Vertical { tag, line },
+        S::DistanceX {
+            tag,
+            a: p,
+            b: q,
+            value,
+        },
+        S::DistanceY {
+            tag,
+            a: p,
+            b: q,
+            value,
+        },
+        S::Distance {
+            tag,
+            a: p,
+            b: q,
+            value,
+        },
+        S::PointOnLine {
+            tag,
+            point: p,
+            line,
+        },
+        S::Parallel {
+            tag,
+            a: line,
+            b: other,
+        },
+        S::Perpendicular {
+            tag,
+            a: line,
+            b: other,
+        },
+        S::EqualLength {
+            tag,
+            a: line,
+            b: other,
+        },
+        S::HorizontalPoints { tag, a: p, b: q },
+        S::VerticalPoints { tag, a: p, b: q },
+        S::PointLineDistance {
+            tag,
+            point: p,
+            line,
+            value,
+        },
+        S::SymmetricLine {
+            tag,
+            a: p,
+            b: q,
+            line,
+        },
+        S::MidpointOnLine {
+            tag,
+            a: p,
+            b: q,
+            line,
+        },
+        S::SymmetricPoint {
+            tag,
+            a: start,
+            b: end,
+            center: p,
+        },
+    ];
+    for reversed in [false, true] {
+        all.push(S::Angle {
+            tag,
+            a: line,
+            b: other,
+            reversed,
+            value: angle,
+        });
+    }
+    for round in [circle, arc] {
+        all.push(S::Radius {
+            tag,
+            circle: round,
+            value,
+        });
+        all.push(S::PointOnCircle {
+            tag,
+            point: p,
+            circle: round,
+        });
+        all.push(S::TangentLine {
+            tag,
+            line,
+            circle: round,
+        });
+    }
+    for (a, b) in [(circle, second), (circle, arc), (arc, circle), (arc, next)] {
+        all.push(S::EqualRadius { tag, a, b });
+        for internal in [false, true] {
+            all.push(S::TangentCircles {
+                tag,
+                a,
+                b,
+                internal,
+            });
+        }
+    }
+    // An end tangency: a line's end or an arc's, on a line, a circle, or an arc.
+    for (a, point, b) in [
+        (line, end, other),
+        (line, end, circle),
+        (line, start, arc),
+        (arc, PointOf::End(arc), line),
+        (arc, PointOf::Start(arc), circle),
+        (arc, PointOf::End(arc), next),
+    ] {
+        all.push(S::TangentOn {
+            tag,
+            a,
+            point,
+            b,
+            angle,
+        });
+        all.push(S::AngleViaPoint {
+            tag,
+            a,
+            b,
+            point,
+            angle,
+        });
+    }
+    all
+}
+
+#[test]
+fn each_constraint_alone_takes_the_freedoms_its_equations_say() {
+    // #843: an edit is judged by how many of the constraints' equations repeat the others,
+    // counted from `rows`, so each must be the freedoms PlaneGCS takes for it: its unknowns less
+    // the rank, on geometry that's free, on the worker. The geometry alone: two lines and two
+    // points of 4 and 2 values each, two circles of 3, and two arcs of 9, each less its own four
+    // rules (none of the arcs' given where it's an arc's rules that are asked about), 36 values
+    // in all and 28 freedoms.
+    let mut worker =
+        SketchWorker::start_worker(Path::new(env!("CARGO_BIN_EXE_silico-sketch-worker"))).unwrap();
+    let mut free = |rules: bool, constraint: Option<SolverConstraint>| {
+        let s = scattered();
+        let mut b = s.b;
+        if rules {
+            let rules = s.arcs.map(|arc| SolverConstraint::ArcRules { arc });
+            b.constraints.extend(rules);
+        }
+        b.constraints.extend(constraint);
+        let system = b.system(Algorithm::DogLeg);
+        system.check().unwrap();
+        worker.solve(system).unwrap().dofs
+    };
+    let (alone, unruled) = (free(true, None), free(false, None));
+    assert_eq!((alone, unruled), (28, 36));
+    let mut seen = BTreeSet::new();
+    for constraint in every_constraint(&scattered()) {
+        seen.insert(which(&constraint));
+        let rules = constraint.tag().is_some();
+        let before = if rules { alone } else { unruled };
+        let taken = before - free(rules, Some(constraint));
+        assert_eq!(taken, constraint.rows() as i32, "{constraint:?}");
+    }
+    assert_eq!(seen, (0..=24).collect());
 }

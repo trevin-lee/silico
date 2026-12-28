@@ -1553,9 +1553,9 @@ pub fn silico_side(
 }
 
 /// Silico's merge, made and solved, as its command judges it (`sketch_merge`): refused where
-/// its solve finds constraints redundant that the sketch's solve before it didn't, by the
-/// core's rule (`silico_core::sketch_judge`, #se-no-automatic-fix-up, #se-merge-built). A merge
-/// whose solve fails or conflicts is refused already, by its rules; any other side is as it came.
+/// more of the constraints' equations repeat the others than before it, by the core's rule
+/// (`silico_core::sketch_judge`, #se-no-automatic-fix-up, #se-merge-built). A merge whose solve
+/// fails or conflicts is refused already, by its rules; any other side is as it came.
 fn merge_judged(
     sketch: &Sketch,
     edit: &Edit,
@@ -1570,10 +1570,8 @@ fn merge_judged(
     }
     let mut judged = |sketch: &Sketch| -> Result<Judged, String> {
         let translation = Translation::new(sketch).map_err(|e| e.to_string())?;
-        translation
-            .solve(worker)
-            .map(Judged::of)
-            .map_err(|e| e.to_string())
+        let answer = translation.solve(worker).map_err(|e| e.to_string())?;
+        Judged::read(&translation, &answer, worker).map_err(|e| e.to_string())
     };
     let before = judged(sketch)?;
     let after = judged(&s.edited.sketch)?;
@@ -2196,12 +2194,12 @@ pub fn rule(p: &Prepared) -> Option<Rule> {
         }
         SilicoSide::Gated(_) => return None,
     };
-    // A merge its command judges worse: its solve finding constraints redundant that the
-    // sketch's before didn't, named.
+    // A merge its command judges worse: more of the constraints' equations repeating the others
+    // than before it, those its solve finds redundant named.
     if matches!(p.edit, Edit::Merge { .. })
         && r.code == "over_constrained"
-        && r.message
-            .starts_with("after the merge, the constraints named repeat others")
+        && r.message.starts_with("after the merge, ")
+        && r.message.contains(" of the constraints' equations repeat")
         && !r.elements.is_empty()
         && r.elements
             .iter()

@@ -5289,10 +5289,11 @@ fn a_held_ends_every_place_is_written_at_the_target_in_freecads_sketch() {
 
 #[test]
 fn a_merge_its_command_judges_worse_is_refused_and_agrees_with_freecads_rollback() {
-    // `sketch-edit-sweep` seed 84's case 479 and 90's 254: Silico's merge solves, but finds
-    // constraints redundant that the sketch's solve before it didn't, so its command refuses
-    // it (silico_core::sketch_judge, #se-no-automatic-fix-up, #se-merge-built); FreeCAD's merge
-    // finds them redundant too (-2, 8 of 8 runs each), which its Coincident command rolls back
+    // `sketch-edit-sweep` seed 84's case 479 and 90's 254: Silico's merge solves, but more of
+    // its constraints' equations repeat the others than the sketch's did before it, so its
+    // command refuses it (silico_core::sketch_judge, #se-no-automatic-fix-up, #se-merge-built);
+    // FreeCAD's merge finds the constraints it names redundant too (-2, 8 of 8 runs each),
+    // which its Coincident command rolls back
     // (#se-any-result-whose-solve-is-worse). (Seed 52's case 215 was the same, until Silico
     // refused it as a collapsed symmetry: KNOWN.)
     let mut worker = SketchWorker::start().unwrap();

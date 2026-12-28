@@ -160,6 +160,8 @@ impl Fixture {
 }
 
 /// Why an edit whose solve is worse than before is refused.
+const REPEATS: &str = "an edit that writes geometry is refused where it leaves more of the constraints' equations repeating the others than before it, or its solve worse in kind (a conflict the sketch had already isn't the edit's); a point two tangencies or midpoints hold on one curve is counted once";
+
 const WORSE: &str = "an edit that writes geometry is refused where the sketch's solve after it is worse than before it (a conflict the sketch had already isn't the edit's), as FreeCAD's Coincident command rolls one back";
 
 #[test]
@@ -425,13 +427,13 @@ fn a_merge_of_two_locked_ends_makes_a_lock_redundant_and_is_refused_as_main_roll
         error,
         &json!({
             "code": "over_constrained",
-            "message": "after the merge, the constraints named repeat others, as the sketch's solve before it found none of them do",
+            "message": "after the merge, 2 of the constraints' equations repeat what the others fix, where none did before it",
             "feature": "s0000001",
             "elements": elements,
             "elements_total": 2,
             "parameter": null,
-            "cause": WORSE,
-            "suggestion": "remove the constraints named, then make the merge again",
+            "cause": REPEATS,
+            "suggestion": "remove a constraint that repeats another (those named, where any are; `check` lists the sketch's), then make the merge again",
             "candidates": [],
             "ranking": [],
             "advice": null

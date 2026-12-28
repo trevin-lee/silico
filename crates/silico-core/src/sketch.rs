@@ -900,7 +900,8 @@ impl Diagnosis {
     /// geometry alone, its arcs' rules the only rows. It's the diagnosis of a sketch
     /// [`Translation::new`] refuses, whose constraints never reach the solver (M5.0 open item
     /// 32: two points drawn at one place where a constraint is measured by the line between
-    /// them, an arc that sweeps nothing). It's sent as the solve request is, every point,
+    /// them, an arc that sweeps nothing); and it's what a sketch's constraints take their
+    /// freedoms from ([`Translation::repeats`]). It's sent as the solve request is, every point,
     /// line, circle, and arc as [`Translation::new`] sends it, and the arcs' rules, but no
     /// constraint; the reply's diagnosis is taken before any algorithm runs, so its solve is
     /// never read. An arc that sweeps nothing is sent at its start's angle at both ends
@@ -1802,6 +1803,52 @@ fn unchecked(what: String) -> Error {
 }
 
 impl Translation {
+    /// How many of the equations the sketch's constraints state repeat what the others fix, by
+    /// `diagnosis`, an answer's of this: a count no ID and no order reaches, where which
+    /// constraint the solver flags follows both (docs/ports/sketch-edit.md, decision 10). It's
+    /// the equations stated ([`SolverConstraint::rows`]) less the freedoms they take from the
+    /// geometry: the solver's freedoms for the geometry alone ([`Diagnosis::untranslated`]:
+    /// arcs' own rules can repeat each other, as a split circle's do, and nobody stated them)
+    /// less those `diagnosis` leaves. A point that two or more end tangencies or midpoints hold
+    /// on one curve is counted once: each says it's on the curve inside what else it says, so a
+    /// file can't say both and not repeat that. An `on` beside one is a repeat: it says that
+    /// alone.
+    ///
+    /// None repeats where `diagnosis` flags no constraint, and the geometry isn't asked about:
+    /// PlaneGCS flags one in every set of dependent equations a constraint has one in.
+    pub(crate) fn repeats(
+        &self,
+        diagnosis: &Diagnosis,
+        solver: &mut dyn SketchSolver,
+    ) -> Result<i64, Error> {
+        if diagnosis.conflicting.is_empty()
+            && diagnosis.redundant.is_empty()
+            && diagnosis.partially_redundant.is_empty()
+        {
+            return Ok(0);
+        }
+        let geometry = Diagnosis::untranslated(&self.sketch, solver)?;
+        // PlaneGCS counts below none where constraints are in conflict, with nothing free.
+        let taken = i64::from(geometry.dofs.max(0)) - i64::from(diagnosis.dofs.max(0));
+        let constraints = self.system.constraints.iter();
+        let stated = constraints.filter(|c| c.tag().is_some()).map(|c| c.rows());
+        let mut held: BTreeMap<(&Reference, &Reference), i64> = BTreeMap::new();
+        for c in &self.constraints {
+            if let Some(hold) = c.form.hold()
+                && !matches!(c.form, Form::On { .. })
+            {
+                *held.entry(hold).or_default() += 1;
+            }
+        }
+        let said_again: i64 = held.into_values().map(|holds| holds - 1).sum();
+        Ok(stated.sum::<usize>() as i64 - taken - said_again)
+    }
+
+    /// Its sketch's constraints, by ID.
+    pub(crate) fn constraint_ids(&self) -> BTreeSet<ElementId> {
+        self.constraints.iter().map(|c| c.id.clone()).collect()
+    }
+
     /// Solves this with `solver`, and reads the answer. A reply that can't be trusted, or a
     /// solver that couldn't answer (a crash, a timeout), is the error; what the answer says
     /// about the sketch is the outcome.

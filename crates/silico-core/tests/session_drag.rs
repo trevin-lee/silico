@@ -785,14 +785,16 @@ fn p3_of(text: &str) -> (f64, f64) {
 
 #[test]
 fn a_drag_in_a_sketch_whose_solve_had_a_redundancy_already_ends_and_is_written() {
-    // Every solve flags k0000009 (tag 3) redundant, as it is wherever the points are: the
-    // sketch's solve before the drag ranks a redundancy, as its solve after does, and flags
-    // nothing the one before didn't, so the drag's end is no worse (a problem the sketch
-    // had already isn't the edit's) and stands.
+    // Every solve flags k0000009 (tag 3) redundant, as it is wherever the points are, and as
+    // many of the constraints' equations repeat the others before the drag as after it, so the
+    // drag's end is no worse (a problem the sketch had already isn't the edit's) and stands.
     let f = opened(&chain_held_twice());
     f.sketches.answer(|system| {
         let mut solved = FakeSketches::as_sent(system);
-        solved.redundant = vec![Tag(3)];
+        // The geometry sent alone, for its freedoms, has no constraint to flag.
+        if system.constraints.iter().any(|c| c.tag() == Some(Tag(3))) {
+            solved.redundant = vec![Tag(3)];
+        }
         Ok(solved)
     });
     // A redundancy isn't a conflict: the drag begins.
@@ -816,7 +818,7 @@ fn a_drag_whose_end_the_solve_finds_worse_is_refused_as_the_drags_the_document_a
     // constraint can repeat others in one configuration and not another (two point-on-line
     // constraints of one point, on lines through one point, once the lines are collinear).
     // The sketch as opened, p0000003 at (3, 0), solves clean; the drag leaves it at y = 4,
-    // where the solve flags k0000001, a redundancy the solve before didn't: worse, so the
+    // where the solve flags k0000001, a repeat where the solve before had none: worse, so the
     // drag's end is refused, as every edit that writes geometry is, the document as it was.
     // k0000001 is met there (p0000001 and p0000002 don't move: n0000001 is still 1 long), so
     // the redundancy agrees with the others (decision 5) and the drag's own solve keeps the
@@ -826,7 +828,9 @@ fn a_drag_whose_end_the_solve_finds_worse_is_refused_as_the_drags_the_document_a
         let mut solved = FakeSketches::as_sent(system);
         // p0000003 is the sketch's third geometry after the origin and the two axes (5).
         let p3 = system.point_values(PointOf::Point(Geometry(5))).unwrap();
-        if system.values[p3.y.0 as usize] != 0.0 {
+        // (The geometry sent alone, for its freedoms, has no constraint to flag.)
+        let sent = system.constraints.iter().any(|c| c.tag() == Some(Tag(1)));
+        if sent && system.values[p3.y.0 as usize] != 0.0 {
             solved.redundant = vec![Tag(1)];
         }
         Ok(solved)

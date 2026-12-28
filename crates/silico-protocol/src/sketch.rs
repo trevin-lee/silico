@@ -1756,8 +1756,10 @@ impl SolverConstraint {
         }
     }
 
-    /// How many equations PlaneGCS makes of it.
-    fn rows(&self) -> usize {
+    /// How many equations PlaneGCS makes of it: as many freedoms as it takes, alone, from
+    /// geometry that's free (a silico-sketch test holds each to that on the worker). An edit is
+    /// judged by them (silico-core's `Translation::repeats`).
+    pub fn rows(&self) -> usize {
         match self {
             SolverConstraint::ArcRules { .. } => 4,
             SolverConstraint::Coincident { .. }
