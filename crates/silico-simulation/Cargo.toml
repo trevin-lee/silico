@@ -1,0 +1,44 @@
+[package]
+name = "silico-simulation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# The tests are one program, each file a module of tests/all_simulation.rs
+# (its every_test_file_is_built says which aren't).
+autotests = false
+
+[features]
+# The program that stands in for CalculiX's solver in tests. This crate's own tests turn it on
+# (the dev-dependency on itself below); nothing else should.
+test_ops = ["rustix/process", "rustix/stdio"]
+
+[dependencies]
+rustix = { workspace = true, features = ["fs"] }
+signal-hook.workspace = true
+silico-protocol.workspace = true
+silico-worker.workspace = true
+tracing.workspace = true
+
+[[bin]]
+name = "silico-simulation-worker"
+path = "src/bin/silico-simulation-worker.rs"
+
+[[bin]]
+name = "silico-simulation-test-program"
+path = "src/bin/silico-simulation-test-program.rs"
+required-features = ["test_ops"]
+
+[dev-dependencies]
+# The core's side: the client the tests drive the worker through.
+silico-core.workspace = true
+silico-simulation = { path = ".", features = ["test_ops"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all_simulation"
+path = "tests/all_simulation.rs"

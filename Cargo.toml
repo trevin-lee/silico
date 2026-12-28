@@ -115,8 +115,8 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-quartz-core"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
-# SIGTERM for `silico serve` (MCP's stdio shutdown), through its safe `flag::register`: no
-# `unsafe` of Silico's own.
+# SIGTERM for `silico serve` (MCP's stdio shutdown), and what asks the simulation worker to end,
+# through its safe `flag::register`: no `unsafe` of Silico's own.
 signal-hook = { version = "0.3", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
