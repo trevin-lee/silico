@@ -75,7 +75,7 @@ use crate::references::ListedNames;
 use crate::sketch::{
     Answer, Diagnosed, SketchSolution, SketchSolver, SketchWorker, SolveStopper, Translation,
 };
-use crate::sketch_feature::plus_zero;
+use crate::sketch_feature::{Changes, plus_zero};
 use crate::worker::lock;
 use crate::{Error, ErrorCode};
 use silico_protocol::{CopiesOp, Description, Placement};
@@ -3608,7 +3608,7 @@ struct SketchFeatureCheck {
 
 /// What a feature's result is checked for once it's built: a sketch feature's one solid and
 /// change of volume (design S5, S7), or an M2 boolean's one solid (D2) and change of volume
-/// (S7's rule). Each feature's own,
+/// (S7's rule); and of either's cut, a face of its tool's ([`left_no_face`]). Each feature's own,
 /// decided when its outcome is (`model`), from its solid's stored measures and history and
 /// its base's, however they were had (made, kept in memory, or read from the cache): a step
 /// is shared by every feature alike (its key holds no ID), so a check by step would be the
@@ -5577,7 +5577,7 @@ impl Plan {
                 _ => None,
             }
         };
-        match check {
+        let holds = match check {
             Check::Boolean { op, .. } => {
                 if built.history.as_ref().map_or(1, |h| h.result.solids) > 1 {
                     return Some(false);
@@ -5599,7 +5599,8 @@ impl Plan {
             )),
             // Judged above, every step.
             Check::Pattern(_) => None,
-        }
+        }?;
+        Some(holds && left_no_face(check, built).is_none())
     }
 
     /// The features refused so far, from `done`, and every feature made from one (its base,
@@ -10430,10 +10431,47 @@ fn checked(
             }),
         Check::Pattern(_) => Ok(()),
     };
+    // An M2 cut that couldn't be measured is built, as above: what it took isn't known.
+    let decided = decided.and_then(|()| match (left_no_face(check, built), measures()) {
+        (Some((word, base)), Ok((before, after))) => Err(crate::sketch_feature::no_face_left(
+            &planned.id,
+            word,
+            base,
+            &before,
+            &after,
+        )),
+        _ => Ok(()),
+    });
     match decided {
         Ok(()) => outcome,
         Err(error) => FeatureOutcome::Failed(error),
     }
+}
+
+/// The word and the base of `check`'s feature, where it's a cut by one tool and no face of
+/// `built`, its result, is that tool's. A cut that takes something from one solid and leaves
+/// one leaves a wall, and the wall is its tool's: so one with none took nothing real, or OCCT
+/// got it wrong (docs/ports/booleans.md, *Where Silico differs on purpose*). Read from the
+/// history, never the names, which give a pocket's flat ends to its sketch; and "none" is none
+/// at all, as a right cut's can all be its base's too. A pattern, a mirror, and a hole aren't
+/// asked: a right copy's walls can all lie inside its neighbours'
+/// (docs/design/m6.0-patterns.md, section 4.3).
+fn left_no_face<'a>(check: &'a Check, built: &Built) -> Option<(&'static str, &'a FeatureId)> {
+    let (word, base) = match check {
+        Check::Boolean {
+            op: op @ BooleanOp::Cut,
+            base,
+            ..
+        } => (op.word(), base),
+        Check::SketchFeature(check) if !check.kind.adds() => (check.kind.word(), &check.base),
+        Check::Boolean { .. } | Check::SketchFeature(_) | Check::Hole(_) | Check::Pattern(_) => {
+            return None;
+        }
+    };
+    let history = built.history.as_ref().filter(|h| h.inputs.len() > 1)?;
+    crate::pattern::result_faces(history, 1)
+        .is_empty()
+        .then_some((word, base))
 }
 
 /// Whether a pattern's steps pass its check ([`PatternCheck`]), `built` its base's solid
@@ -14624,6 +14662,126 @@ mod tests {
 #[cfg(test)]
 mod checked_tests {
     use super::*;
+    use crate::sketch_feature::Sketched;
+    use silico_protocol::{
+        ElementCounts, ElementFate, ElementKind, ElementRef, InputHistory, Reported,
+    };
+
+    /// A solid of two faces made of `inputs`, each an input of one face, and what became of
+    /// it. The first is its base's, kept as the first.
+    fn made_of(inputs: &[ElementFate]) -> Built {
+        let of = |face: &ElementFate| InputHistory {
+            faces: vec![face.clone()],
+            ..InputHistory::default()
+        };
+        let history = History {
+            inputs: inputs.iter().map(of).collect(),
+            result: ElementCounts {
+                faces: 2,
+                solids: 1,
+                ..ElementCounts::default()
+            },
+            ..History::default()
+        };
+        let shape = ShapeData::unchecked(silico_protocol::Blob::inline(vec![0]));
+        Built::new(shape, Some(history), None)
+    }
+
+    #[test]
+    fn a_cut_of_one_tool_and_no_other_feature_is_told_when_no_face_of_its_tool_is_left() {
+        let (id, base) = (
+            FeatureId::new("kkkkkkkk").unwrap(),
+            FeatureId::new("bbbbbbbb").unwrap(),
+        );
+        let kept = |n| ElementFate {
+            kept: Some(n),
+            ..ElementFate::default()
+        };
+        let modified = |index| ElementFate {
+            modified: vec![Reported {
+                element: ElementRef {
+                    kind: ElementKind::Face,
+                    index,
+                },
+                position: 1,
+            }],
+            ..ElementFate::default()
+        };
+        let gone = ElementFate::default;
+        let boolean = |op| Check::Boolean {
+            op,
+            base: base.clone(),
+            tool: FeatureId::new("tttttttt").unwrap(),
+        };
+        let swept = |kind| {
+            Check::SketchFeature(SketchFeatureCheck {
+                feature: id.clone(),
+                kind,
+                base: base.clone(),
+            })
+        };
+        let mut cuts = vec![(boolean(BooleanOp::Cut), "cut")];
+        let mut others = vec![
+            boolean(BooleanOp::Fuse),
+            boolean(BooleanOp::Common),
+            swept(Sketched::Loft { adds: true }),
+            Check::Hole(HoleCheck {
+                feature: id.clone(),
+                base: base.clone(),
+            }),
+            Check::Pattern(Arc::new(PatternCheck {
+                kind: PatternFeature::Linear,
+                feature: id.clone(),
+                base: base.clone(),
+                steps: Vec::new(),
+            })),
+        ];
+        cuts.push((swept(Sketched::Loft { adds: false }), "loft_cut"));
+        for kind in SketchFeature::ALL {
+            match kind {
+                SketchFeature::Pocket => cuts.push((swept(kind.into()), "pocket")),
+                SketchFeature::Groove => cuts.push((swept(kind.into()), "groove")),
+                SketchFeature::HelixCut => cuts.push((swept(kind.into()), "helix_cut")),
+                SketchFeature::SweepCut => cuts.push((swept(kind.into()), "sweep_cut")),
+                _ => others.push(swept(kind.into())),
+            }
+        }
+        assert_eq!((cuts.len(), others.len()), (6, 9));
+        for (cut, word) in &cuts {
+            // The tool's one face gone from the result: told, by its word and its base.
+            let told = left_no_face(cut, &made_of(&[kept(1), gone()]));
+            assert_eq!(told, Some((*word, &base)));
+            // There, as it was or a piece of it; or there as the base's own face too, as a
+            // right cut level with its base leaves it: not.
+            for face in [kept(2), modified(2), kept(1), modified(1)] {
+                let built = made_of(&[kept(1), face.clone()]);
+                assert_eq!(left_no_face(cut, &built), None, "{word}: {face:?}");
+            }
+            // No tool to have a face, or no history: nothing to read it from.
+            assert_eq!(left_no_face(cut, &made_of(&[kept(1)])), None, "{word}");
+            let mut unread = made_of(&[]);
+            unread.history = None;
+            assert_eq!(left_no_face(cut, &unread), None, "{word}");
+        }
+        for other in &others {
+            let told = left_no_face(other, &made_of(&[kept(1), gone()]));
+            assert_eq!(told, None, "{other:?}");
+        }
+        // An M2 cut that couldn't be measured, and says why, is built all the same.
+        let (planned, _, inputs) = cut(false);
+        let key = Key([2; 32]);
+        let built = Arc::new(made_of(&[kept(1), gone()]));
+        let why = Error::new(ErrorCode::KernelFailed, "the cut couldn't be measured");
+        let decided = checked(
+            &planned,
+            FeatureOutcome::Built { key, built },
+            &inputs,
+            &BTreeMap::new(),
+            &BTreeMap::from([(key, why)]),
+        );
+        let built = matches!(decided, FeatureOutcome::Built { .. });
+        assert!(built, "{decided:?}");
+    }
 
     /// An M2 cut `kkkkkkkk` of feature 0 (1 mm³) by feature 1, built, its solid `measured`
     /// at `volume` or not.

@@ -997,6 +997,29 @@ pub fn boolean_change_holds(
     judged("", op, "", PatternStep::default(), before, after).is_ok()
 }
 
+/// Why `feature`, a cut (`word`) of `base` by one tool, is refused where its result has
+/// changed but no face of it is the tool's (`recompute`'s `left_no_face`): what it took, as
+/// measured, and what to do if it should take nothing, or if it should take more.
+pub(crate) fn no_face_left(
+    feature: &FeatureId,
+    word: &str,
+    base: &FeatureId,
+    before: &Measured,
+    after: &Measured,
+) -> Error {
+    Error::new(
+        ErrorCode::KernelFailed,
+        format!(
+            "{word} {feature} takes {} mm³ from its base {base}, and none of the result's faces is the {word}'s",
+            format_number(significant(before.volume - after.volume))
+        ),
+    )
+    .with_feature(feature.as_str())
+    .with_suggestion(boolean_advice(Some(&format!(
+        "if the {word} should take nothing, remove or suppress it"
+    ))))
+}
+
 /// What a linear pattern's, polar pattern's, or mirror's step must be, once its result is
 /// one solid (docs/design/m6.0-patterns.md, section 4.2): a change to the volume of what it
 /// builds on (its base, or the step before), by S7's rule and in its words, as

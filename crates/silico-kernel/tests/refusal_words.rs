@@ -9,7 +9,8 @@
 //! else can do it as a possibility. If OCCT ever gets one right, its test fails here, and
 //! the document is right to build. Then an honest refusal of each kind, whose shapes really
 //! are apart, or cover each other: the same words, true of them too, and the advice they
-//! need first. The two of the ten documents that build wrong are held to their volumes.
+//! need first. The two of the ten documents that build wrong are held to their volumes, and
+//! the two that lost their bore in silence are refused: no face of the result is the bore's.
 
 use super::advice::{LEVEL, advice};
 use super::close::assert_close;
@@ -19,11 +20,11 @@ use super::pattern_docs::{
     SOLID, THROUGH, direction, failure, linear_as, of, polar, summary, up, with,
 };
 use super::plane_docs::{TOP, angled, mirror, on_face};
-use super::rebuilt::built;
-use super::sweeps::{TEN, box_at, pad, pocket, polygon, rectangle};
+use super::rebuilt::{built, id};
+use super::sweeps::{TEN, box_at, one_side, pad, pocket, polygon, rectangle};
 
 use silico_core::ErrorCode;
-use silico_core::recompute::Model;
+use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::format_number;
 
 /// Boolean `id`, a `kind` (`fuse`, `cut`, or `common`) of `base` and `tool`.
@@ -286,6 +287,17 @@ fn left_of(corners: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
     kept
 }
 
+/// The area that `n` of the convex polygon `outline` cover, each turned a whole turn over `n`
+/// about the origin from the one before: all of them, less what each shares with the next.
+fn all_round(outline: &[[f64; 2]], n: u32) -> f64 {
+    let (sin, cos) = libm::sincos(std::f64::consts::TAU / f64::from(n));
+    let turned = |&[x, y]: &[f64; 2]| [x * cos - y * sin, x * sin + y * cos];
+    let next: Vec<[f64; 2]> = outline.iter().map(turned).collect();
+    let sides = next.iter().zip(next.iter().cycle().skip(1));
+    let shared = sides.fold(outline.to_vec(), |part, (&a, &b)| left_of(&part, a, b));
+    f64::from(n) * (area(outline) - area(&shared))
+}
+
 /// That `volume` is `right`, or `occts`, OCCT's known wrong one, each to 1e-9 of it, and
 /// nothing else.
 #[track_caller]
@@ -333,12 +345,7 @@ fn eleven_sectors_that_meet_but_for_a_hair_are_right_or_occts_known_wrong_answer
     // 2.1e-5 short of it at the rim, so each two cross. The solid's section is eleven of the
     // outline, less what each shares with the next.
     let outline = [[1.5, 0.0], [5.0, 0.0], [4.2063, 2.7032], [1.2619, 0.811]];
-    let (sin, cos) = libm::sincos(std::f64::consts::TAU / 11.0);
-    let next = outline.map(|[x, y]| [x * cos - y * sin, x * sin + y * cos]);
-    let shared = (0..4).fold(outline.to_vec(), |part, side| {
-        left_of(&part, next[side], next[(side + 1) % 4])
-    });
-    let right = 11.0 * 1.6667 * (area(&outline) - area(&shared));
+    let right = 1.6667 * all_round(&outline, 11);
     assert_close("by hand", right, 112.748_605_110_4, 1e-11);
     let model = built(&[
         polygon("s0000001", "xy", &outline),
@@ -394,6 +401,155 @@ fn a_rod_that_only_touches_a_blocks_side_is_said_to_make_no_valid_solid() {
             "if the shapes only just touch, move one so they clearly overlap or stay clearly apart"
         ))
     );
+}
+
+// --- A cut that leaves no face of its tool ----------------------------------------------------
+
+/// A sector `outline` padded `high`, patterned `n` times all the way round z (`n0000001`), and
+/// a bore of radius `bore` cut through the middle of it (`k0000001`).
+fn bored(outline: &[[f64; 2]], n: u32, high: f64, bore: f64) -> Vec<String> {
+    vec![
+        polygon("s0000001", "xy", outline),
+        pad("p0000001", None, "s0000001", &up(&high.to_string())),
+        polar("n0000001", "p0000001", SOLID, "z", "360", n),
+        format!(
+            r#"{{"id": "d0000001", "type": "cylinder", "v": 1, "name": "Bore", "position": [0, 0, -1], "radius": {bore}, "height": {}}}"#,
+            high + 2.0
+        ),
+        boolean("k0000001", "cut", "n0000001", "d0000001"),
+    ]
+}
+
+/// [`bored`]'s volume by hand, where no two of its sectors leave a gap. Outside the bore,
+/// each covers what one from the axis to the same two corners of its rim would, `outline`'s
+/// second and third; and the bore takes the whole of its disc from those.
+fn bored_by_hand(outline: &[[f64; 2]], n: u32, high: f64, bore: f64) -> f64 {
+    let from_axis = [[0.0, 0.0], outline[1], outline[2]];
+    high * (all_round(&from_axis, n) - std::f64::consts::PI * bore * bore)
+}
+
+#[test]
+fn a_bore_that_leaves_no_face_of_its_own_is_refused_not_built_without_its_hole() {
+    // sectors-11-40-3 and sectors-9-ring-3p175-4 (docs/ports/booleans.md, Known wrong
+    // results): a disc of 11 sectors and a ring of 9, their corners typed to 3 and to 4
+    // decimals, each bored. By hand, each sector is 9.6e-6 and 1.0e-5 rad wider than its share
+    // of the turn, so none leaves a gap, and the bores take π × 14² × 13.333 = 8209.824 mm³,
+    // and 4.00897 (28.08142 less 24.07244). OCCT's take next to nothing, their results valid,
+    // one solid, and over S7's limit (1e-9 of the base's volume): so they built, in silence,
+    // with no hole in them.
+    let disc = [[0.0, 0.0], [40.0, 0.0], [33.65, 21.626]];
+    let ring = [
+        [0.9525, 0.0],
+        [3.175, 0.0],
+        [2.4322, 2.0409],
+        [0.7297, 0.6123],
+    ];
+    for (outline, n, high, bore, right, took) in [
+        (
+            &disc[..],
+            11,
+            13.333,
+            14.0,
+            55_223.726_755_2,
+            "0.00318442077",
+        ),
+        (
+            &ring[..],
+            9,
+            1.0583,
+            1.4287,
+            24.072_443_932_0,
+            "2.06421819e-6",
+        ),
+    ] {
+        let by_hand = bored_by_hand(outline, n, high, bore);
+        assert_close("by hand", by_hand, right, 1e-11);
+        let model = built(&bored(outline, n, high, bore));
+        if let Some(FeatureOutcome::Built { .. }) = model.outcome(&id("k0000001")) {
+            assert_close("mended", summary(&model, "k0000001").volume, right, 1e-9);
+            continue;
+        }
+        assert_said(
+            &model,
+            "k0000001",
+            &format!(
+                "cut k0000001 takes {took} mm³ from its base n0000001, and none of the result's faces is the cut's"
+            ),
+            &advice("if the cut should take nothing, remove or suppress it"),
+        );
+    }
+    // And the advice works: the disc's corners typed to 6 decimals, each joint is within
+    // 4.3e-7 of closed, over 11 × 40 × 13.333333 = 5867 mm² of them: 0.0025 mm³, 5e-8 of it.
+    let disc = [[0.0, 0.0], [40.0, 0.0], [33.650141, 21.625633]];
+    let right = bored_by_hand(&disc, 11, 13.333333, 14.0);
+    assert_close("by hand", right, 55_225.158_709_9, 1e-11);
+    let model = built(&bored(&disc, 11, 13.333333, 14.0));
+    assert_close("bored", summary(&model, "k0000001").volume, right, 5e-8);
+}
+
+#[test]
+fn a_right_cut_is_built_however_its_tools_faces_lie_on_its_bases() {
+    // Whole numbers, each volume by hand: what a rule that a cut leaves a face of its tool's
+    // must never refuse. A cut always does, if only where it went through its base.
+    let mut features = vec![
+        // A boss cut off a 60 × 40 × 10 plate, flush with its top.
+        box_at("b0000001", [0.0; 3], 60.0, 40.0, 10.0),
+        box_at("c0000001", [20.0, 10.0, 10.0], 20.0, 20.0, 15.0),
+        boolean("f0000001", "fuse", "b0000001", "c0000001"),
+        box_at("d0000001", [15.0, 5.0, 10.0], 30.0, 30.0, 20.0),
+        boolean("k0000001", "cut", "f0000001", "d0000001"),
+        // The last 20 of a bar 100 long, by a box of the bar's own section: five of its faces
+        // lie on the bar's.
+        box_at("b0000002", [0.0; 3], 100.0, 10.0, 10.0),
+        box_at("d0000002", [80.0, 0.0, 0.0], 20.0, 10.0, 10.0),
+        boolean("k0000002", "cut", "b0000002", "d0000002"),
+        // A piece fused to a plate's side, taken back by its twin.
+        box_at("b0000003", [0.0; 3], 60.0, 40.0, 10.0),
+        box_at("c0000003", [60.0, 0.0, 0.0], 20.0, 40.0, 10.0),
+        boolean("f0000003", "fuse", "b0000003", "c0000003"),
+        box_at("d0000003", [60.0, 0.0, 0.0], 20.0, 40.0, 10.0),
+        boolean("k0000003", "cut", "f0000003", "d0000003"),
+        // A pocket 5 deep in a 60 × 40 × 20 block, deepened to 12 on its own walls.
+        box_at("b0000004", [0.0, 0.0, -20.0], 60.0, 40.0, 20.0),
+        rectangle("s0000004", "xy", [20.0, 15.0], 20.0, 10.0),
+        pocket("q0000004", "b0000004", "s0000004", &one_side("5")),
+        rectangle("s0000005", "xy", [20.0, 15.0], 20.0, 10.0),
+        pocket("k0000004", "q0000004", "s0000005", &one_side("12")),
+        // A tool past its base, a 40 cube, on every side but one.
+        box_at("b0000005", [0.0; 3], 40.0, 40.0, 40.0),
+        box_at("d0000005", [10.0, -10.0, -10.0], 60.0, 60.0, 60.0),
+        boolean("k0000005", "cut", "b0000005", "d0000005"),
+        // A closed cavity, a 20 cube in a 60 cube, and a rod r 3 up out of it.
+        box_at("b0000006", [0.0; 3], 60.0, 60.0, 60.0),
+        box_at("c0000006", [20.0; 3], 20.0, 20.0, 20.0),
+        boolean("f0000006", "cut", "b0000006", "c0000006"),
+        r#"{"id": "d0000006", "type": "cylinder", "v": 1, "name": "Rod", "position": [30, 30, 30], "radius": 3, "height": 40}"#.to_owned(),
+        boolean("k0000006", "cut", "f0000006", "d0000006"),
+    ];
+    // A box beside its base and 2e-6 short of it, which the fuzzy value (3.7e-5) takes as on
+    // it: it takes nothing by hand, a sliver by OCCT's, and each of its faces in the result is
+    // the base's too. Still built.
+    features.extend([
+        box_at("b0000007", [0.0; 3], 10.000001, 10.0, 20.0),
+        box_at("d0000007", [-10.0, -10.000002, 0.0], 20.0, 10.0, 10.000001),
+        boolean("k0000007", "cut", "b0000007", "d0000007"),
+    ]);
+    let model = built(&features);
+    for (cut, volume) in [
+        ("k0000001", 60.0 * 40.0 * 10.0),
+        ("k0000002", 80.0 * 10.0 * 10.0),
+        ("k0000003", 60.0 * 40.0 * 10.0),
+        ("k0000004", 60.0 * 40.0 * 20.0 - 20.0 * 10.0 * 12.0),
+        ("k0000005", 10.0 * 40.0 * 40.0),
+        (
+            "k0000006",
+            216_000.0 - 8_000.0 - std::f64::consts::PI * 9.0 * 20.0,
+        ),
+    ] {
+        assert_close(cut, summary(&model, cut).volume, volume, 1e-9);
+    }
+    let volume = summary(&model, "k0000007").volume;
+    assert!((volume - 2_000.000_2).abs() < 0.01, "{volume}");
 }
 
 // --- Honest refusals, one of each kind --------------------------------------------------------

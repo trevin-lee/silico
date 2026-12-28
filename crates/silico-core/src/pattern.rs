@@ -691,7 +691,7 @@ pub struct Idle {
 }
 
 /// The faces of the result each of input `input`'s faces is, kept or modified into.
-fn result_faces(history: &History, input: usize) -> BTreeSet<u32> {
+pub(crate) fn result_faces(history: &History, input: usize) -> BTreeSet<u32> {
     history
         .inputs
         .get(input)
