@@ -357,11 +357,19 @@ impl Made {
         })
     }
 
+    /// The level a hole said to be closed at `at` is closed at: that, but up to 0.026 short of
+    /// the ball it ends in, the ball's. A port's cut of the wall may end that soon, where the
+    /// wall is within a ten-thousandth of the ball's surface: √(2 × 3.4 × 0.0001).
+    fn ends_at(&self, at: Length) -> f64 {
+        let (level, foot) = (-at.mm(), *self.levels().last().unwrap());
+        let is_ball = self.bottom == Bottom::Ball && (foot..foot + 0.026).contains(&level);
+        if is_ball { foot } else { level }
+    }
+
     /// That the thread is no longer than its wall is there all round, and that the hole ends no
     /// sooner than that: open, no farther than its wall's first length goes; closed, where
-    /// there's body right past the wall and none in the hole over that, by columns of it, or up
-    /// to 0.026 short of the ball it ends in: a port's cut of the wall may end that soon, where
-    /// the wall is within a ten-thousandth of the ball's surface, √(2 × 3.4 × 0.0001).
+    /// there's body right past the wall and none in the hole over that, by columns of it, where
+    /// [`ends_at`](Self::ends_at) puts it.
     fn holds(&self, whole: Length, end: HoleEnd) -> Result<(), String> {
         let turns = |all: u32| {
             let turn = move |n: u32| f64::from(n) / f64::from(all) * TAU;
@@ -381,8 +389,8 @@ impl Made {
         if at < whole {
             return Err(format!("said whole to {whole:?}, and to end at {at:?}"));
         }
-        let level = -at.mm();
         if matches!(end, HoleEnd::Open { .. }) {
+            let level = -at.mm();
             let ends = self.levels()[self.first() + 1];
             return if level > ends - 1e-5 {
                 Ok(())
@@ -392,9 +400,7 @@ impl Made {
                 ))
             };
         }
-        let foot = *self.levels().last().unwrap();
-        let is_ball = self.bottom == Bottom::Ball && (foot..foot + 0.026).contains(&level);
-        let level = if is_ball { foot } else { level };
+        let level = self.ends_at(at);
         let is_closed = turns(3600).any(|turn| {
             // A ball's as wide as the wall to a ten-millionth so little past its middle, and a
             // rounded root as near it.
@@ -722,7 +728,7 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
     let known = (mm(-starts), to, closed, made.parts_of(0..first, false));
     same("tapped", &of(&stacks[0]), &known)?;
     let is_it = match end {
-        HoleEnd::Closed { at } => (at.mm() + level).abs() < 1e-5,
+        HoleEnd::Closed { at } => (made.ends_at(at) - level).abs() < 1e-5,
         HoleEnd::Open { at, into } => {
             let surface = &part.description.faces[into as usize - 1].surface;
             let next = made.lengths.get(first + 1);
