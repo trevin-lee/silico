@@ -4,15 +4,17 @@
 //! snapshots, `commands/mass_properties.json`, `distance.json`, and `angle.json`, are
 //! generated from.
 
-use schemars::JsonSchema;
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use super::elements::ModelChoiceSchema;
-use super::{Json, RequestFields, ToWire, wire_shape};
+use super::{ErrorSchema, Json, RequestFields, ToWire, wire_shape, words};
 use crate::command::measure::{AngleAnswer, Bodies, DistanceAnswer, MassProperties};
 use crate::command::session::SESSION_ID_PATTERN;
 use crate::command::{ModelChoice, Problems, SessionId};
 use crate::document::json::Node;
-use crate::document::{Angle, FeatureId, Length, Measure};
+use crate::document::{Angle, FeatureId, Length, MaterialFrom, MaterialId, Measure};
 
 /// A `mass_properties` request: the session, the model it reads, and which solid (`None`
 /// for every body).
@@ -54,12 +56,28 @@ impl ToWire for MassPropertiesRequest {
 }
 
 impl ToWire for MassProperties {
+    /// A solid's: the last four, what it's made of and where that's set, both `null` for
+    /// nothing, and its mass or why it has none, one of the two `null`.
     fn to_wire(&self) -> Json<'_> {
+        let material = self.material.as_ref();
         Json::object([
             ("feature", self.feature.to_wire()),
             ("volume", Json::measure(self.volume)),
             ("area", Json::measure(self.area)),
             ("center_of_mass", Json::point(self.center_of_mass)),
+            (
+                "material",
+                Json::or_null(material, |(material, _)| material.to_wire()),
+            ),
+            (
+                "material_from",
+                Json::or_null(material, |(_, from)| Json::str(from.as_str())),
+            ),
+            ("mass", Json::or_null(self.mass.as_ref().ok(), Json::mass)),
+            (
+                "mass_problem",
+                Json::or_null(self.mass.as_ref().err(), ToWire::to_wire),
+            ),
         ])
     }
 }
@@ -103,6 +121,51 @@ pub struct MassPropertiesSchema {
     pub area: Measure,
     /// Its centre of mass, of a uniform density, in global coordinates.
     pub center_of_mass: [Length; 3],
+    /// The material it's made of, by its ID: the one set on the feature its body starts at,
+    /// or else the part's. Null where neither is set.
+    pub material: Option<MaterialId>,
+    /// Where `material` is set. Null with it.
+    pub material_from: Option<MaterialFromSchema>,
+    /// Its mass, in grams: `volume` times its material's density, rounded once, to a
+    /// millionth of a gram, ties to even. Null where it has no material, or its material no
+    /// density: none is ever assumed.
+    pub mass: Option<MassSchema>,
+    /// Why `mass` is null, and what to set: its `feature` is the one the body starts at, and
+    /// its `parameter` `material`, or the material's density
+    /// (`materials.s355j216.density`). Null where there's a mass.
+    pub mass_problem: Option<ErrorSchema>,
+}
+
+/// A mass.
+pub struct MassSchema;
+
+impl JsonSchema for MassSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "Mass".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A mass in grams: a number, to at most 6 decimals.",
+            "type": "number"
+        })
+    }
+}
+
+/// Where a body's material is set.
+pub struct MaterialFromSchema;
+
+impl JsonSchema for MaterialFromSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "MaterialFrom".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        words(
+            "Where a body's material is set: feature (on the feature the body starts at, its own) or part (on the document, for every body with none of its own).",
+            MaterialFrom::ALL.map(MaterialFrom::as_str),
+        )
+    }
 }
 
 /// `mass_properties`' result.

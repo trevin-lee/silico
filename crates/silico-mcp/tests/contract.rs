@@ -527,8 +527,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // M7.5's 19: parameters' request and its two results (a document taken, and one
     // refused), add_parameter's 3, set_parameter's 4, rename_parameter's 4, and
     // remove_parameter's 5; and #517's, commit's result where it writes nothing and finds
-    // the file changed; and QM.2's warning, `tool_material_dropped`.
-    assert_eq!(seen, 238);
+    // the file changed; and QM.2's warning, `tool_material_dropped`; and QM.3's 1,
+    // mass_properties' result of two bodies with a mass.
+    assert_eq!(seen, 239);
 }
 
 #[test]

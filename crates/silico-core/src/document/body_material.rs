@@ -6,6 +6,28 @@
 use super::pattern_gate::roots;
 use super::{Document, Feature, FeatureId, FeatureIndex, MaterialId};
 
+/// Where a body's material is set (docs/design/quantities-and-materials.md, section 3.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialFrom {
+    /// On the feature the body starts at: its own.
+    Feature,
+    /// On the document: the part's, which a body with none of its own has.
+    Part,
+}
+
+impl MaterialFrom {
+    /// Both, in the order the contract lists them.
+    pub const ALL: [MaterialFrom; 2] = [MaterialFrom::Feature, MaterialFrom::Part];
+
+    /// As a read writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            MaterialFrom::Feature => "feature",
+            MaterialFrom::Part => "part",
+        }
+    }
+}
+
 /// The feature each solid's body starts at, and the material in force for it, worked out once
 /// for a document the gate took: each question then costs a look-up, not a walk down a chain.
 pub(crate) struct BodyMaterials<'a> {
@@ -35,10 +57,17 @@ impl<'a> BodyMaterials<'a> {
 
     /// The material in force for `id`'s solid: its body's own, or else the part's, or none.
     pub(crate) fn in_force(&self, id: &FeatureId) -> Option<&'a MaterialId> {
-        self.start(id)?
-            .material
-            .as_ref()
-            .or(self.document.material.as_ref())
+        self.in_force_from(id).map(|(material, _)| material)
+    }
+
+    /// As [`in_force`](Self::in_force), with where it's set.
+    pub(crate) fn in_force_from(&self, id: &FeatureId) -> Option<(&'a MaterialId, MaterialFrom)> {
+        let own = self.start(id)?.material.as_ref();
+        own.map(|material| (material, MaterialFrom::Feature))
+            .or_else(|| {
+                let part = self.document.material.as_ref();
+                part.map(|material| (material, MaterialFrom::Part))
+            })
     }
 }
 
@@ -76,18 +105,20 @@ mod tests {
         let document = crate::document::read(PART.as_bytes()).unwrap();
         crate::document::validate(&document).unwrap();
         let bodies = BodyMaterials::of(&document);
-        for (feature, start, material) in [
-            ("p0000001", "p0000001", "a6082t05"),
+        for (feature, start, material, from) in [
+            ("p0000001", "p0000001", "a6082t05", MaterialFrom::Feature),
             // Down a suppressed feature's `base` as any other's: section 3.3.
-            ("h0000001", "p0000001", "a6082t05"),
+            ("h0000001", "p0000001", "a6082t05", MaterialFrom::Feature),
             // A boolean's body is its base's, never its tool's: section 3.4.
-            ("c0000001", "p0000001", "a6082t05"),
-            ("b0000001", "b0000001", "s355j216"),
-            ("d0000001", "d0000001", "s355j216"),
+            ("c0000001", "p0000001", "a6082t05", MaterialFrom::Feature),
+            ("b0000001", "b0000001", "s355j216", MaterialFrom::Part),
+            ("d0000001", "d0000001", "s355j216", MaterialFrom::Part),
         ] {
             let feature = id(feature);
             assert_eq!(bodies.start(&feature).unwrap().id.as_str(), start);
             assert_eq!(bodies.in_force(&feature).unwrap().as_str(), material);
+            let set = bodies.in_force_from(&feature).unwrap();
+            assert_eq!((set.0.as_str(), set.1), (material, from));
         }
         assert_eq!(bodies.start(&id("zzzzzzzz")), None);
         assert_eq!(bodies.in_force(&id("zzzzzzzz")), None);
