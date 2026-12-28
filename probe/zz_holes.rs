@@ -37,7 +37,7 @@ fn zz_many(seed: u8) {
             // OCCT's refusal, and no reading: counted apart.
             Ok(Err(what)) if what == "not cut" => {
                 not_cut += 1;
-                println!("N not cut: {made:?}");
+                println!("P turned away: {made:?}");
                 continue;
             }
             Ok(Err(what)) => what,
@@ -64,76 +64,76 @@ fn zz_many(seed: u8) {
 }
 
 #[test]
-fn zz_new_21() {
-    zz_many(21);
+fn zz_new_40() {
+    zz_many(40);
 }
 #[test]
-fn zz_new_22() {
-    zz_many(22);
+fn zz_new_41() {
+    zz_many(41);
 }
 #[test]
-fn zz_new_23() {
-    zz_many(23);
+fn zz_new_42() {
+    zz_many(42);
 }
 #[test]
-fn zz_new_24() {
-    zz_many(24);
+fn zz_new_43() {
+    zz_many(43);
 }
 #[test]
-fn zz_old_25() {
-    zz_many(25);
+fn zz_old_44() {
+    zz_many(44);
 }
 #[test]
-fn zz_old_26() {
-    zz_many(26);
+fn zz_old_45() {
+    zz_many(45);
 }
 #[test]
-fn zz_old_27() {
-    zz_many(27);
+fn zz_old_46() {
+    zz_many(46);
 }
 #[test]
-fn zz_old_28() {
-    zz_many(28);
-}
-
-#[test]
-fn zz_more_29() {
-    zz_many(29);
+fn zz_old_47() {
+    zz_many(47);
 }
 
 #[test]
-fn zz_more_30() {
-    zz_many(30);
+fn zz_more_48() {
+    zz_many(48);
 }
 
 #[test]
-fn zz_more_31() {
-    zz_many(31);
+fn zz_more_49() {
+    zz_many(49);
 }
 
 #[test]
-fn zz_more_32() {
-    zz_many(32);
+fn zz_more_50() {
+    zz_many(50);
 }
 
 #[test]
-fn zz_last_33() {
-    zz_many(33);
+fn zz_more_51() {
+    zz_many(51);
 }
 
 #[test]
-fn zz_last_34() {
-    zz_many(34);
+fn zz_last_52() {
+    zz_many(52);
 }
 
 #[test]
-fn zz_last_35() {
-    zz_many(35);
+fn zz_last_53() {
+    zz_many(53);
 }
 
 #[test]
-fn zz_last_36() {
-    zz_many(36);
+fn zz_last_54() {
+    zz_many(54);
+}
+
+#[test]
+fn zz_last_55() {
+    zz_many(55);
 }
 
 /// TEMPORARY: what OCCT leaves of an edge that a port's middle is all but level with.
