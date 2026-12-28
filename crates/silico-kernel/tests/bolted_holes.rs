@@ -1707,7 +1707,7 @@ fn a_bottom_that_comes_out_through_a_slope_is_still_the_bottom() {
     // the hole 16 deep: half its flat bottom is there, its edge across the axis, and the slope
     // cuts the wall from 16 − 3.4 × 0.57735 down. The slope faces back up the hole, but it's under
     // the bottom wherever it's nearer the axis than the wall, so what's in the way is the bottom.
-    let under = |x: f64| -26.0 - (x - 20.0) * (PI / 6.0).tan();
+    let under = |x: f64| -26.0 - (x - 20.0) * libm::tan(PI / 6.0);
     let wedge = across(&[
         [0.0, under(0.0)],
         [60.0, under(60.0)],
