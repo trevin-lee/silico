@@ -19,7 +19,7 @@ use proptest::prelude::*;
 use silico_core::step_worker::{StepReader as _, StepWorker, StepWorkers};
 use silico_core::{Error, ErrorCode};
 use silico_protocol::vec3::dot;
-use silico_protocol::{Blob, StepCame, StepRead};
+use silico_protocol::{Blob, StepCame, StepRead, StepUses};
 
 fn try_read(file: &[u8]) -> Result<StepRead, Error> {
     step().read_step(Blob::inline(file.to_vec()))
@@ -4150,6 +4150,42 @@ fn a_shape_tied_to_one_thats_mapped_is_never_left_behind_or_brought_twice_in_sil
     stand_at(&try_read(&hybrid(0.0).0).unwrap(), &[[5.0; 3]], &[]);
     let (moved, block) = hybrid(100.0);
     assert_eq!(refused(&moved), misplaced(block, [0; 3], [100, 0, 0]));
+}
+
+#[test]
+fn a_tie_of_two_shapes_that_brings_nothing_is_named_with_the_solid_it_doesnt_bring() {
+    // A cube in a part, and a second in a shape of no part's, tied to the part's or to another of
+    // no part's that has a frame alone. OCCT starts from the parts, and goes from shape to shape
+    // by a plain relationship of the two alone, not by one of the general kind.
+    const GENERAL: &str = "REPRESENTATION_RELATIONSHIP";
+    for (kind, is_the_parts) in [(TIE, true), (TIE, false), (GENERAL, true), (GENERAL, false)] {
+        let (mut file, _) = cube();
+        let own = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+        let [bare, other] = [(); 2].map(|()| file.representation("SHAPE_REPRESENTATION", &[]));
+        let second = file.block([100.0, 0.0, 0.0], [10.0; 3]);
+        let held = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[second]);
+        let tie = file.tie(kind, if is_the_parts { own } else { bare }, held);
+        let read = try_read(&file.bytes());
+        let read = read.unwrap_or_else(|error| panic!("{kind}, {is_the_parts}: {error}"));
+        let mut uses = StepUses::default();
+        if kind == TIE && is_the_parts {
+            stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], &[]);
+            uses.placed = 1;
+        } else {
+            stand_at(&read, &[[5.0; 3]], &[second, tie]);
+            uses.left = 1;
+        }
+        assert_eq!(read.uses, uses, "{kind}, {is_the_parts}");
+        // Between two shapes of nothing it loses nothing, and the second cube is in no part.
+        file.replace(tie, format!("{kind}('','',#{bare},#{other})"));
+        let read = try_read(&file.bytes()).unwrap();
+        stand_at(&read, &[[5.0; 3]], &[second]);
+        let uses = StepUses {
+            bare: 1,
+            ..StepUses::default()
+        };
+        assert_eq!(read.uses, uses, "{kind}, between two of nothing");
+    }
 }
 
 #[test]
