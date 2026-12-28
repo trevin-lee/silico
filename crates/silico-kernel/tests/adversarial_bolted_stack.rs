@@ -15,8 +15,8 @@ use std::f64::consts::PI;
 use proptest::prelude::*;
 
 use super::bolted_parts::{
-    AT, Part, about, bar, bodies, cone, cornered, halved, hole_part, mm, one, reaches, read, rod,
-    tapped, thicknesses, wall, whole,
+    AT, Part, about, bar, bar_of, bodies, cone, cornered, halved, hole_part, mm, one, reaches,
+    read, rod, tapped, thicknesses, wall, whole,
 };
 use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
@@ -272,6 +272,18 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<bool>)> {
     let cut = drill(20.0).and(&Part::block([20.0, 16.6, -20.0], [15.0, 6.8, 21.0]).shape);
     let step = Part::block([-1.0, 20.0, -2.0], [62.0, 21.0, 3.0]);
     let stepped = block().less(&cut.shape).less(&step.shape);
+    // A plate 100 across, a flat milled on it and its back leaning by 1 in 10: seen from the hole,
+    // the back's outline, an ellipse's arc, goes more than half a turn to its middle.
+    let round = bar_of(
+        [20.0, 60.0, -20.0],
+        [20.0, 60.0, 0.0],
+        50.0,
+        [-1.0, 0.0, 0.0],
+    );
+    let milled = Part::block([-40.0, 0.0, -21.0], [20.0, 120.0, 22.0]);
+    let under = rod([26.0, 60.0, -75.0], [20.0, 60.0, -15.0], 100.0);
+    let leaning = Part::of(round).less(&milled.shape).less(&under);
+    let leaning = leaning.less(&drill(60.0).shape);
     // The nearest the lid of its lengths, or the farthest from it.
     let length = |part: &Part, is_first: bool| {
         let up = |face: &u32| part.description.faces[*face as usize - 1].centroid[2];
@@ -290,6 +302,7 @@ fn unevenly_ended() -> Vec<(Part, u32, Option<bool>)> {
         (relieved, false, Some(false)),
         (lipped, true, Some(false)),
         (stepped, true, None),
+        (leaning, true, Some(false)),
     ]
     .map(|(part, is_first, closed)| {
         let its = length(&part, is_first);

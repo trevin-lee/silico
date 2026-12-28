@@ -488,6 +488,18 @@ fn short(by: f64) -> f64 {
     (by + PI).rem_euclid(TAU) - PI
 }
 
+/// Whether `at`, from the middle of the ellipse about `its` that `arc` is part of, is inside that.
+fn is_in_ellipse(arc: &EdgeDescription, its: &Axis, at: [f64; 3]) -> bool {
+    let [start, middle, end] = [arc.start, arc.middle, arc.end].map(|at| sub(at, its.origin));
+    // An ellipse is a circle squashed, and an arc's middle halves its turn of that: so its start
+    // and end add up to `by` times its middle, twice the half's cosine, there and here.
+    let by = dot([0, 1, 2].map(|i| start[i] + end[i]), middle) / dot(middle, middle);
+    // And `at` is `a` times the start and `b` times the middle.
+    let turned = |from: [f64; 3], to: [f64; 3]| dot(cross(from, to), its.direction);
+    let [a, b] = [turned(at, middle), turned(start, at)].map(|part| part / turned(start, middle));
+    a * a + b * b + a * b * by < 1.0
+}
+
 /// The part of a turn about an axis that an edge takes, in radians: from where, and how far on
 /// round, less than none where it goes the other way.
 #[derive(Clone, Copy)]
@@ -952,8 +964,11 @@ impl<'a> Read<'a> {
                 }
                 EdgeCurve::Circle { axis: its, radius } if parallel(its.direction, along) => {
                     let toward = seen(its.origin).map(|c| -c);
+                    // About the axis itself its ends are as near as any of it, and which way it
+                    // is to the axis is only the last bits of where it is.
+                    let is_aside = nm(norm(toward)) > MEETS;
                     let part = radius / norm(toward);
-                    self.turns_past(edge, its, toward)
+                    (is_aside && self.turns_past(edge, its, toward))
                         .then(|| [0, 1, 2].map(|i| its.origin[i] + part * toward[i]))
                 }
                 _ => None,
@@ -1178,33 +1193,40 @@ impl<'a> Read<'a> {
     /// The part of a turn about `axis` that `edge` takes, none if it ends in line with its
     /// start, unless it goes all round. It turns the short way to its middle, and from there to
     /// its end: so one that goes out past its end and back, as a port's does in a hole's wall,
-    /// turns no farther than to that. But seen from inside its circle an arc turns one way all
-    /// along, and by more than half a turn to its middle where that's near.
+    /// turns no farther than to that. But seen from inside its circle or ellipse an arc turns one
+    /// way all along, and by more than half a turn to its middle where that's near.
     fn turn(&self, edge: u32, axis: &Axis) -> Option<Turn> {
         /// So little of a turn, in radians, is none: a nanometre, a millimetre off the axis.
         const NONE: f64 = 1e-6;
         let about = self.edge(edge)?;
         let to = [about.start, about.middle, about.end].map(|at| sub(at, axis.origin));
         let [from, middle, end] = to.map(|to| angle(axis, to));
-        if self.close(&[edge]) {
-            // Its middle is across a circle from its start, and seen from in the circle the two
-            // are more than a quarter turn apart.
-            let along = normalize(axis.direction);
-            let [start, across, _] = to.map(|to| cross(to, along));
-            return (dot(start, across) < 0.0).then_some(Turn { from, by: TAU });
-        }
-        let is_inside = |its: &Axis, radius: f64| {
-            // Where the axis goes through the circle's plane.
+        // From the middle of a curve about `its` to where the axis goes through its plane.
+        let through = |its: &Axis| {
             let far = dot(sub(its.origin, axis.origin), its.direction);
             let far = far / dot(axis.direction, its.direction);
-            norm(sub(on_axis(axis, axis.direction, far), its.origin)) < radius
+            sub(on_axis(axis, axis.direction, far), its.origin)
         };
-        let by = match &about.curve {
-            EdgeCurve::Circle { axis: its, radius } if is_inside(its, *radius) => {
-                let [middle, end] = [middle, end].map(|at| (at - from).rem_euclid(TAU));
-                if middle <= end { end } else { end - TAU }
+        let is_inside = match &about.curve {
+            EdgeCurve::Circle { axis: its, radius } => Some(norm(through(its)) < *radius),
+            EdgeCurve::Ellipse { axis: its, .. } if !self.close(&[edge]) => {
+                Some(is_in_ellipse(about, its, through(its)))
             }
-            _ => short(middle - from) + short(end - middle),
+            _ => None,
+        };
+        if self.close(&[edge]) {
+            // The middle of any other is across it from its start, and seen from inside it the
+            // two are more than a quarter turn apart.
+            let along = normalize(axis.direction);
+            let [start, across, _] = to.map(|to| cross(to, along));
+            let is_inside = is_inside.unwrap_or_else(|| dot(start, across) < 0.0);
+            return is_inside.then_some(Turn { from, by: TAU });
+        }
+        let by = if is_inside == Some(true) {
+            let [middle, end] = [middle, end].map(|at| (at - from).rem_euclid(TAU));
+            if middle <= end { end } else { end - TAU }
+        } else {
+            short(middle - from) + short(end - middle)
         };
         (by.abs() > NONE).then_some(Turn { from, by })
     }

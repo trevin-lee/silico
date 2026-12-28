@@ -1707,7 +1707,7 @@ fn a_bottom_that_comes_out_through_a_slope_is_still_the_bottom() {
     // the hole 16 deep: half its flat bottom is there, its edge across the axis, and the slope
     // cuts the wall from 16 − 3.4 × 0.57735 down. The slope faces back up the hole, but it's under
     // the bottom wherever it's nearer the axis than the wall, so what's in the way is the bottom.
-    let under = |x: f64| -26.0 - (x - 20.0) * (PI / 6.0).tan();
+    let under = |x: f64| -26.0 - (x - 20.0) * libm::tan(PI / 6.0);
     let wedge = across(&[
         [0.0, under(0.0)],
         [60.0, under(60.0)],
@@ -1731,13 +1731,10 @@ fn a_bottom_that_comes_out_through_a_slope_is_still_the_bottom() {
     assert_eq!(found.unwrap_err().faults, [closed]);
 }
 
-#[test]
-fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
-    // A plate 100 across with a flat milled 40 off its middle, so its outline is one arc of 286°,
-    // and the hole 40 off that middle another way: from there the arc goes more than half a turn
-    // to its middle. It reads as a plate of straight sides does. A slot 2 wide and 12 long, 1 deep
-    // across the hole's far mouth: tapped, it's whole for 19 and open there.
-    let square = Part::block([0.0, 0.0, -30.0], [60.0, 40.0, 20.0]);
+/// A plate 100 across and 20 thick under [`lid`], a flat milled 40 off its middle, so its outline
+/// is one arc of 286°. [`AT`] is 40 off that middle another way: seen from there the arc goes more
+/// than half a turn to its middle.
+fn milled_round() -> Part {
     let round = bar_of(
         [20.0, 60.0, -30.0],
         [20.0, 60.0, -10.0],
@@ -1745,7 +1742,15 @@ fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
         [-1.0, 0.0, 0.0],
     );
     let milled = Part::block([-40.0, 0.0, -31.0], [20.0, 120.0, 22.0]);
-    let round = Part::of(round).less(&milled.shape);
+    Part::of(round).less(&milled.shape)
+}
+
+#[test]
+fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
+    // It reads as a plate of straight sides does. A slot 2 wide and 12 long, 1 deep across the
+    // hole's far mouth: tapped, it's whole for 19 and open there.
+    let square = Part::block([0.0, 0.0, -30.0], [60.0, 40.0, 20.0]);
+    let round = milled_round();
     let arcs = round.description.edges.iter();
     let arcs = arcs.filter(|edge| matches!(edge.curve, EdgeCurve::Circle { .. }));
     assert_eq!(arcs.count(), 2);
@@ -1766,6 +1771,49 @@ fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
         let listed = walls.map(|wall| Entry::Walls(vec![wall]));
         let stacks = read_across(&[&sunk, &base], &listed, 6.0, 12.0, Some(13.0)).unwrap();
         assert_eq!(stacks[0].head.face, sunk.flat(2, -18.0), "{what}");
+    }
+}
+
+#[test]
+fn a_round_plates_leaning_back_is_across_no_hole_beside_it() {
+    // Those plates' backs lean, 25 down at the hole's middle and rising 1 in 10 along x: so the
+    // round one's outline there is an ellipse's arc. The hole's wall is whole to where the slope
+    // first cuts it, 0.34 above its middle.
+    let under = rod([26.0, 60.0, -85.0], [20.0, 60.0, -25.0], 100.0);
+    let square = Part::block([0.0, 0.0, -30.0], [60.0, 40.0, 20.0]).less(&under);
+    let round = milled_round().less(&under);
+    let arcs = round.description.edges.iter();
+    let arcs = arcs.filter(|edge| matches!(edge.curve, EdgeCurve::Ellipse { .. }));
+    assert_eq!(arcs.count(), 1);
+    // And a bar 200 across that leans by 45°, cut off level under the lid. Its end's outline is a
+    // whole circle, and the hole comes out of that 75 down and 76 off its middle: seen from there
+    // the circle's narrower than it's long, and where it starts and its middle are less than a
+    // quarter turn apart. The end rises 1 in 1 along x, and first cuts the wall 3.4 above.
+    let above = Part::block([-400.0, -200.0, -10.0], [600.0, 300.0, 250.0]);
+    let leaning = Part::rod([20.0, -56.0, -85.0], [-180.0, -56.0, 115.0], 100.0);
+    let leaning = leaning.less(&above.shape);
+    let end = &leaning.description.faces[slope(&leaning) as usize - 1];
+    assert!((end.area - PI * 100.0 * 100.0).abs() < 1e-3, "{}", end.area);
+    for (what, plate, whole) in [
+        ("square", square, 14.66),
+        ("round", round, 14.66),
+        ("a leaning bar", leaning, 71.6),
+    ] {
+        let base = plate.bored(AT, 3.4, -95.0, -9.0);
+        let (to, end) = ends(&base);
+        assert!(near(to, whole), "{what}: {to:?} {end:?}");
+        let into = slope(&base);
+        assert_eq!(end, HoleEnd::Open { at: to, into }, "{what}");
+        // Clamped, a nut has nothing flat to sit on.
+        let (lid, its) = (lid(), lengths(&base)[0]);
+        let listed = [wall(0, lid.round(AT, 4.5)), its].map(|wall| Entry::Walls(vec![wall]));
+        let found = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(13.0));
+        let sloped = Fault::NotFlat {
+            wall: its,
+            side: Side::Nut,
+            face: into,
+        };
+        assert_eq!(found.unwrap_err().faults, [sloped], "{what}");
     }
 }
 
