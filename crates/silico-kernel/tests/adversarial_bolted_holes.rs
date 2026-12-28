@@ -145,7 +145,12 @@ impl Port {
         let (apart, turned) = (self.apart(other), self.turned(other));
         let ends = [(self, other), (other, self)].into_iter().all(|(a, b)| {
             let is_beside = (b.aside.abs() - b.radius).abs() < 0.05 && turned > 1.0 - 1e-9;
-            a.through || if self.is_in_line(other) { b.through } else { !is_beside }
+            a.through
+                || if self.is_in_line(other) {
+                    b.through
+                } else {
+                    !is_beside
+                }
         });
         let is_turned = self.is_in_line(other) || turned > 0.2;
         let is_met = apart < sum - 0.1 && (apart - less).abs() > 0.1 && is_turned && ends;
@@ -344,7 +349,9 @@ impl Made {
         let is_closed = turns(3600).any(|turn| {
             // A ball's as wide as the wall to a ten-millionth so little past its middle.
             let [above, past] = [(R + 1e-6, level + 1e-3), (R - 1e-8, level - 1e-3)];
-            [above, past].into_iter().all(|(off, level)| self.is_body(off, turn, level))
+            [above, past]
+                .into_iter()
+                .all(|(off, level)| self.is_body(off, turn, level))
         });
         if is_closed {
             Ok(())
@@ -488,13 +495,18 @@ fn bowl(at: [f64; 3], radius: f64) -> Shape {
 fn highest(part: &Part) -> u32 {
     let top = |face: &u32| {
         let edges = &part.topology.face_edges[*face as usize - 1];
-        let edges = edges.iter().map(|&edge| &part.description.edges[edge as usize - 1]);
+        let edges = edges
+            .iter()
+            .map(|&edge| &part.description.edges[edge as usize - 1]);
         let ends = edges.flat_map(|edge| [edge.start[2], edge.middle[2], edge.end[2]]);
         ends.fold(f64::NEG_INFINITY, f64::max)
     };
     let walls = part.rounds_down(AT, R).into_iter();
     // The first of those as high.
-    walls.rev().max_by(|a, b| top(a).total_cmp(&top(b))).unwrap()
+    walls
+        .rev()
+        .max_by(|a, b| top(a).total_cmp(&top(b)))
+        .unwrap()
 }
 
 /// A nut or a head that's too wide, or a plate that doesn't fit, or an edge that isn't whole, or
@@ -665,9 +677,7 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
     if made.is_opened() {
         return match got {
             Err(reading) if refused(&reading, Side::Nut) => Ok(()),
-            Err(reading) if !made.is_whole(0.0, starts) && refused(&reading, Side::Head) => {
-                Ok(())
-            }
+            Err(reading) if !made.is_whole(0.0, starts) && refused(&reading, Side::Head) => Ok(()),
             // On a floor of it past its wall.
             Ok(_)
                 if made.lengths[first..]
@@ -694,9 +704,7 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
         Err(reading) if !made.is_whole(0.0, starts) && refused(&reading, Side::Head) => {
             return Ok(());
         }
-        Err(reading)
-            if !made.is_whole(starts - 0.01, -THICK) && refused(&reading, Side::Nut) =>
-        {
+        Err(reading) if !made.is_whole(starts - 0.01, -THICK) && refused(&reading, Side::Nut) => {
             return Ok(());
         }
         got => got.map_err(|reading| format!("clamped: {:?}", reading.faults))?,

@@ -20,9 +20,7 @@ use super::bolted_parts::{
 };
 use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{
-    Cut, Entry, Fault, Foot, HoleEnd, Holes, Reading, Stack, stacks,
-};
+use silico_core::bolted::stack::{Cut, Entry, Fault, Foot, HoleEnd, Holes, Reading, Stack, stacks};
 use silico_core::document::{Angle, Length};
 use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism};
 use silico_protocol::vec3::{dot, norm, sub};
