@@ -114,12 +114,30 @@ pub fn step<P: AppKernel>(h: &mut AppUi<P>) {
     h.step();
 }
 
-/// Frames stepped until `done` holds, within the kernel's [`AppKernel::WAIT`].
+/// One frame as the window gives it: asked to close if the last frame told it to, as eframe
+/// asks an app whose own command closes its window. A close the app holds while an edit is
+/// answered is asked for again so, and `egui_kittest` drops the command.
+pub fn window_step<P: AppKernel>(h: &mut AppUi<P>) {
+    if window_told(h, ViewportCommand::Close) {
+        close_window(h);
+        // eframe ends the app at a close it isn't told to cancel.
+        assert!(
+            window_told(h, ViewportCommand::CancelClose)
+                || !h.state().tabs().iter().any(|tab| tab.unsaved()),
+            "the window closed with an edit unsaved"
+        );
+    } else {
+        step(h);
+    }
+}
+
+/// Frames stepped ([`window_step`]) until `done` holds, within the kernel's
+/// [`AppKernel::WAIT`].
 #[track_caller]
 pub fn step_until<P: AppKernel>(h: &mut AppUi<P>, what: &str, done: impl Fn(&AppUi<P>) -> bool) {
     let deadline = Instant::now() + P::WAIT;
     loop {
-        step(h);
+        window_step(h);
         if done(h) {
             return;
         }
@@ -260,7 +278,7 @@ pub fn close_window<P: AppKernel>(h: &mut AppUi<P>) {
 
 /// egui's `animation_time`, in every style, `seconds`: what decides whether the viewport eases
 /// to a view worked out whole (Home, Fit, a named view, Look At) or takes it at once
-/// (`silico_app::transition::Motion::of`). The view transitions' own tests set it above 0.
+/// (`viewport::motion_of`). The view transitions' own tests set it above 0.
 pub fn animation_time<S>(h: &Harness<'_, S>, seconds: f32) {
     h.ctx.all_styles_mut(|style| style.animation_time = seconds);
 }
@@ -330,11 +348,22 @@ pub fn tab_named<'a, P: AppKernel>(h: &'a AppUi<P>, name: &str) -> &'a silico_ap
 
 /// The question's button `label`, the last of that label (after the app bar's Save).
 pub fn answer_question<P: AppKernel>(h: &mut AppUi<P>, label: &str) {
+    if off(h, label) {
+        step_until(h, "the answer on", |h| !off(h, label));
+    }
     h.query_all_by_role_and_label(Role::Button, label)
         .last()
         .unwrap()
         .click_accesskit();
     step(h);
+}
+
+/// Whether the button `label` of the question up is off (a close's Save, while a change is
+/// still to answer), or there's none.
+pub fn off<P: AppKernel>(h: &AppUi<P>, label: &str) -> bool {
+    h.query_all_by_role_and_label(Role::Button, label)
+        .last()
+        .is_none_or(|button| button.accesskit_node().is_disabled())
 }
 
 /// What Revert to saved's question says, in Close's words.

@@ -263,14 +263,18 @@ fn the_harness_catches_each_measure_freecad_gives_otherwise() {
         .iter()
         .position(|c| c.locked.is_some())
         .unwrap();
-    reported(0, &|t| t.values[lock] += PI, "locked");
+    reported(0, &|t| *t.values[lock].as_mut().unwrap() += PI, "locked");
     reported(0, &|t| t.code = -3, "FreeCAD's solve gave -3");
     let reference = models[1]
         .constraints
         .iter()
         .position(|c| !c.driving)
         .unwrap();
-    reported(1, &|t| t.values[reference] += 1e-3, "reference");
+    reported(
+        1,
+        &|t| *t.values[reference].as_mut().unwrap() += 1e-3,
+        "reference",
+    );
 }
 
 #[test]
@@ -401,4 +405,25 @@ fn how_each_side_ended_is_compared_as_the_harness_says_they_agree() {
         let how = compare(&m, &ours, &theirs);
         assert_eq!(how.is_empty(), agrees, "{why}: {how:?}");
     }
+}
+
+#[test]
+fn a_value_freecad_hasnt_is_never_shown_as_one_it_gave() {
+    // The nightly sweep's extend_254_479 read as FreeCAD solving to NaN: the harness's own
+    // stand-in for a constraint FreeCAD has no counterpart of. FreeCAD's solve of the corner
+    // succeeding where Silico refuses, FreeCAD's value for k0000002 missing, and its
+    // coincidence, the model's last constraint, no constraint of Silico's: the two it gave,
+    // each by its constraint.
+    use silico_core::{Error, ErrorCode};
+    let m = model(&corner(""));
+    let failed = Err(Error::new(ErrorCode::SolveFailed, "made up here"));
+    let (mut theirs, mut ours) = ended(0, failed);
+    (theirs.dof, ours.dofs) = (2, 2);
+    theirs.values = vec![Some(0.0), None, Some(0.25), Some(7.0)];
+    let how = compare(&m, &ours, &theirs);
+    assert_eq!(how.len(), 1, "{how:?}");
+    assert!(
+        how[0].contains("degrees of freedom 2, values [k0000001 0, k0000003 0.25])"),
+        "{how:?}"
+    );
 }

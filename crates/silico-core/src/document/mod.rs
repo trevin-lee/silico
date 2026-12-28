@@ -3,6 +3,7 @@
 //! Reading checks each value on its own; whether features fit together, and the kernel can
 //! make each, is the validation gate's ([`validate`]).
 
+mod body_material;
 pub mod chain;
 mod decode;
 mod diff;
@@ -12,6 +13,8 @@ mod fingerprint;
 mod hole;
 mod index;
 pub mod json;
+mod material;
+mod material_gate;
 mod model;
 mod parameter;
 mod parameter_gate;
@@ -29,25 +32,33 @@ pub mod undo;
 mod validate;
 pub(crate) mod write;
 
+pub(crate) use body_material::BodyMaterials;
 pub(crate) use decode::{
     angle_suggestion, area_suggestion, field_name, length_suggestion, shown_number,
 };
 
 pub(crate) use decode::{new_parameter, optional_members, parameter_value, string, string_refused};
-pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
+pub use diff::{
+    Change, MaterialChange, ParameterChange, ParameterField, diff, diff_materials, diff_parameters,
+    diff_until,
+};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
 #[cfg(test)]
 pub(crate) use index::looked_up;
+pub(crate) use material::{Held, MATERIAL_KEYS, in_material_order};
+pub use material::{
+    MAX_MATERIAL_NAME_BYTES, MAX_MATERIAL_TEXT_BYTES, MAX_MATERIALS, Material, MaterialId,
+};
 pub(crate) use model::TURN_BILLIONTHS;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
     FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
-    ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
-    Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation, TurnExtent, Units,
-    copyable_types,
+    ID_LENGTH, ItemId, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent,
+    PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation, TurnExtent,
+    Units, copyable_types,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -68,7 +79,8 @@ pub(crate) use pattern::{sorted_features, sorted_skip};
 pub(crate) use pattern_gate::TURN_NDEG;
 pub use plane::{PlaneMethod, PlaneReference};
 pub use quantity::{
-    ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
+    ANGLE_DECIMALS, Angle, Density, Expansion, LENGTH_DECIMALS, Length, MATERIAL_DECIMALS,
+    NumberError, PROPORTION_DECIMALS, Proportion, Stress,
 };
 pub(crate) use quantity::{number_exponent, write_decimal};
 pub(crate) use reach::written_features;
@@ -141,6 +153,18 @@ pub(crate) fn read_feature(index: usize, node: json::Node) -> Result<Feature, Er
     decode::feature(index, node)
 }
 
+/// The material the reader's tree `node` holds, read as [`read`] reads each of a document's
+/// materials, its refusals' paths by its ID (`materials.s355j216.density`).
+pub(crate) fn read_material(node: json::Node) -> Result<Material, Error> {
+    decode::material(0, node, &mut material::MaterialKeys::default())
+}
+
+/// The material's ID the reader's tree `node` holds, read as [`read`] reads the document's
+/// own `material`, the part's.
+pub(crate) fn read_part_material(node: json::Node) -> Result<MaterialId, Error> {
+    decode::material_reference(node, None)
+}
+
 /// The document's canonical text: the same document always writes the same bytes. Refused
 /// if the text would be more than [`json::MAX_DOCUMENT_LEN`], as `read` would refuse it.
 pub fn write(document: &Document) -> Result<String, Error> {
@@ -165,6 +189,17 @@ pub fn write_feature(feature: &Feature) -> Result<String, Error> {
         )
         .with_feature(feature.id.as_str())
         .with_suggestion(smaller(feature))
+    })
+}
+
+/// One material's canonical text, on one line, as the document's canonical form writes it. A
+/// material of a document that was read always fits, since the document's text holds it.
+pub(crate) fn write_material(material: &Material) -> Result<String, Error> {
+    write::material_text(material, json::MAX_DOCUMENT_LEN).map_err(|write::TooLong| {
+        Error::bug(format!(
+            "material {} is longer than the document that holds it",
+            material.id
+        ))
     })
 }
 

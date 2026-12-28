@@ -1,11 +1,14 @@
 //! `add_feature`, `set_field`, `remove_feature`, `replace_text`, and `move_feature`'s wire
 //! types (docs/design/m4.1-command-api.md, sections 5 and 7; docs/design/m5.0-app.md,
 //! section 7, for `add_feature`'s `before`, `remove_feature`'s `rewired`, and
-//! `move_feature`): their requests, read strictly ([`AddFeatureRequest`],
+//! `move_feature`; docs/design/quantities-and-materials.md, sections 3.3 and 6, for what they
+//! take and answer of materials): their requests, read strictly ([`AddFeatureRequest`],
 //! [`SetFieldRequest`], [`RemoveFeatureRequest`], [`ReplaceTextRequest`],
 //! [`MoveFeatureRequest`]); their results, written field for field ([`ToWire`]: a feature as
 //! the document's canonical form writes it, a field's value as the document holds it, each
-//! `base` and `tool` an edit of the chain changed as a [`Rewired`]); and the mirrors their
+//! `base` and `tool` an edit of the chain changed as a [`Rewired`], the `material` it moved as
+//! a [`MaterialMoved`], and each body whose material it changed unnamed as a
+//! [`BodyMaterial`]); and the mirrors their
 //! snapshots, `commands/add_feature.json`, `set_field.json`, `remove_feature.json`,
 //! `replace_text.json`, and `move_feature.json`, are generated from. A request's shape is
 //! read here; the feature an edit gives and the value it sets are read by the document's own
@@ -19,11 +22,12 @@ use super::transaction::CommitResultSchema;
 use super::{Json, RequestFields, ToWire, wire_shape, words};
 use crate::command::session::SESSION_ID_PATTERN;
 use crate::command::{
-    Added, FieldSet, Moved, Problems, Removed, Replaced, Revision, SessionId, Suppressed,
+    Added, BodyMaterial, FieldSet, Moved, Problems, Removed, RemovedItem, Replaced, Revision,
+    SessionId, Suppressed,
 };
-use crate::document::chain::Rewired;
+use crate::document::chain::{MaterialMoved, Rewired};
 use crate::document::json::Node;
-use crate::document::{AxisToken, ElementName, Feature, FeatureId};
+use crate::document::{AxisToken, ElementName, Feature, FeatureId, ItemId, Material, MaterialId};
 
 /// An `add_feature` request: the session, the revision the edit was made against, the
 /// feature to add it before (none for the end), and the feature, an object as the document
@@ -153,13 +157,14 @@ impl ToWire for SuppressFeatureRequest {
     }
 }
 
-/// A `set_field` request: the session, the revision the edit was made against, the feature,
-/// the field's path, and its value, read by the document's reader as that field is.
+/// A `set_field` request: the session, the revision the edit was made against, the feature
+/// or material (none for the part's own `material`), the field's path, and its value, read by
+/// the document's reader as that field is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetFieldRequest {
     pub session: SessionId,
     pub revision: Revision,
-    pub feature: FeatureId,
+    pub feature: Option<ItemId>,
     pub field: String,
     pub value: Node,
 }
@@ -170,7 +175,7 @@ impl SetFieldRequest {
         RequestFields::read(node, |f| {
             let session = f.session();
             let revision = f.revision("revision");
-            let feature = f.feature("feature");
+            let feature = f.nullable_feature_or_material("feature");
             let field = f.string("field");
             let value = f.node("value");
             Some(SetFieldRequest {
@@ -190,7 +195,10 @@ impl ToWire for SetFieldRequest {
         Json::object([
             ("session", self.session.to_wire()),
             ("revision", self.revision.to_wire()),
-            ("feature", self.feature.to_wire()),
+            (
+                "feature",
+                Json::or_null(self.feature.as_ref(), ToWire::to_wire),
+            ),
             ("field", Json::str(&self.field)),
             ("value", Json::node(&self.value)),
         ])
@@ -198,12 +206,12 @@ impl ToWire for SetFieldRequest {
 }
 
 /// A `remove_feature` request: the session, the revision the edit was made against, and the
-/// feature.
+/// feature or material.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoveFeatureRequest {
     pub session: SessionId,
     pub revision: Revision,
-    pub feature: FeatureId,
+    pub feature: ItemId,
 }
 
 impl RemoveFeatureRequest {
@@ -212,7 +220,7 @@ impl RemoveFeatureRequest {
         RequestFields::read(node, |f| {
             let session = f.session();
             let revision = f.revision("revision");
-            let feature = f.feature("feature");
+            let feature = f.feature_or_material("feature");
             Some(RemoveFeatureRequest {
                 session: session?,
                 revision: revision?,
@@ -287,14 +295,57 @@ fn rewired(rewired: &[Rewired]) -> Json<'_> {
     Json::array(rewired.iter().map(ToWire::to_wire))
 }
 
+impl ToWire for MaterialId {
+    /// Its 8 characters.
+    fn to_wire(&self) -> Json<'_> {
+        Json::str(self.as_str())
+    }
+}
+
+impl ToWire for MaterialMoved {
+    /// A body's `material` an edit moved: the material, the feature that held it, and the
+    /// feature that holds it now.
+    fn to_wire(&self) -> Json<'_> {
+        Json::object([
+            ("material", self.material.to_wire()),
+            ("from", self.from.to_wire()),
+            ("to", self.to.to_wire()),
+        ])
+    }
+}
+
+impl ToWire for BodyMaterial {
+    /// A body whose material an edit changed: the body, by its last feature, the material it
+    /// had, and the one it has (`null` for none).
+    fn to_wire(&self) -> Json<'_> {
+        Json::object([
+            ("feature", self.feature.to_wire()),
+            ("from", Json::or_null(self.from.as_ref(), ToWire::to_wire)),
+            ("to", Json::or_null(self.to.as_ref(), ToWire::to_wire)),
+        ])
+    }
+}
+
+/// Each of `materials`, in its order.
+fn materials(materials: &[BodyMaterial]) -> Json<'_> {
+    Json::array(materials.iter().map(ToWire::to_wire))
+}
+
+/// The `material` an edit moved, or `null`.
+fn material_moved(moved: Option<&MaterialMoved>) -> Json<'_> {
+    Json::or_null(moved, ToWire::to_wire)
+}
+
 impl ToWire for Added {
     /// `add_feature`'s result: the feature as the document now holds it, its place, what it
-    /// rewired, whether the document changed, and the commit outside a transaction.
+    /// rewired, each body whose material it changed, whether the document changed, and the
+    /// commit outside a transaction.
     fn to_wire(&self) -> Json<'_> {
         Json::object([
             ("feature", Json::feature(&self.feature)),
             ("index", Json::count(self.index)),
             ("rewired", rewired(&self.rewired)),
+            ("materials", materials(&self.materials)),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -305,14 +356,16 @@ impl ToWire for Added {
 }
 
 impl ToWire for FieldSet {
-    /// `set_field`'s result: the feature and field, the field's value before and after,
-    /// whether the document changed, and the commit outside a transaction.
+    /// `set_field`'s result: the feature or material (`null` for the part) and field, the
+    /// field's value before and after, each body whose material it changed unnamed, whether
+    /// the document changed, and the commit outside a transaction.
     fn to_wire(&self) -> Json<'_> {
         Json::object([
-            ("feature", self.feature.to_wire()),
+            ("feature", Json::or_null(self.of.id(), Json::str)),
             ("field", Json::str(&self.field)),
             ("before", Json::field(&self.field, &self.before)),
             ("after", Json::field(&self.field, &self.after)),
+            ("materials", materials(&self.materials)),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -323,13 +376,23 @@ impl ToWire for FieldSet {
 }
 
 impl ToWire for Removed {
-    /// `remove_feature`'s result: the feature as the document held it, its place, what its
-    /// removal rewired, whether the document changed, and the commit outside a transaction.
+    /// `remove_feature`'s result: the feature or the material as the document held it, the
+    /// other `null`, its place, what its removal rewired and the `material` it moved, whether
+    /// the document changed, and the commit outside a transaction.
     fn to_wire(&self) -> Json<'_> {
+        let (feature, material) = match &self.item {
+            RemovedItem::Feature(feature) => (Json::feature(feature), Json::null()),
+            RemovedItem::Material(material) => (Json::null(), Json::material(material)),
+        };
         Json::object([
-            ("feature", Json::feature(&self.feature)),
+            ("feature", feature),
+            ("material", material),
             ("index", Json::count(self.index)),
             ("rewired", rewired(&self.rewired)),
+            (
+                "material_moved",
+                material_moved(self.material_moved.as_ref()),
+            ),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -340,14 +403,19 @@ impl ToWire for Removed {
 }
 
 impl ToWire for Moved {
-    /// `move_feature`'s result: the feature, where it was and where it is, what it rewired,
-    /// whether the document changed, and the commit outside a transaction.
+    /// `move_feature`'s result: the feature, where it was and where it is, what it rewired and
+    /// the `material` it moved, whether the document changed, and the commit outside a
+    /// transaction.
     fn to_wire(&self) -> Json<'_> {
         Json::object([
             ("feature", self.feature.to_wire()),
             ("from", Json::count(self.from)),
             ("to", Json::count(self.to)),
             ("rewired", rewired(&self.rewired)),
+            (
+                "material_moved",
+                material_moved(self.material_moved.as_ref()),
+            ),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -393,8 +461,9 @@ impl ToWire for Replaced {
 /// A feature to add: one as the document writes it, as the document's reader takes it for
 /// `add_feature` (`edit::add_feature`): its `id` and `v` left out if wanted (the core makes an
 /// ID, and gives the type's current version), and no `fingerprint`; and `null` for any
-/// member it may leave out (its `id`, `v`, and `note`, a pad's or revolve's `base`, and its
-/// fingerprint, which it can only leave out), taken as left out.
+/// member it may leave out but `suppressed` (its `id` and `v`, those
+/// `document::optional_members` names, and its fingerprint, which it can only leave out),
+/// taken as left out.
 pub struct NewFeatureSchema;
 
 impl JsonSchema for NewFeatureSchema {
@@ -409,11 +478,10 @@ impl JsonSchema for NewFeatureSchema {
                 "description".to_owned(),
                 serde_json::Value::String(
                     "A feature as the document writes it, to add to the timeline. \
-                     Its id may be left out, for one the core makes that no feature holds, and \
-                     its v, for the type's current version. A fingerprint is refused, but for \
-                     null: a commit writes it. Each member the feature may leave out (its id, \
-                     v, note, and fingerprint, and a pad's or revolve's base) may be given as \
-                     null, which is the same as leaving it out."
+                     Its id may be left out, for one the core makes, and its v, for the type's \
+                     current version. A fingerprint is refused, but for null: a commit writes \
+                     it. Any member the feature may leave out, but suppressed, may be given \
+                     as null, which is the same as leaving it out."
                         .to_owned(),
                 ),
             );
@@ -421,13 +489,19 @@ impl JsonSchema for NewFeatureSchema {
                 for (key, said) in [
                     (
                         "id",
-                        Some(
-                            "Its ID: null, or left out, for one the core makes that no feature holds.",
-                        ),
+                        Some("Its ID: null, or left out, for one the core makes."),
                     ),
                     (
                         "v",
                         Some("Its version: null, or left out, for the type's current version."),
+                    ),
+                    (
+                        "material",
+                        Some(
+                            "The material of the body this feature starts, by its ID: only on a \
+                             feature that makes a solid and has no base. Null or left out, the \
+                             body has the part's.",
+                        ),
                     ),
                     ("note", None),
                 ] {
@@ -570,7 +644,7 @@ impl JsonSchema for FieldValueSchema {
         schemars::json_schema!({
             "description": "A field's value, as the document writes that field: a number, a \
                             string, true or false, a list, an object, or null (for a field the \
-                            feature hasn't, or a note removed). Where the field takes an \
+                            feature hasn't, or one it may leave out). Where the field takes an \
                             expression, a string starting with = is one."
         })
     }
@@ -626,6 +700,30 @@ impl JsonSchema for InputFieldSchema {
     }
 }
 
+/// A body whose material an edit changed without naming one.
+#[derive(JsonSchema)]
+#[schemars(rename = "BodyMaterial", transform = wire_shape)]
+pub struct BodyMaterialSchema {
+    /// The body, by its last feature.
+    pub feature: FeatureId,
+    /// The material it had: its own or the part's, null where it had neither.
+    pub from: Option<MaterialId>,
+    /// The material it has: its own or the part's, null where it has neither.
+    pub to: Option<MaterialId>,
+}
+
+/// A body's material an edit moved to the feature the body now starts at.
+#[derive(JsonSchema)]
+#[schemars(rename = "MaterialMoved", transform = wire_shape)]
+pub struct MaterialMovedSchema {
+    /// The material.
+    pub material: MaterialId,
+    /// The feature that held it.
+    pub from: FeatureId,
+    /// The feature that holds it now, where the body starts.
+    pub to: FeatureId,
+}
+
 /// `add_feature`'s result.
 #[derive(JsonSchema)]
 #[schemars(rename = "AddFeatureResult", transform = wire_shape)]
@@ -639,13 +737,17 @@ pub struct AddFeatureResultSchema {
     /// Each feature whose `base` or `tool` now names the new feature instead of the input
     /// it consumes, in timeline order: empty at the end.
     pub rewired: Vec<RewiredSchema>,
+    /// Each body whose material the insert changed, by the body's last feature, in timeline
+    /// order: from the material it had and to the one it has, each by ID (the part's where
+    /// the body's start holds none; null for none). Empty at the end.
+    pub materials: Vec<BodyMaterialSchema>,
     /// Whether the document changed: always, a feature added.
     pub changed: bool,
     /// Outside a transaction, the commit that saved the edit; null inside one.
     pub commit: Option<CommitResultSchema>,
 }
 
-/// `set_field`'s request: set one field of one feature.
+/// `set_field`'s request: set one field of one feature or material, or the part's material.
 #[derive(JsonSchema)]
 #[schemars(rename = "SetFieldRequest", transform = wire_shape)]
 pub struct SetFieldRequestSchema {
@@ -656,15 +758,16 @@ pub struct SetFieldRequestSchema {
     /// refused as a `conflict`.
     #[schemars(range(min = 1))]
     pub revision: u64,
-    /// The feature, by ID.
-    pub feature: FeatureId,
+    /// The feature or the material, by ID, or null for the part's own `material`.
+    pub feature: Option<FeatureId>,
     /// The field's dotted path (`extent.length`, `position.2`, `note`): a sketch's points,
     /// lines, circles, arcs, and constraints by their IDs (`constraints.g4h5j6k7.value`),
-    /// any other list's items by place, from 0. A feature's id, type, v, and fingerprint
-    /// can't be set.
+    /// any other list's items by place, from 0. A feature's id, type, v, and fingerprint,
+    /// and a material's id, can't be set.
     pub field: String,
     /// The field's whole new value, read as the document reads that field: to add a circle
-    /// to a sketch, set its `circles`. A note set to null is removed.
+    /// to a sketch, set its `circles`. Null takes out a member that may be left out,
+    /// such as a note or a material.
     pub value: FieldValueSchema,
 }
 
@@ -672,8 +775,8 @@ pub struct SetFieldRequestSchema {
 #[derive(JsonSchema)]
 #[schemars(rename = "SetFieldResult", transform = wire_shape)]
 pub struct SetFieldResultSchema {
-    /// The feature, as the request named it.
-    pub feature: FeatureId,
+    /// The feature or the material, or null for the part, as the request named it.
+    pub feature: Option<FeatureId>,
     /// The field, as the request named it.
     pub field: String,
     /// The field's value before, as the document wrote it: null for a field the feature
@@ -682,6 +785,11 @@ pub struct SetFieldResultSchema {
     /// The field's value after, as the document writes it: outside a transaction, as the
     /// commit saved it (a sketch's member where its solve put it).
     pub after: FieldValueSchema,
+    /// Each body whose material the edit changed without naming one, by the body's last
+    /// feature, in timeline order: from the material it had and to the one it has, each by ID
+    /// (the part's where the body's start holds none; null for none). Empty for an edit that
+    /// names a material: its before and after say it.
+    pub materials: Vec<BodyMaterialSchema>,
     /// Whether the document changed: false for a field given the value it had, which makes
     /// no new revision and writes nothing.
     pub changed: bool,
@@ -691,7 +799,7 @@ pub struct SetFieldResultSchema {
 }
 
 /// `remove_feature`'s request: remove one feature, the feature that consumed it taking its
-/// base.
+/// base, or one material.
 #[derive(JsonSchema)]
 #[schemars(rename = "RemoveFeatureRequest", transform = wire_shape)]
 pub struct RemoveFeatureRequestSchema {
@@ -702,10 +810,10 @@ pub struct RemoveFeatureRequestSchema {
     /// refused as a `conflict`.
     #[schemars(range(min = 1))]
     pub revision: u64,
-    /// The feature to remove, by ID. The feature that consumed it takes its base. Refused,
-    /// naming both, where nothing can stand in: a chain's root under a feature that needs a
-    /// base, a feature whose sketch it is, one that names its elements, or an original a
-    /// pattern copies.
+    /// The feature to remove, by ID. Refused, naming both, where nothing can stand in: a
+    /// chain's first feature under one that needs a base, a feature's sketch, a feature whose
+    /// elements another names, or an original a pattern copies. Or the material, by ID: refused
+    /// while the part or a feature names it, naming each.
     pub feature: FeatureId,
 }
 
@@ -713,20 +821,29 @@ pub struct RemoveFeatureRequestSchema {
 #[derive(JsonSchema)]
 #[schemars(rename = "RemoveFeatureResult", transform = wire_shape)]
 pub struct RemoveFeatureResultSchema {
-    /// The feature removed, as the document held it, its fingerprint too. To put it back,
-    /// give `add_feature` this feature without its `fingerprint`, `before` the feature that
-    /// followed it (inside a transaction, the fingerprint `begin`'s document stored is
-    /// kept); then, with `set_field`, set `base` back on each
-    /// `rewired` entry whose `to` is null. Or undo the removal whole: remove inside a
-    /// transaction (`begin`), and `rollback`.
-    pub feature: Feature,
-    /// Its place in the timeline, from 0.
+    /// The feature removed, as the document held it, its fingerprint too; null where a
+    /// material was removed. To put it back, give `add_feature` this feature without its
+    /// `fingerprint`, `before` the feature that followed it (inside a transaction, the
+    /// fingerprint `begin`'s document stored is kept); then, with `set_field`, set the
+    /// `material` of `material_moved`'s `to` to null, then set `base` back on each `rewired`
+    /// entry whose `to` is null. Or undo the removal whole: remove inside a transaction
+    /// (`begin`), and `rollback`.
+    pub feature: Option<Feature>,
+    /// The material removed, as the document held it; null where a feature was removed.
+    pub material: Option<Material>,
+    /// Its place, from 0: a feature's in the timeline; a material's among the materials as
+    /// the document writes them, in ID order.
     pub index: u64,
     /// Each feature whose `base` or `tool` named the removed feature and now names what it
     /// named (null where it named none, a pad or revolve then beginning a body), in
-    /// timeline order.
+    /// timeline order. Empty for a material.
     pub rewired: Vec<RewiredSchema>,
-    /// Whether the document changed: always, a feature removed.
+    /// Where the feature removed held its body's material and its consumer now starts the
+    /// body: the material, the feature that held it (`from`, the one removed), and the
+    /// feature that holds it now (`to`), each by ID. Null where no material moved. It reaches
+    /// nothing.
+    pub material_moved: Option<MaterialMovedSchema>,
+    /// Whether the document changed: always, a feature or material removed.
     pub changed: bool,
     /// Outside a transaction, the commit that saved the edit; null inside one.
     pub commit: Option<CommitResultSchema>,
@@ -801,6 +918,10 @@ pub struct MoveFeatureResultSchema {
     /// Each feature whose `base` or `tool` the move changed, in timeline order after the
     /// move: empty for a move that leaves it between its base and its consumer.
     pub rewired: Vec<RewiredSchema>,
+    /// Where the move changed which feature a body starts at and the old start held the
+    /// body's material: the material, the feature that held it (`from`), and the feature that
+    /// holds it now (`to`), each by ID. Null where no material moved. It reaches nothing.
+    pub material_moved: Option<MaterialMovedSchema>,
     /// Whether the document changed: false for a move to where it is, which makes no new
     /// revision and writes nothing.
     pub changed: bool,

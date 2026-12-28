@@ -26,8 +26,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Checked, Document, Feature, FeatureId, NameField, Operation};
+use crate::Error;
 use crate::naming::{Maker, Name};
-use crate::{Error, ErrorCode};
 
 /// Why a feature that isn't suppressed would have to be: what it can't do without, among the
 /// suppressed features.
@@ -679,7 +679,9 @@ pub fn suppress(checked: &Checked, id: &FeatureId) -> Result<Suppression, Error>
     let _span = tracing::debug_span!("suppress", feature = %id).entered();
     let document = checked.document();
     let features = &document.features;
-    let at = checked.place(id).ok_or_else(|| no_feature(id))?;
+    let at = checked
+        .place(id)
+        .ok_or_else(|| document.no_feature_to_edit(id))?;
     let mut flags: Vec<bool> = features.iter().map(|f| f.suppressed).collect();
     if flags.get(at).copied().unwrap_or(true) {
         return Ok(unchanged(document));
@@ -715,7 +717,9 @@ pub fn unsuppress(checked: &Checked, id: &FeatureId) -> Result<Suppression, Erro
     let _span = tracing::debug_span!("unsuppress", feature = %id).entered();
     let document = checked.document();
     let features = &document.features;
-    let at = checked.place(id).ok_or_else(|| no_feature(id))?;
+    let at = checked
+        .place(id)
+        .ok_or_else(|| document.no_feature_to_edit(id))?;
     let flags: Vec<bool> = features.iter().map(|f| f.suppressed).collect();
     if !flags.get(at).copied().unwrap_or(false) {
         return Ok(unchanged(document));
@@ -861,15 +865,6 @@ fn unchanged(document: &Document) -> Suppression {
         suppressed: Vec::new(),
         unsuppressed: Vec::new(),
     }
-}
-
-fn no_feature(id: &FeatureId) -> Error {
-    Error::new(
-        ErrorCode::InvalidInput,
-        format!("the document has no feature {id}"),
-    )
-    .with_parameter("feature")
-    .with_suggestion("name a feature by its ID, as the document holds it")
 }
 
 #[cfg(test)]

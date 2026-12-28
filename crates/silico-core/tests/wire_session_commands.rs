@@ -37,6 +37,7 @@ use silico_core::command::wire::session::CancelRequest;
 use silico_core::command::wire::snapshot_value;
 use silico_core::command::wire::transaction::{CommitRequest, FormatRequest, SessionRequest};
 use silico_core::command::{Problems, Response, Revision, SessionId, Sessions};
+use silico_core::document::ItemId;
 use silico_core::document::json::{Node, Plain, Value, read};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
@@ -265,6 +266,7 @@ fn the_examples_are_the_designs_own_text() {
                 Some("result"),
                 Some("drift-kept"),
                 Some("unchanged"),
+                Some("unchanged-outside"),
                 Some("refused-no-transaction"),
                 Some("refused-conflict"),
                 None,
@@ -546,7 +548,7 @@ fn the_designs_requests_are_read_written_back_byte_for_byte_and_hold_to_their_sc
                 request.feature.clone(),
                 request.field.as_str()
             ),
-            (s1(), revision(at), id(feature), field),
+            (s1(), revision(at), Some(ItemId::from(id(feature))), field),
             "{name}"
         );
         assert_eq!(written(&request), text, "{name}");
@@ -564,7 +566,7 @@ fn the_designs_requests_are_read_written_back_byte_for_byte_and_hold_to_their_sc
             RemoveFeatureRequest {
                 session: s1(),
                 revision: revision(8),
-                feature: id(feature),
+                feature: id(feature).into(),
             }
         );
         assert_eq!(written(&request), text, "{name}");
@@ -778,18 +780,19 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
             ),
         ]
     );
-    // A feature by its ID, never null; a field's path and a text, strings.
+    // A feature or a material by its ID, or null for the part; a field's path and a text,
+    // strings.
     let set = example("set_field/request");
     assert_eq!(
         refused(
             "set_field",
-            &set.replace(r#""p0000001""#, "null")
+            &set.replace(r#""p0000001""#, "7")
                 .replace(r#""extent.length""#, r#"["extent", "length"]"#)
         ),
         [
             (
                 "feature".to_owned(),
-                "feature must be a feature's ID, got null".to_owned()
+                "feature must be a feature's or a material's ID, or null, got 7".to_owned()
             ),
             (
                 "field".to_owned(),
@@ -798,15 +801,19 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
         ]
     );
     let remove = example("remove_feature/request");
-    assert_eq!(
-        refused(
-            "remove_feature",
-            &remove.replace(r#""c0000001""#, r#""Bevel""#)
-        ),
-        [(
-            "feature".to_owned(),
-            r#"feature must be a feature's ID, got "Bevel""#.to_owned()
-        )]
+    for not in [r#""Bevel""#, "null"] {
+        assert_eq!(
+            refused("remove_feature", &remove.replace(r#""c0000001""#, not)),
+            [(
+                "feature".to_owned(),
+                format!("feature must be a feature's or a material's ID, got {not}")
+            )]
+        );
+    }
+    fails(
+        &schema_of("remove_feature", "request"),
+        &remove.replace(r#""c0000001""#, "null"),
+        "a removal of the part",
     );
     let replace = example("replace_text/request");
     let (head, _) = replace.split_once(r#""text": "#).unwrap();
@@ -817,6 +824,15 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
             "text must be a string, got null".to_owned()
         )]
     );
+    // Null sets the part's own field, read, written back, and held by the schema, as a
+    // material's ID, spelled as a feature's, is.
+    for (given, item) in [("null", None), (r#""s355j216""#, Some("s355j216"))] {
+        let text = set.replace(r#""p0000001""#, given);
+        let request = SetFieldRequest::read(&parsed(&text)).unwrap();
+        assert_eq!(request.feature.as_ref().map(ItemId::as_str), item);
+        assert_eq!(written(&request), text);
+        holds(&schema_of("set_field", "request"), &text, given);
+    }
     // `set_field`'s value is any JSON, read by the document's reader in the session: null
     // and a list are each taken as they are.
     for value in ["null", "[1, 2]", r#"{"a": {"b": "c"}}"#, r#""text""#, "1e3"] {
@@ -931,14 +947,18 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
         document["$defs"]["Feature"]
     );
     // A new feature is the document's, its fingerprint only null, its id and v optional,
-    // and each member the reader takes null for (its id, v, and note, and a pad's,
-    // revolve's, helix's, or sweep's base) taking null.
+    // and each member the reader takes null for (its id, v, material, and note, and a pad's,
+    // revolve's, loft's, helix's, or sweep's base) taking null.
     let new = &added["request"]["$defs"]["NewFeature"];
     assert_eq!(new["required"], serde_json::json!(["name"]));
     assert_eq!(new["properties"]["fingerprint"]["type"], "null");
     for (key, own) in [
         ("id", serde_json::json!({"$ref": "#/$defs/FeatureId"})),
         ("v", serde_json::json!({"$ref": "#/$defs/FeatureVersion"})),
+        (
+            "material",
+            serde_json::json!({"$ref": "#/$defs/MaterialId"}),
+        ),
         ("note", serde_json::json!({"type": "string"})),
     ] {
         assert_eq!(
@@ -1067,7 +1087,7 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
         r#""type": "pocket","#,
         r#""id": null, "v": null, "type": "pocket", "note": null, "fingerprint": null,"#,
     );
-    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
+    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "material": null, "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
     let f = opened(BRACKET);
     f.begin();
     for (what, text) in [("a pocket", pocket.as_str()), ("a pad", pad)] {
@@ -1080,16 +1100,21 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             )
             .result
             .unwrap();
-        // Each null left out: a new ID, no note, no fingerprint.
+        // Each null left out: a new ID, no material, no note, no fingerprint.
         assert!(!["p0000001", "s0000002"].contains(&added.feature.id.as_str()));
         assert_eq!(
-            (added.feature.note, added.feature.fingerprint),
-            (None, None),
+            (
+                added.feature.material,
+                added.feature.note,
+                added.feature.fingerprint
+            ),
+            (None, None, None),
             "{what}"
         );
     }
     // Null where the reader refuses it, the schema refuses too: a pocket's base, which it
-    // must have, and a name. Each refused by the document's reader, at its field.
+    // must have, a name, and `suppressed`, which is only ever true. Each refused by the
+    // document's reader, at its field.
     for (what, from, to, parameter) in [
         (
             "a pocket's null base",
@@ -1102,6 +1127,12 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             r#""name": "Leg holes""#,
             r#""name": null"#,
             "name",
+        ),
+        (
+            "a null suppressed",
+            r#""name": "Leg holes""#,
+            r#""name": "Leg holes", "suppressed": null"#,
+            "suppressed",
         ),
     ] {
         let text = example("add_feature/request").replace(from, to);
@@ -1187,6 +1218,19 @@ fn begin_and_rollback_answer_as_the_design_gives_them() {
 }
 
 #[test]
+fn a_commit_of_nothing_over_a_file_another_program_changed_answers_as_the_design_gives_it() {
+    let f = opened(BRACKET);
+    let request = CommitRequest::read(&parsed(&example("commit/request"))).unwrap();
+    f.begin();
+    std::fs::write(f.path(), EMPTY).unwrap();
+    let committed = answer(f.sessions.commit(&request.session));
+    let text = f.here(&written(committed.result.as_ref().unwrap()));
+    assert_eq!(text, example("commit/unchanged-outside"));
+    holds(&schema_of("commit", "result"), &text, "commit");
+    assert_eq!(std::fs::read_to_string(f.path()).unwrap(), EMPTY);
+}
+
+#[test]
 fn the_designs_added_and_removed_features_are_the_sessions_own() {
     // The design's pocket, given an ID (a session makes one at random otherwise), added
     // inside a transaction: the feature as the document holds it, and no commit.
@@ -1233,7 +1277,7 @@ fn the_designs_added_and_removed_features_are_the_sessions_own() {
     assert_eq!(
         text,
         format!(
-            "{{\n  \"feature\": {},\n  \"index\": 4,\n  \"rewired\": [],\n  \"changed\": true,\n  \"commit\": null\n}}\n",
+            "{{\n  \"feature\": {},\n  \"material\": null,\n  \"index\": 4,\n  \"rewired\": [],\n  \"material_moved\": null,\n  \"changed\": true,\n  \"commit\": null\n}}\n",
             chamfer.trim_start()
         )
     );

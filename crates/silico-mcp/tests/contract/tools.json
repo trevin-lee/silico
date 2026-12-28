@@ -226,6 +226,11 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "materials": {
+                "description": "The most materials a document may have.",
+                "minimum": 0,
+                "type": "integer"
+              },
               "parameters": {
                 "description": "The most parameters a document may have.",
                 "minimum": 0,
@@ -305,6 +310,7 @@
               "log_events",
               "log_read_bytes",
               "log_read_events",
+              "materials",
               "parameters",
               "published_reads",
               "query",
@@ -1467,7 +1473,7 @@
               },
               {
                 "const": "changed",
-                "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, its `commit` is refused as a `conflict` until it rolls back. A file this\nsession's own save left part written reads `changed` too, and isn't reloaded: the\nnext save says where its old text is.",
+                "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, a `commit` that would write over them is refused as a `conflict` until\nthe session rolls back. A file this session's own save left part written reads\n`changed` too, and isn't reloaded: the next save says where its old text is.",
                 "type": "string"
               },
               {
@@ -2247,7 +2253,7 @@
         "readOnlyHint": false,
         "title": "Cancel a command"
       },
-      "description": "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
+      "description": "Stop the command named, if it's running in the session (its queued command, a drag's moves, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
       "inputSchema": {
         "$defs": {
           "SessionCommand": {
@@ -3160,7 +3166,7 @@
         "readOnlyHint": false,
         "title": "Commit"
       },
-      "description": "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, or begin again from the file, or save elsewhere with `path`. With `path`, saves to that file instead (Save As), which the session then holds. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, then begin again from the file; or save elsewhere with `path`. With nothing to write, it isn't refused for that: `outside` says how it found the file. With `path`, saves to that file instead (Save As), which the session then holds. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -3529,6 +3535,19 @@
                 "additionalProperties": false,
                 "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
                 "properties": {
+                  "outside": {
+                    "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                    "enum": [
+                      "changed",
+                      "gone",
+                      "unreadable",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "path": {
                     "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                     "type": "string"
@@ -3566,6 +3585,7 @@
                   }
                 },
                 "required": [
+                  "outside",
                   "path",
                   "problems",
                   "problems_total",
@@ -5063,6 +5083,11 @@
               }
             ]
           },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
           "MirrorPlane": {
             "anyOf": [
               {
@@ -5097,7 +5122,7 @@
             "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull. Or a plane feature by its ID, of a plane before the draft, its normal the plane's own, its reversed taken."
           },
           "NewFeature": {
-            "description": "A feature as the document writes it, to add to the timeline. Its id may be left out, for one the core makes that no feature holds, and its v, for the type's current version. A fingerprint is refused, but for null: a commit writes it. Each member the feature may leave out (its id, v, note, and fingerprint, and a pad's or revolve's base) may be given as null, which is the same as leaving it out.",
+            "description": "A feature as the document writes it, to add to the timeline. Its id may be left out, for one the core makes, and its v, for the type's current version. A fingerprint is refused, but for null: a commit writes it. Any member the feature may leave out, but suppressed, may be given as null, which is the same as leaving it out.",
             "oneOf": [
               {
                 "description": "A box from `position` (its lowest corner), `length` along x, `width` along y, and\n`height` along z.",
@@ -6022,7 +6047,18 @@
                     "type": "null"
                   }
                 ],
-                "description": "Its ID: null, or left out, for one the core makes that no feature holds."
+                "description": "Its ID: null, or left out, for one the core makes."
+              },
+              "material": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material of the body this feature starts, by its ID: only on a feature that makes a solid and has no base. Null or left out, the body has the part's."
               },
               "name": {
                 "$ref": "#/$defs/Name"
@@ -7211,6 +7247,44 @@
             ],
             "type": "string"
           },
+          "BodyMaterial": {
+            "additionalProperties": false,
+            "description": "A body whose material an edit changed without naming one.",
+            "properties": {
+              "feature": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The body, by its last feature."
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material it had: its own or the part's, null where it had neither."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material it has: its own or the part's, null where it has neither."
+              }
+            },
+            "required": [
+              "feature",
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
           "ChamferSize": {
             "additionalProperties": false,
             "description": "How far a chamfer cuts each edge back: along both its faces alike. (The uneven forms,\nmeasured from one of each edge's faces, are left for later: which face is the document's\nto name, not OCCT's order to pick.)",
@@ -7228,6 +7302,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -7265,6 +7352,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -8421,6 +8509,10 @@
               "id": {
                 "$ref": "#/$defs/FeatureId"
               },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+              },
               "name": {
                 "$ref": "#/$defs/Name"
               },
@@ -8849,6 +8941,11 @@
                 "type": "object"
               }
             ]
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
           },
           "Measure": {
             "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -10253,6 +10350,13 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "materials": {
+                    "description": "Each body whose material the insert changed, by the body's last feature, in timeline\norder: from the material it had and to the one it has, each by ID (the part's where\nthe body's start holds none; null for none). Empty at the end.",
+                    "items": {
+                      "$ref": "#/$defs/BodyMaterial"
+                    },
+                    "type": "array"
+                  },
                   "rewired": {
                     "description": "Each feature whose `base` or `tool` now names the new feature instead of the input\nit consumes, in timeline order: empty at the end.",
                     "items": {
@@ -10266,6 +10370,7 @@
                   "commit",
                   "feature",
                   "index",
+                  "materials",
                   "rewired"
                 ],
                 "type": "object"
@@ -10305,7 +10410,7 @@
         "readOnlyHint": false,
         "title": "Set a field"
       },
-      "description": "Set one field of one feature, by the feature's ID and the field's path (`extent.length`, a sketch's `plane` or its face plane's `plane.face`; a sketch's members by their IDs). Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Set one field of one feature, by the feature's ID and the field's path (`extent.length`, a sketch's `plane` or its face plane's `plane.face`; a sketch's members by their IDs); or a material's, by its ID (`density`); or, with `feature` null, the part's `material`. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -10314,18 +10419,25 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
           "feature": {
-            "$ref": "#/$defs/FeatureId",
-            "description": "The feature, by ID."
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeatureId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The feature or the material, by ID, or null for the part's own `material`."
           },
           "field": {
-            "description": "The field's dotted path (`extent.length`, `position.2`, `note`): a sketch's points,\nlines, circles, arcs, and constraints by their IDs (`constraints.g4h5j6k7.value`),\nany other list's items by place, from 0. A feature's id, type, v, and fingerprint\ncan't be set.",
+            "description": "The field's dotted path (`extent.length`, `position.2`, `note`): a sketch's points,\nlines, circles, arcs, and constraints by their IDs (`constraints.g4h5j6k7.value`),\nany other list's items by place, from 0. A feature's id, type, v, and fingerprint,\nand a material's id, can't be set.",
             "type": "string"
           },
           "revision": {
@@ -10340,7 +10452,7 @@
           },
           "value": {
             "$ref": "#/$defs/FieldValue",
-            "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. A note set to null is removed."
+            "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. Null takes out a member that may be left out,\nsuch as a note or a material."
           }
         },
         "required": [
@@ -10355,10 +10467,61 @@
       "name": "set_field",
       "outputSchema": {
         "$defs": {
+          "BodyMaterial": {
+            "additionalProperties": false,
+            "description": "A body whose material an edit changed without naming one.",
+            "properties": {
+              "feature": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The body, by its last feature."
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material it had: its own or the part's, null where it had neither."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material it has: its own or the part's, null where it has neither."
+              }
+            },
+            "required": [
+              "feature",
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
           "CommitResult": {
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -10396,6 +10559,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -10525,7 +10689,12 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
           },
           "Model": {
             "additionalProperties": false,
@@ -10769,12 +10938,26 @@
                     "description": "Outside a transaction, the commit that saved the edit; null inside one, or if\nnothing changed."
                   },
                   "feature": {
-                    "$ref": "#/$defs/FeatureId",
-                    "description": "The feature, as the request named it."
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/FeatureId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The feature or the material, or null for the part, as the request named it."
                   },
                   "field": {
                     "description": "The field, as the request named it.",
                     "type": "string"
+                  },
+                  "materials": {
+                    "description": "Each body whose material the edit changed without naming one, by the body's last\nfeature, in timeline order: from the material it had and to the one it has, each by ID\n(the part's where the body's start holds none; null for none). Empty for an edit that\nnames a material: its before and after say it.",
+                    "items": {
+                      "$ref": "#/$defs/BodyMaterial"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -10783,7 +10966,8 @@
                   "changed",
                   "commit",
                   "feature",
-                  "field"
+                  "field",
+                  "materials"
                 ],
                 "type": "object"
               },
@@ -10822,7 +11006,7 @@
         "readOnlyHint": false,
         "title": "Remove a feature"
       },
-      "description": "Remove one feature; its JSON is returned. The feature that consumed it takes its base, listed in `rewired`. Refused, naming both, where nothing can stand in: a chain's first feature under one that needs a base, a feature's sketch, a feature whose elements another names, or an original a pattern copies. To put it back, give `add_feature` the returned feature without its `fingerprint`, `before` the feature that followed it (inside a transaction, the fingerprint `begin` saw is kept), then `set_field` `base` back on each `rewired` entry whose `to` is null; or remove inside a transaction and `rollback`. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Remove one feature, or one material, by its ID; it's returned as the document held it. A feature's consumer takes its base, listed in `rewired`, and, where the body then starts there, its `material` too (`material_moved`). To put a feature back, give `add_feature` the returned feature without its `fingerprint`, `before` the feature that followed it (inside a transaction, the fingerprint `begin` saw is kept); then, with `set_field`, null the `material` of `material_moved`'s `to`, then set back each `base` whose `to` is null; or remove inside a transaction and `rollback`. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -10836,7 +11020,7 @@
         "properties": {
           "feature": {
             "$ref": "#/$defs/FeatureId",
-            "description": "The feature to remove, by ID. The feature that consumed it takes its base. Refused,\nnaming both, where nothing can stand in: a chain's root under a feature that needs a\nbase, a feature whose sketch it is, one that names its elements, or an original a\npattern copies."
+            "description": "The feature to remove, by ID. Refused, naming both, where nothing can stand in: a\nchain's first feature under one that needs a base, a feature's sketch, a feature whose\nelements another names, or an original a pattern copies. Or the material, by ID: refused\nwhile the part or a feature names it, naming each."
           },
           "revision": {
             "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
@@ -10919,6 +11103,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -10956,6 +11153,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -11022,6 +11220,10 @@
                 "$ref": "#/$defs/Expression"
               }
             ]
+          },
+          "Density": {
+            "description": "A density in kilograms per cubic metre: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+            "type": "number"
           },
           "DepthTo": {
             "description": "Where a drill point's hole is measured to: its shoulder, where the wall ends and the\ncone begins (SolidWorks' Depth to Shoulder; FreeCAD's default), or its tip, the cone's\napex (Depth to Tip; FreeCAD's `DrillForDepth`).",
@@ -11212,6 +11414,10 @@
               "suggestion"
             ],
             "type": "object"
+          },
+          "Expansion": {
+            "description": "A thermal expansion in millionths per kelvin: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+            "type": "number"
           },
           "Expression": {
             "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
@@ -12112,6 +12318,10 @@
               "id": {
                 "$ref": "#/$defs/FeatureId"
               },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+              },
               "name": {
                 "$ref": "#/$defs/Name"
               },
@@ -12540,6 +12750,101 @@
                 "type": "object"
               }
             ]
+          },
+          "Material": {
+            "additionalProperties": false,
+            "description": "A material: an ID, a name, and the numbers it has, each a plain number (no expression); each key but id and name is left out where it isn't known.",
+            "properties": {
+              "density": {
+                "$ref": "#/$defs/Density",
+                "description": "Its density: above 0 and at most 100000 kg/m³."
+              },
+              "elastic_modulus": {
+                "$ref": "#/$defs/Stress",
+                "description": "Its modulus of elasticity (Young's): above 0 and at most 10000000 MPa."
+              },
+              "id": {
+                "$ref": "#/$defs/MaterialId"
+              },
+              "library": {
+                "description": "The library's row it was copied from, by its name: 1 to 1000 bytes. Only a material\ncopied from the library has one.",
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "description": "What people call it: 1 to 64 bytes. Two may share one.",
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "note": {
+                "description": "A note about it: 1 to 1000 bytes.",
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "poisson_ratio": {
+                "$ref": "#/$defs/Proportion",
+                "description": "Its Poisson's ratio: above -1 and below 0.5."
+              },
+              "shear_strength": {
+                "$ref": "#/$defs/Stress",
+                "description": "Its ultimate shear strength: above 0 and at most 1000000 MPa."
+              },
+              "source": {
+                "description": "Where its numbers are from: 1 to 1000 bytes.",
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "tensile_strength": {
+                "$ref": "#/$defs/Stress",
+                "description": "Its ultimate tensile strength: above 0 and at most 1000000 MPa."
+              },
+              "thermal_expansion": {
+                "$ref": "#/$defs/Expansion",
+                "description": "Its linear thermal expansion: from -1000 to 1000 millionths per kelvin."
+              },
+              "yield_strength": {
+                "$ref": "#/$defs/Stress",
+                "description": "Its yield strength: above 0 and at most 1000000 MPa."
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "MaterialMoved": {
+            "additionalProperties": false,
+            "description": "A body's material an edit moved to the feature the body now starts at.",
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The feature that held it."
+              },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material."
+              },
+              "to": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The feature that holds it now, where the body starts."
+              }
+            },
+            "required": [
+              "from",
+              "material",
+              "to"
+            ],
+            "type": "object"
           },
           "Measure": {
             "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -13831,6 +14136,10 @@
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
             "type": "string"
           },
+          "Stress": {
+            "description": "A stress in megapascals: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+            "type": "number"
+          },
           "SweepOrientation": {
             "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
             "enum": [
@@ -13921,7 +14230,7 @@
                 "description": "`remove_feature`'s result.",
                 "properties": {
                   "changed": {
-                    "description": "Whether the document changed: always, a feature removed.",
+                    "description": "Whether the document changed: always, a feature or material removed.",
                     "type": "boolean"
                   },
                   "commit": {
@@ -13936,16 +14245,45 @@
                     "description": "Outside a transaction, the commit that saved the edit; null inside one."
                   },
                   "feature": {
-                    "$ref": "#/$defs/Feature",
-                    "description": "The feature removed, as the document held it, its fingerprint too. To put it back,\ngive `add_feature` this feature without its `fingerprint`, `before` the feature that\nfollowed it (inside a transaction, the fingerprint `begin`'s document stored is\nkept); then, with `set_field`, set `base` back on each\n`rewired` entry whose `to` is null. Or undo the removal whole: remove inside a\ntransaction (`begin`), and `rollback`."
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Feature"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The feature removed, as the document held it, its fingerprint too; null where a\nmaterial was removed. To put it back, give `add_feature` this feature without its\n`fingerprint`, `before` the feature that followed it (inside a transaction, the\nfingerprint `begin`'s document stored is kept); then, with `set_field`, set the\n`material` of `material_moved`'s `to` to null, then set `base` back on each `rewired`\nentry whose `to` is null. Or undo the removal whole: remove inside a transaction\n(`begin`), and `rollback`."
                   },
                   "index": {
-                    "description": "Its place in the timeline, from 0.",
+                    "description": "Its place, from 0: a feature's in the timeline; a material's among the materials as\nthe document writes them, in ID order.",
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "material": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Material"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The material removed, as the document held it; null where a feature was removed."
+                  },
+                  "material_moved": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/MaterialMoved"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Where the feature removed held its body's material and its consumer now starts the\nbody: the material, the feature that held it (`from`, the one removed), and the\nfeature that holds it now (`to`), each by ID. Null where no material moved. It reaches\nnothing."
+                  },
                   "rewired": {
-                    "description": "Each feature whose `base` or `tool` named the removed feature and now names what it\nnamed (null where it named none, a pad or revolve then beginning a body), in\ntimeline order.",
+                    "description": "Each feature whose `base` or `tool` named the removed feature and now names what it\nnamed (null where it named none, a pad or revolve then beginning a body), in\ntimeline order. Empty for a material.",
                     "items": {
                       "$ref": "#/$defs/Rewired"
                     },
@@ -13957,6 +14295,8 @@
                   "commit",
                   "feature",
                   "index",
+                  "material",
+                  "material_moved",
                   "rewired"
                 ],
                 "type": "object"
@@ -14030,6 +14370,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -14067,6 +14420,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -14483,7 +14837,7 @@
         "readOnlyHint": true,
         "title": "Document text"
       },
-      "description": "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: its `commit` is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
+      "description": "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: a `commit` that would write over the file is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -14916,7 +15270,7 @@
         "readOnlyHint": true,
         "title": "Outline"
       },
-      "description": "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters come first, a line each.",
+      "description": "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters, then its materials, come first, a line each.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -15268,7 +15622,7 @@
                 "description": "`outline`'s result.",
                 "properties": {
                   "outline": {
-                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after.",
+                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after. Then, if it has any materials, a\nline `materials`, then each one's ID, name, and numbers, a line each, in ID order, its\nsource, library, and note each on a line after it. Then the part's material, if it has\none: `material`, its ID, and its name, or (?) where no material has the ID. A feature's\nown material follows its values, likewise.",
                     "type": "string"
                   }
                 },
@@ -15693,7 +16047,8 @@
                   "constraints_partially_redundant",
                   "fingerprint_incomplete",
                   "instances_changed_nothing",
-                  "holes_changed_nothing"
+                  "holes_changed_nothing",
+                  "tool_material_dropped"
                 ],
                 "type": "string"
               },
@@ -21806,6 +22161,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -21843,6 +22211,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -21978,6 +22347,35 @@
               "tool"
             ],
             "type": "string"
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "MaterialMoved": {
+            "additionalProperties": false,
+            "description": "A body's material an edit moved to the feature the body now starts at.",
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The feature that held it."
+              },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material."
+              },
+              "to": {
+                "$ref": "#/$defs/FeatureId",
+                "description": "The feature that holds it now, where the body starts."
+              }
+            },
+            "required": [
+              "from",
+              "material",
+              "to"
+            ],
+            "type": "object"
           },
           "Model": {
             "additionalProperties": false,
@@ -22263,6 +22661,17 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "material_moved": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/MaterialMoved"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Where the move changed which feature a body starts at and the old start held the\nbody's material: the material, the feature that held it (`from`), and the feature that\nholds it now (`to`), each by ID. Null where no material moved. It reaches nothing."
+                  },
                   "rewired": {
                     "description": "Each feature whose `base` or `tool` the move changed, in timeline order after the\nmove: empty for a move that leaves it between its base and its consumer.",
                     "items": {
@@ -22281,6 +22690,7 @@
                   "commit",
                   "feature",
                   "from",
+                  "material_moved",
                   "rewired",
                   "to"
                 ],
@@ -22367,6 +22777,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -22404,6 +22827,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -24404,6 +24828,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -24441,6 +24878,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -28174,6 +28612,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -28211,6 +28662,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -28702,6 +29154,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -28739,6 +29204,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -29255,6 +29721,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -29292,6 +29771,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -29821,6 +30301,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -29858,6 +30351,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -30378,6 +30872,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -30415,6 +30922,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -30906,6 +31414,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -30943,6 +31464,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -31539,6 +32061,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -31576,6 +32111,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -32013,7 +32549,7 @@
         "readOnlyHint": false,
         "title": "Join a split's pieces"
       },
-      "description": "Join the two pieces a split left at a point into one curve again, split's inverse: two lines held on one line by a `tangent_at` (`same`) at the point, or two arcs about one centre (a split circle's two arcs make its circle again). Name the point they share. The piece that ends there keeps its ID and takes the other's far end (it's the one curve in `modified`, the other piece in `removed`); the other piece, the point, and the constraints naming the point go, and constraints on the other piece move to the kept one. Nothing is retyped: a split's distance of the outer ends stays a distance. `references` lists the features whose stored names either piece reached. Refused for a piece's length, midpoint, or equal with another line, which would then measure the whole line: remove it, or dimension the outer ends. Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Join the two pieces a split left at a point into one curve again, split's inverse: two lines held on one line by a `tangent_at` (`same`) at the point, or two arcs about one centre (a split circle's two arcs make its circle again). Name the point they share. The piece that ends there keeps its ID and takes the other's far end (it's the one curve in `modified`, the other piece in `removed`); the other piece, the point, and the constraints naming the point go, but a piece's `tangent_on` there becomes the joined curve's edge `tangent` under its ID, and constraints on the other piece move to the kept one. Nothing else is retyped: a split's distance of the outer ends stays a distance. `references` lists the features whose stored names either piece reached. Refused for a piece's length, midpoint, or equal with another line, which would then measure the whole line: remove it, or dimension the outer ends. Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "ElementId": {
@@ -32032,7 +32568,7 @@
         "properties": {
           "point": {
             "$ref": "#/$defs/ElementId",
-            "description": "The point the two pieces share, by ID: one ends there and the other starts there,\ntwo lines held on one line by a `tangent_at` (`same`) at it, or two arcs about one\ncentre (a split circle's two, sharing both ends, make its circle again). The piece\nthat ends there keeps its ID and takes the other's far end; the other piece, the\npoint, and the constraints naming the point are removed."
+            "description": "The point the two pieces share, by ID: one ends there and the other starts there,\ntwo lines held on one line by a `tangent_at` (`same`) at it, or two arcs about one\ncentre (a split circle's two, sharing both ends, make its circle again). The piece\nthat ends there keeps its ID and takes the other's far end."
           },
           "revision": {
             "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
@@ -32064,6 +32600,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -32101,6 +32650,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -32475,7 +33025,7 @@
                     "description": "Outside a transaction, the commit that saved the edit; null inside one."
                   },
                   "modified": {
-                    "description": "The members changed in place (the joined curve, the start-side piece's ID, a\ncircle's where a split circle's two arcs join, and so first, as the one curve\nchanged; a constraint on the other piece, now on it), by kind, then by ID.",
+                    "description": "The members changed in place (the joined curve, the start-side piece's ID, a\ncircle's where a split circle's two arcs join, and so first, as the one curve\nchanged; a constraint on the other piece, now on it; a piece's own `tangent_on` at\nthe point, now the joined curve's edge `tangent`), by kind, then by ID.",
                     "items": {
                       "$ref": "#/$defs/ElementId"
                     },
@@ -32489,7 +33039,7 @@
                     "type": "array"
                   },
                   "removed": {
-                    "description": "The members removed (the point, the other piece, the constraints naming the point,\nthe joining `tangent_at` among them, and a constraint the join makes repeat another\nor name the joined curve twice), by kind, then by ID.",
+                    "description": "The members removed (the point, the other piece, the constraints naming the point,\nthe joining `tangent_at` among them but not a piece's own `tangent_on`, and a\nconstraint the join makes repeat another or name the joined curve twice), by kind,\nthen by ID.",
                     "items": {
                       "$ref": "#/$defs/ElementId"
                     },
@@ -33497,6 +34047,69 @@
             ],
             "type": "object"
           },
+          "DiffMaterialChange": {
+            "additionalProperties": false,
+            "description": "One change to a document's materials: a material added or removed, one of its keys, or\nthe part's material.",
+            "properties": {
+              "after": {
+                "$ref": "#/$defs/DiffMaterialValue"
+              },
+              "before": {
+                "$ref": "#/$defs/DiffMaterialValue"
+              },
+              "field": {
+                "description": "The key that changed, or `material` for the part's. Null for a material added or\nremoved.",
+                "enum": [
+                  "name",
+                  "density",
+                  "elastic_modulus",
+                  "poisson_ratio",
+                  "thermal_expansion",
+                  "yield_strength",
+                  "tensile_strength",
+                  "shear_strength",
+                  "source",
+                  "library",
+                  "note",
+                  "material",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "material": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material, by ID. Null for a change of the part's: the document's `material`."
+              },
+              "name": {
+                "description": "Its name: as `to` has it, or, for a material removed, as `from` had it. Null for the\npart's.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "after",
+              "before",
+              "field",
+              "material",
+              "name"
+            ],
+            "type": "object"
+          },
+          "DiffMaterialValue": {
+            "description": "With a field, its value on that side, as the document writes it: a number, a string, or null where the material has none; and for the part's, the material's ID, or null for none. With field null, the material's place in that side's list, in ID order, from 0: null where it isn't there."
+          },
           "DiffParameterChange": {
             "additionalProperties": false,
             "description": "One change to a document's parameters: a parameter's place in the list, or one of its\nfields.",
@@ -33655,6 +34268,11 @@
           },
           "FeatureId": {
             "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
             "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
             "type": "string"
           },
@@ -33898,6 +34516,13 @@
                     ],
                     "description": "The revision compared from: the request's, or, for null, the session's then; or\n\"disk\", the session's file as the command read it."
                   },
+                  "materials": {
+                    "description": "Each change to the document's materials from `from` to `to`, in `to`'s ID order (one\nadded, or each of its keys that changed, in the order the document writes them), then\neach material removed, in `from`'s, then the part's `material`, if it changed. Never\none moved: their order is their IDs'. Empty if they're the same. A feature's own\n`material` is in `changes`.",
+                    "items": {
+                      "$ref": "#/$defs/DiffMaterialChange"
+                    },
+                    "type": "array"
+                  },
                   "parameters": {
                     "description": "Each change to the document's parameters from `from` to `to`, in `to`'s list order (a\nparameter's change of place first, then its fields in the order the document writes\nthem: kind, value, note), then each parameter removed, in `from`'s order, as `changes`\norders the features. Empty if their parameters are the same.",
                     "items": {
@@ -33924,6 +34549,7 @@
                 "required": [
                   "changes",
                   "from",
+                  "materials",
                   "parameters",
                   "to"
                 ],
@@ -37096,6 +37722,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -37133,6 +37772,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -37607,7 +38247,7 @@
       "inputSchema": {
         "$defs": {
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           },
           "SettableField": {
             "description": "Which of the parameter's fields to set: its value or its note. Its kind can't be set, and its name is `rename_parameter`'s.",
@@ -37659,6 +38299,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -37696,6 +38349,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -37825,7 +38479,7 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           },
           "Model": {
             "additionalProperties": false,
@@ -38208,6 +38862,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -38245,6 +38912,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -38732,6 +39400,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -38769,6 +39450,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",

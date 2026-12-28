@@ -32,14 +32,20 @@ mod outcomes;
 mod path_sweeps;
 #[path = "../../silico-core/tests/common/patterns.rs"]
 mod pattern_docs;
+#[path = "../../silico-core/tests/common/planes.rs"]
+mod plane_docs;
 #[path = "common/planes.rs"]
 mod planes;
+#[path = "common/quadrature.rs"]
+mod quadrature;
 #[path = "common/rebuilt.rs"]
 mod rebuilt;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
 #[path = "../../silico-core/tests/common/shells.rs"]
 mod shells;
+#[path = "common/slanted.rs"]
+mod slanted;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
 mod sweeps;
 #[path = "common/wait.rs"]
@@ -107,6 +113,8 @@ mod shell_documents;
 mod sketch_edit_references;
 #[path = "sketch_feature_names.rs"]
 mod sketch_feature_names;
+#[path = "slanted_cut_documents.rs"]
+mod slanted_cut_documents;
 #[path = "sweep_faces.rs"]
 mod sweep_faces;
 #[path = "topology.rs"]

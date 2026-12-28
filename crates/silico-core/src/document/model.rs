@@ -13,6 +13,7 @@ use super::draft::{NeutralPlane, NeutralPlaneSchema};
 use super::field::{AngleField, CountField, LengthField, ProportionField};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
+use super::material::{Material, MaterialId, in_material_order};
 use super::parameter::Parameter;
 use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
@@ -42,28 +43,47 @@ pub struct Document {
         length(max = 1000)
     )]
     pub parameters: Vec<Parameter>,
+    /// The materials, at most 1,000 (`MAX_MATERIALS`), written in ID order whatever order
+    /// they're held in (docs/design/quantities-and-materials.md, section 3; left out when
+    /// there are none).
+    #[serde(default)]
+    #[schemars(
+        description = "The materials the part and its bodies may have, at most 1,000, written in ID order (left out when there are none).",
+        length(max = 1000)
+    )]
+    pub materials: Vec<Material>,
+    /// The part's material, by its ID: every body's but one whose first feature has a
+    /// `material` of its own (left out when the part has none).
+    #[serde(default)]
+    #[schemars(with = "MaterialId")]
+    pub material: Option<MaterialId>,
     /// The features, in timeline order: each may use only features before it.
     pub features: Vec<Feature>,
 }
 
 impl Document {
     /// Whether `self` and `other` are the same document as canonical form writes it, so
-    /// each writes the other's text: every value equal, but each sketch's lists compared in
-    /// ID order ([`Sketch::canonically_eq`](super::Sketch::canonically_eq)), as the writer
-    /// puts them. A document read from a file whose sketch lists aren't in ID order is the
-    /// one its canonical text reads as, though `==` (which counts the order held) says not.
+    /// each writes the other's text: every value equal, but the materials and each sketch's
+    /// lists compared in ID order
+    /// ([`Sketch::canonically_eq`](super::Sketch::canonically_eq)), as the writer puts them.
+    /// A document read from a file whose lists aren't in ID order is the one its canonical
+    /// text reads as, though `==` (which counts the order held) says not.
     pub fn canonically_eq(&self, other: &Document) -> bool {
         let Document {
             silico,
             units,
             naming,
             parameters,
+            materials,
+            material,
             features,
         } = self;
         *silico == other.silico
             && *units == other.units
             && *naming == other.naming
             && *parameters == other.parameters
+            && in_material_order(materials) == in_material_order(&other.materials)
+            && *material == other.material
             && features.len() == other.features.len()
             && features
                 .iter()
@@ -88,6 +108,55 @@ impl Document {
                 "give each feature an ID of its own: the gate refuses an ID used twice",
             )),
         }
+    }
+
+    /// What has the ID `id`, `feature` or `material`, and its name, if anything does: a new
+    /// feature or material may take only an ID nothing has
+    /// (docs/design/quantities-and-materials.md, section 3.2). A scan, for one ID at a time:
+    /// the gate, which asks it of every feature, keeps an index of its own.
+    pub(crate) fn holder_of(&self, id: &str) -> Option<(&'static str, &str)> {
+        let feature = self.features.iter().find(|f| f.id.as_str() == id);
+        feature
+            .map(|feature| ("feature", feature.name.as_str()))
+            .or_else(|| {
+                self.material_of(id)
+                    .map(|material| ("material", material.name.as_str()))
+            })
+    }
+
+    /// The material whose ID is `id`, if there's one. A scan, as [`holder_of`](Self::holder_of)
+    /// is.
+    pub(crate) fn material_of(&self, id: &str) -> Option<&Material> {
+        self.materials.iter().find(|m| m.id.as_str() == id)
+    }
+
+    /// Why an edit of the timeline that named `id`, an ID no feature has, can't be made: what
+    /// the ID is, where it's a material's (docs/design/quantities-and-materials.md, section
+    /// 5), or else that the document has no such feature, then `purpose`, what the edit wanted
+    /// of it (` to add this one before`, or nothing).
+    pub(crate) fn no_place(&self, id: &FeatureId, purpose: &str) -> String {
+        if self.material_of(id.as_str()).is_some() {
+            format!("{id} is a material, which has no place in the timeline")
+        } else {
+            format!("the document has no feature {id}{purpose}")
+        }
+    }
+
+    /// The refusal of an edit of the timeline whose `feature` is `id`, which no feature has:
+    /// as a read's ([`no_feature`]), but it says what a material's ID is, which an edit may be
+    /// given ([`no_place`](Self::no_place)).
+    pub(crate) fn no_feature_to_edit(&self, id: &FeatureId) -> crate::Error {
+        feature_refused(
+            self.no_place(id, ""),
+            "name a feature by its ID, as the document holds it",
+        )
+    }
+
+    /// The material `id` as a message names it ([`Material::named`]), or its ID alone where
+    /// the document hasn't it. A scan, as [`holder_of`](Self::holder_of) is.
+    pub(crate) fn material_named(&self, id: &MaterialId) -> String {
+        self.material_of(id.as_str())
+            .map_or_else(|| id.to_string(), Material::named)
     }
 }
 
@@ -179,7 +248,8 @@ impl JsonSchema for Units {
     }
 }
 
-/// The refusal of a request whose `feature` names no feature of the document.
+/// The refusal of a read whose `feature` names no feature of the document. An edit of the
+/// timeline's is [`Document::no_feature_to_edit`].
 pub(crate) fn no_feature(id: &FeatureId) -> crate::Error {
     feature_refused(
         format!("the document has no feature {id}"),
@@ -280,11 +350,25 @@ pub const ID_ALPHABET: &str = "0123456789abcdefghjkmnpqrstvwxyz";
 /// How many characters an ID has.
 pub const ID_LENGTH: usize = 8;
 
+/// How an ID is spelled, as its refusals say it: [`ID_LENGTH`] characters of
+/// [`ID_ALPHABET`].
+pub(super) const ID_FORM: &str = "8 characters of digits and lower-case letters but i, l, o, and u";
+const _: () = assert!(ID_LENGTH == 8);
+
+/// Whether `text` is spelled as an ID is: a feature's, a material's, or a sketch element's.
+pub(super) fn is_id(text: &str) -> bool {
+    text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c))
+}
+
+/// The pattern an ID's schema gives: what [`is_id`] takes.
+pub(super) fn id_pattern() -> String {
+    format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$")
+}
+
 impl FeatureId {
     /// The ID `text` writes, if it's one.
     pub fn new(text: &str) -> Option<Self> {
-        let ok = text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c));
-        ok.then(|| FeatureId(text.to_owned()))
+        is_id(text).then(|| FeatureId(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -304,12 +388,54 @@ impl JsonSchema for FeatureId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        let pattern = format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$");
         json_schema!({
             "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
             "type": "string",
-            "pattern": pattern
+            "pattern": id_pattern()
         })
+    }
+}
+
+/// The ID of a feature or a material, as an edit that takes either is given one: a document
+/// spells the two alike and gives no ID to both, so which it is of is the document's to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemId(String);
+
+impl ItemId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<FeatureId> for ItemId {
+    fn from(id: FeatureId) -> Self {
+        ItemId(id.0)
+    }
+}
+
+impl From<MaterialId> for ItemId {
+    fn from(id: MaterialId) -> Self {
+        ItemId(id.as_str().to_owned())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<FeatureId> for Option<ItemId> {
+    fn from(id: FeatureId) -> Self {
+        Some(id.into())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<MaterialId> for Option<ItemId> {
+    fn from(id: MaterialId) -> Self {
+        Some(id.into())
+    }
+}
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -403,6 +529,12 @@ pub struct Feature {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(schema_with = "suppressed_schema")]
     pub suppressed: bool,
+    /// The material of the body this feature starts, by its ID, in place of the part's: only
+    /// on a feature that makes a solid and has no `base` (left out when the body has the
+    /// part's).
+    #[serde(default)]
+    #[schemars(with = "MaterialId")]
+    pub material: Option<MaterialId>,
     /// A note about the feature, kept with it (left out when there's none).
     #[schemars(extend("type" = "string"))]
     pub note: Option<String>,
@@ -431,6 +563,7 @@ impl Feature {
             version,
             name,
             suppressed,
+            material,
             note,
             fingerprint,
             expressions,
@@ -440,6 +573,7 @@ impl Feature {
             && *version == other.version
             && *name == other.name
             && *suppressed == other.suppressed
+            && *material == other.material
             && *note == other.note
             && *fingerprint == other.fingerprint
     }

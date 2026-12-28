@@ -236,7 +236,8 @@ impl Columns {
 
     /// The thread keeping the widths asks `ctx` for a frame when it has read them.
     pub(crate) fn waking(&self, ctx: &egui::Context) {
-        self.kept.waking(ctx);
+        let ctx = ctx.clone();
+        self.kept.waking(move || ctx.request_repaint());
     }
 
     /// The columns for a window `width` wide ([`fit`], or [`fit_strip`] while the browser is

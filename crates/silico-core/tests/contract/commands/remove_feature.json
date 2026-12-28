@@ -9,11 +9,11 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`remove_feature`'s request: remove one feature, the feature that consumed it taking its\nbase.",
+    "description": "`remove_feature`'s request: remove one feature, the feature that consumed it taking its\nbase, or one material.",
     "properties": {
       "feature": {
         "$ref": "#/$defs/FeatureId",
-        "description": "The feature to remove, by ID. The feature that consumed it takes its base. Refused,\nnaming both, where nothing can stand in: a chain's root under a feature that needs a\nbase, a feature whose sketch it is, one that names its elements, or an original a\npattern copies."
+        "description": "The feature to remove, by ID. Refused, naming both, where nothing can stand in: a\nchain's first feature under one that needs a base, a feature's sketch, a feature whose\nelements another names, or an original a pattern copies. Or the material, by ID: refused\nwhile the part or a feature names it, naming each."
       },
       "revision": {
         "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
@@ -96,6 +96,19 @@
         "additionalProperties": false,
         "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
         "properties": {
+          "outside": {
+            "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+            "enum": [
+              "changed",
+              "gone",
+              "unreadable",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "path": {
             "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
             "type": "string"
@@ -133,6 +146,7 @@
           }
         },
         "required": [
+          "outside",
           "path",
           "problems",
           "problems_total",
@@ -199,6 +213,10 @@
             "$ref": "#/$defs/Expression"
           }
         ]
+      },
+      "Density": {
+        "description": "A density in kilograms per cubic metre: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+        "type": "number"
       },
       "DepthTo": {
         "description": "Where a drill point's hole is measured to: its shoulder, where the wall ends and the\ncone begins (SolidWorks' Depth to Shoulder; FreeCAD's default), or its tip, the cone's\napex (Depth to Tip; FreeCAD's `DrillForDepth`).",
@@ -389,6 +407,10 @@
           "suggestion"
         ],
         "type": "object"
+      },
+      "Expansion": {
+        "description": "A thermal expansion in millionths per kelvin: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+        "type": "number"
       },
       "Expression": {
         "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
@@ -1289,6 +1311,10 @@
           "id": {
             "$ref": "#/$defs/FeatureId"
           },
+          "material": {
+            "$ref": "#/$defs/MaterialId",
+            "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+          },
           "name": {
             "$ref": "#/$defs/Name"
           },
@@ -1717,6 +1743,101 @@
             "type": "object"
           }
         ]
+      },
+      "Material": {
+        "additionalProperties": false,
+        "description": "A material: an ID, a name, and the numbers it has, each a plain number (no expression); each key but id and name is left out where it isn't known.",
+        "properties": {
+          "density": {
+            "$ref": "#/$defs/Density",
+            "description": "Its density: above 0 and at most 100000 kg/m³."
+          },
+          "elastic_modulus": {
+            "$ref": "#/$defs/Stress",
+            "description": "Its modulus of elasticity (Young's): above 0 and at most 10000000 MPa."
+          },
+          "id": {
+            "$ref": "#/$defs/MaterialId"
+          },
+          "library": {
+            "description": "The library's row it was copied from, by its name: 1 to 1000 bytes. Only a material\ncopied from the library has one.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "description": "What people call it: 1 to 64 bytes. Two may share one.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "note": {
+            "description": "A note about it: 1 to 1000 bytes.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "poisson_ratio": {
+            "$ref": "#/$defs/Proportion",
+            "description": "Its Poisson's ratio: above -1 and below 0.5."
+          },
+          "shear_strength": {
+            "$ref": "#/$defs/Stress",
+            "description": "Its ultimate shear strength: above 0 and at most 1000000 MPa."
+          },
+          "source": {
+            "description": "Where its numbers are from: 1 to 1000 bytes.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tensile_strength": {
+            "$ref": "#/$defs/Stress",
+            "description": "Its ultimate tensile strength: above 0 and at most 1000000 MPa."
+          },
+          "thermal_expansion": {
+            "$ref": "#/$defs/Expansion",
+            "description": "Its linear thermal expansion: from -1000 to 1000 millionths per kelvin."
+          },
+          "yield_strength": {
+            "$ref": "#/$defs/Stress",
+            "description": "Its yield strength: above 0 and at most 1000000 MPa."
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "MaterialId": {
+        "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
+      "MaterialMoved": {
+        "additionalProperties": false,
+        "description": "A body's material an edit moved to the feature the body now starts at.",
+        "properties": {
+          "from": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The feature that held it."
+          },
+          "material": {
+            "$ref": "#/$defs/MaterialId",
+            "description": "The material."
+          },
+          "to": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The feature that holds it now, where the body starts."
+          }
+        },
+        "required": [
+          "from",
+          "material",
+          "to"
+        ],
+        "type": "object"
       },
       "Measure": {
         "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -2878,6 +2999,10 @@
         "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
         "type": "string"
       },
+      "Stress": {
+        "description": "A stress in megapascals: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+        "type": "number"
+      },
       "SweepOrientation": {
         "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
         "enum": [
@@ -2947,7 +3072,7 @@
     "description": "`remove_feature`'s result.",
     "properties": {
       "changed": {
-        "description": "Whether the document changed: always, a feature removed.",
+        "description": "Whether the document changed: always, a feature or material removed.",
         "type": "boolean"
       },
       "commit": {
@@ -2962,16 +3087,45 @@
         "description": "Outside a transaction, the commit that saved the edit; null inside one."
       },
       "feature": {
-        "$ref": "#/$defs/Feature",
-        "description": "The feature removed, as the document held it, its fingerprint too. To put it back,\ngive `add_feature` this feature without its `fingerprint`, `before` the feature that\nfollowed it (inside a transaction, the fingerprint `begin`'s document stored is\nkept); then, with `set_field`, set `base` back on each\n`rewired` entry whose `to` is null. Or undo the removal whole: remove inside a\ntransaction (`begin`), and `rollback`."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Feature"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The feature removed, as the document held it, its fingerprint too; null where a\nmaterial was removed. To put it back, give `add_feature` this feature without its\n`fingerprint`, `before` the feature that followed it (inside a transaction, the\nfingerprint `begin`'s document stored is kept); then, with `set_field`, set the\n`material` of `material_moved`'s `to` to null, then set `base` back on each `rewired`\nentry whose `to` is null. Or undo the removal whole: remove inside a transaction\n(`begin`), and `rollback`."
       },
       "index": {
-        "description": "Its place in the timeline, from 0.",
+        "description": "Its place, from 0: a feature's in the timeline; a material's among the materials as\nthe document writes them, in ID order.",
         "minimum": 0,
         "type": "integer"
       },
+      "material": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Material"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The material removed, as the document held it; null where a feature was removed."
+      },
+      "material_moved": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MaterialMoved"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Where the feature removed held its body's material and its consumer now starts the\nbody: the material, the feature that held it (`from`, the one removed), and the\nfeature that holds it now (`to`), each by ID. Null where no material moved. It reaches\nnothing."
+      },
       "rewired": {
-        "description": "Each feature whose `base` or `tool` named the removed feature and now names what it\nnamed (null where it named none, a pad or revolve then beginning a body), in\ntimeline order.",
+        "description": "Each feature whose `base` or `tool` named the removed feature and now names what it\nnamed (null where it named none, a pad or revolve then beginning a body), in\ntimeline order. Empty for a material.",
         "items": {
           "$ref": "#/$defs/Rewired"
         },
@@ -2983,6 +3137,8 @@
       "commit",
       "feature",
       "index",
+      "material",
+      "material_moved",
       "rewired"
     ],
     "title": "RemoveFeatureResult",

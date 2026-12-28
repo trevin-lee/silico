@@ -47,8 +47,8 @@
 //! session's own work, not the command's: it stands whatever the command comes to, so a
 //! command cancelled after it answers `cancelled` with `reloaded` true and the new
 //! revision. Inside a transaction, only `commit` reads the file, and a change (or a file
-//! gone) is its conflict: every other command runs on what the session holds. `close`,
-//! `status`, and published reads never read the file.
+//! gone) is its conflict: every other command runs on what the session holds. `close`
+//! and published reads never read the file, and `status` never waits on it.
 //!
 //! A session's path is UTF-8, so every response names it exactly: `open` refuses one that
 //! isn't.
@@ -117,7 +117,7 @@ use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand, SessionCo
 use crate::cache::{Cache, Cleared};
 use crate::disk::{DISK_CHECK_INTERVAL, Disk, DiskWatch};
 use crate::document::json::Node;
-use crate::document::{Document, FeatureId};
+use crate::document::{Document, FeatureId, ItemId};
 use crate::file::{Workspace, shown_path};
 use crate::kernel::{Clients, Kernel};
 use crate::recompute::{self, SketchSolvers};
@@ -147,12 +147,13 @@ use transaction::{Claim, Held, Open, Reload, Rereads, SaveTo, transaction_open, 
 pub use transaction::{NOT_RELOADED, TOO_LONG};
 pub(crate) use types::SESSION_ID_PATTERN;
 pub use types::{
-    Added, Begun, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed, DragBegun,
-    DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FrameEnd, ModelChoice, ModelRead,
-    Moved, NewMembers, Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed, ParameterSet,
-    Progress, Published, Read, ReadClient, Rebuild, RebuildState, Reformatted, Removed, Replaced,
-    Response, Revision, RolledBack, Running, SessionId, SessionInfo, SketchCut, SketchEdited,
-    SketchJoined, Status, Stepped, Stopper, Suppressed, TextAnswer, TimelineAnswer, Transaction,
+    Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed,
+    Committed, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldOf, FieldSet,
+    FoundOutside, FrameEnd, ModelChoice, ModelRead, Moved, NewMembers, Opened, OutlineAnswer,
+    ParameterPlaced, ParameterRenamed, ParameterSet, Progress, Published, Read, ReadClient,
+    Rebuild, RebuildState, Reformatted, Removed, RemovedItem, Replaced, Response, Revision,
+    RolledBack, Running, SessionId, SessionInfo, SketchCut, SketchEdited, SketchJoined, Status,
+    Stepped, Stopper, Suppressed, TextAnswer, TimelineAnswer, Transaction,
 };
 use types::{READ_STOPPED, SESSION_STOPPED};
 use waking::Waker;
@@ -838,7 +839,7 @@ impl<P: Clients + 'static> Sessions<P> {
     }
 
     /// `session`'s status, answered on the caller's thread from what the session holds,
-    /// even while one of its commands runs: it never reads the file (decision 2). Besides
+    /// even while one of its commands runs: it never waits on the file (decision 2). Besides
     /// what it holds, the queued command running, the published reads running, and its
     /// current revision's rebuild: `faulted` if its model holds a kernel fault, kept as the
     /// revision's outcome (decision 32), `stopped` if it was cancelled.
@@ -866,16 +867,17 @@ impl<P: Clients + 'static> Sessions<P> {
         read_logs_in(&self.registry, session, query)
     }
 
-    /// Stops what `session` is running that `named` names (decision 34), answered at once on
-    /// the caller's thread, never queued and never reading the file. A command: the queued
-    /// command, if it's the one running, and every published read of that name running.
-    /// Each stops as [`Running::cancel`] stops it, and answers too: `cancelled` if it left
-    /// no trace, its real result if it had done its work. The answer says which (`stopped`:
-    /// whether any was stopped before it had). The rebuild ([`Cancellable::Rebuild`]): the
-    /// one `status` reports running, stopped as a cancelled command's wait stops it, and the
-    /// command waiting on it, if one is, answers `cancelled` too. Refused, naming `command`,
-    /// if what it names isn't running, what is (as `status` reports it) given as candidates:
-    /// so a cancel that comes late never stops the command queued after the one it meant.
+    /// Stops what `session` is running that `named` names (decision 34), answered at once
+    /// on the caller's thread, never queued and never reading the file. A command: the
+    /// queued command, if it's the one running, a drag's moves, and every published read of
+    /// that name running. Each stops as [`Running::cancel`] stops it, and answers too:
+    /// `cancelled` if it left no trace, its real result if it had done its work. The answer
+    /// says which (`stopped`: whether any was stopped before it had). The rebuild
+    /// ([`Cancellable::Rebuild`]): the one `status` reports running, stopped as a cancelled
+    /// command's wait stops it, and the command waiting on it, if one is, answers
+    /// `cancelled` too. Refused, naming `command`, if what it names isn't running, what is
+    /// (as `status` reports it) given as candidates: so a cancel that comes late never
+    /// stops the command queued after the one it meant.
     pub fn cancel(
         &self,
         session: &SessionId,
@@ -1356,10 +1358,11 @@ impl<P: Clients + 'static> Sessions<P> {
     /// reached (decision 28; every other keeps what's stored, and its drift is a problem,
     /// never written over), and moves the session to a new revision, the text written. A
     /// document equal to the one `begin` saw writes nothing, even over a file changed
-    /// outside the session. Refused, the transaction left open, if none is open, if the
-    /// file changed since the session read or wrote it or is gone (`conflict`), or can't be
-    /// read (`io_failed`), if its text would pass the limit, if it can't be written
-    /// (`io_failed`), or if it's cancelled before it writes. A kernel fault is saved around
+    /// outside the session, which its `outside` then says. Refused, the transaction left
+    /// open, if none is open, if the file changed since the session read or wrote it or is
+    /// gone (`conflict`), or can't be read (`io_failed`), if its text would pass the limit,
+    /// if it can't be written (`io_failed`), or if it's cancelled before it writes. A
+    /// kernel fault is saved around
     /// (decision 32): the features it stopped are saved as failed ones are (one its edits
     /// reached with no fingerprint, decision 28 amended; any other as stored), and it's
     /// given once, in the response's `model`.
@@ -1610,9 +1613,10 @@ impl<P: Clients + 'static> Sessions<P> {
                             feature,
                             index,
                             rewired,
+                            materials,
                             candidate,
                         } = inserted;
-                        Ok(((feature, index, rewired), Some(candidate)))
+                        Ok(((feature, index, rewired, materials), Some(candidate)))
                     },
                     model,
                     &|resolved| reclaim(&registry, id, resolved),
@@ -1623,7 +1627,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     *model = looked;
                 }
                 let edited = edited?;
-                let (made, index, rewired) = edited.made;
+                let (made, index, rewired, materials) = edited.made;
                 let id = made.id.clone();
                 let feature = as_committed(edited.saved.as_deref(), made, |saved| {
                     saved.feature(&id).ok().cloned()
@@ -1632,6 +1636,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     feature,
                     index,
                     rewired,
+                    materials,
                     changed: edited.changed,
                     commit: edited.commit,
                 })
@@ -1639,11 +1644,14 @@ impl<P: Clients + 'static> Sessions<P> {
         )
     }
 
-    /// Sets `field` of `session`'s feature `feature` to `value` (the design's `set_field`),
-    /// as an edit made against `revision`: the field named by its path (decision 15: a
-    /// sketch's members by ID only, any other array's items by place), the value read as the
-    /// document reader reads that field, replacing it whole; a note set to `null` removed.
-    /// A feature's `id`, `type`, `v`, and `fingerprint` can't be set. Setting a field to the
+    /// Sets `field` of `item`, a feature or a material of `session`'s document, to `value` (the
+    /// design's `set_field`), or, for none, the part's `material`, as an edit made against
+    /// `revision`: the field named by its path (decision 15: a sketch's members by ID only, any
+    /// other array's items by place), the value read as the document reader reads that field,
+    /// replacing it whole; a note set to `null` removed.
+    /// A feature's `id`, `type`, `v`, and `fingerprint`, and a material's `id`, can't be set.
+    /// Each body whose material the edit changed without naming one is in the answer's
+    /// `materials` (docs/design/quantities-and-materials.md, section 3.3). Setting a field to the
     /// value it has changes nothing: no new revision, nothing written. Otherwise as
     /// [`add_feature`](Self::add_feature), and an ID the edit gives two of a sketch's
     /// members refused at `field`, naming the member that holds it.
@@ -1651,11 +1659,12 @@ impl<P: Clients + 'static> Sessions<P> {
         &self,
         session: &SessionId,
         revision: Revision,
-        feature: FeatureId,
+        item: impl Into<Option<ItemId>>,
         field: String,
         value: Node,
     ) -> Running<FieldSet> {
         let registry = Arc::downgrade(&self.registry);
+        let item: Option<ItemId> = item.into();
         self.queued(
             session,
             SessionCommand::SetField,
@@ -1664,23 +1673,29 @@ impl<P: Clients + 'static> Sessions<P> {
                 let edited = session.edit(
                     stop,
                     revision,
-                    |base| edit::set_field(base.checked()?.document(), &feature, &field, value),
+                    |base| {
+                        let document = base.checked()?.document();
+                        edit::set_field(document, item.as_ref(), &field, value)
+                    },
                     model,
                     &|resolved| reclaim(&registry, id, resolved),
                 )?;
                 let edit::FieldValues {
+                    of,
                     before,
                     after,
                     path,
+                    materials,
                 } = edited.made;
                 let after = as_committed(edited.saved.as_deref(), after, |saved| {
-                    edit::value_of(saved, &feature, &path)
+                    edit::value_of(saved, &of, &path)
                 })?;
                 Ok(FieldSet {
-                    feature,
+                    of,
                     field,
                     before,
                     after,
+                    materials,
                     changed: edited.changed,
                     commit: edited.commit,
                 })
@@ -1688,26 +1703,29 @@ impl<P: Clients + 'static> Sessions<P> {
         )
     }
 
-    /// Removes `session`'s feature `feature` (the design's `remove_feature`, as M5.0's A9
-    /// amends it), as an edit made against `revision`, giving it back as the document held
-    /// it (its fingerprint too), with its place in the timeline: to put it back, give
-    /// `add_feature` the feature without its fingerprint, `before` the feature that followed
-    /// it (inside a transaction, the fingerprint `begin`'s document stored is kept), then
-    /// set `base` back with `set_field` on each rewired entry
-    /// whose `to` is none; or `rollback`, of a removal inside a transaction. The feature
-    /// that consumed it takes its base, listed in
-    /// `rewired` (`document::chain::remove`). Refused, naming both features, where nothing
-    /// can stand in: a chain's root under a feature that needs a base, a feature whose
-    /// sketch it is, or one that stores names of its elements; and where a feature's base
-    /// would no longer be built from a maker of the names it stores (open item 2b);
-    /// otherwise as [`add_feature`](Self::add_feature).
+    /// Removes `item`, a feature or a material of `session`'s document (the design's
+    /// `remove_feature`, as M5.0's A9 amends it), as an edit made against `revision`, giving it
+    /// back as the document held it (a feature's fingerprint too), with its place, a feature's in
+    /// the timeline, a material's among the materials in ID order. To put a feature back, give
+    /// `add_feature` the feature without its fingerprint, `before` the feature that followed it
+    /// (inside a transaction, the fingerprint `begin`'s document stored is kept); then, with
+    /// `set_field`, take the `material` off the feature it moved to, and set `base` back on each
+    /// rewired entry whose `to` is none; or `rollback`, of a removal inside a transaction. The
+    /// feature that consumed it takes its base, listed in `rewired`, and, where the body then
+    /// starts there, its `material`, said in `material_moved` (`document::chain::remove`). A
+    /// material is refused while the part or a feature names it, naming each. A feature is
+    /// refused, naming both features, where nothing can stand in: a chain's root under a feature
+    /// that needs a base, a feature whose sketch it is, or one that stores names of its elements;
+    /// and where a feature's base would no longer be built from a maker of the names it stores
+    /// (open item 2b); otherwise as [`add_feature`](Self::add_feature).
     pub fn remove_feature(
         &self,
         session: &SessionId,
         revision: Revision,
-        feature: FeatureId,
+        item: impl Into<ItemId>,
     ) -> Running<Removed> {
         let registry = Arc::downgrade(&self.registry);
+        let item: ItemId = item.into();
         self.queued(
             session,
             SessionCommand::RemoveFeature,
@@ -1717,7 +1735,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     stop,
                     revision,
                     |base| {
-                        let (removed, candidate) = edit::remove_feature(base.checked()?, &feature)?;
+                        let (removed, candidate) = edit::remove_feature(base.checked()?, &item)?;
                         Ok((removed, Some(candidate)))
                     },
                     model,
@@ -1725,9 +1743,10 @@ impl<P: Clients + 'static> Sessions<P> {
                 )?;
                 let removed = edited.made;
                 Ok(Removed {
-                    feature: removed.feature,
+                    item: removed.item,
                     index: removed.index,
                     rewired: removed.rewired,
+                    material_moved: removed.material_moved,
                     changed: edited.changed,
                     commit: edited.commit,
                 })
@@ -1740,7 +1759,9 @@ impl<P: Clients + 'static> Sessions<P> {
     /// a removal then an insert (`document::chain::move_feature`). Its consumer takes its
     /// base, as `remove_feature` rewires it; its base becomes the last member of its chain
     /// before the new place; and the chain's next member after that place takes it as its
-    /// base, every change listed in `rewired`. A move to where it is changes nothing: no new
+    /// base, every change listed in `rewired`; and where its chain then starts at another
+    /// feature, that one takes the `material` the old start held, said in `material_moved`. A
+    /// move to where it is changes nothing: no new
     /// revision, nothing written. Refused, naming both features, for a move before its sketch
     /// or its tool, after a feature that uses it as its sketch, that leaves a chain's root's
     /// consumer without a base, that would give a primitive a base or leave a feature that
@@ -1776,6 +1797,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     from: moved.from,
                     to: moved.to,
                     rewired: moved.rewired,
+                    material_moved: moved.material_moved,
                     changed: edited.changed,
                     commit: edited.commit,
                 })
@@ -2293,9 +2315,9 @@ fn cancel_in<P: Clients + 'static>(
 }
 
 impl<C: Kernel + 'static> Session<C> {
-    /// `cancel` naming `command`: the queued command, if it's the one running, and every
-    /// published read of that name, each stopped; or, if none is, refused, naming what's
-    /// running.
+    /// `cancel` naming `command`: the queued command, if it's the one running, a drag's
+    /// moves, and every published read of that name, each stopped; or, if none is, refused,
+    /// naming what's running.
     fn cancel_command(&self, command: SessionCommand) -> Result<Cancelled, Problems> {
         let running = self.running_tickets();
         let named: Vec<&Arc<Ticket>> = running
@@ -2349,7 +2371,7 @@ impl<C: Kernel + 'static> Session<C> {
     }
 
     /// The stops of the commands running, as `status` lists them: the queued command, then
-    /// each published read.
+    /// each published read, then a drag's moves unanswered.
     fn running_tickets(&self) -> Vec<Arc<Ticket>> {
         let queued = self.running();
         let reads: Vec<Arc<Ticket>> = {

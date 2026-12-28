@@ -179,8 +179,8 @@ test-group = 'thread-exhausting'
 # test waits on silico, its runs and its server's replies, for 270 s in all (`BUDGET`,
 # tests/common/run.rs), there only for a hang, past CI's runner's stalls of up to about
 # 100 s, so a hang is said by the test rather than killed by nextest with nothing to say.
-# (The bracket test whose name says `oracle` keeps the ten minutes of `stress|oracle`'s
-# override above, which it matches first.)
+# (The bracket's tests whose names say `oracle`, its own and the parametric one's, keep the
+# ten minutes of `stress|oracle`'s override above, which they match first.)
 [[profile.default.overrides]]
 filter = 'package(silico-cli)'
 test-group = 'cli'

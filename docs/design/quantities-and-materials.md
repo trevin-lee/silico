@@ -1,12 +1,12 @@
 # Design: forces, stresses, and materials
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 12), and nothing here is built. It gives what a bolted joint (docs/study/bolted-joints.md, #786) and a simulation (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772) both need from a document, designed once:
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 12). QM.1, the block, and QM.2, a body's material, are built; the rest isn't (section 11). It gives what a bolted joint (docs/study/bolted-joints.md, #786) and a simulation (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772) both need from a document, designed once:
 
 - the numbers a document holds today are lengths, angles, proportions, and counts; this adds forces, torques, stresses, densities, and the rest, and says how expressions and parameters read them (sections 1 and 2);
 - a material on each body: where it's kept, what it holds, which body has which, and the library it's copied from (sections 3 and 4);
 - the refusals, the commands, what a body with no material may still do, the tests, the protected changes, and the steps (sections 5 to 11).
 
-It changes no schema, contract, or golden file. `"silico"` stays 1 (D5) and no feature's `v` changes; a Silico without this refuses a file that holds a material, naming the key it doesn't know. *M7.0* is docs/design/m7.0-parameters.md, *D4* and *D6* are docs/design/m2.1-document-format.md's, and *the tool ruling* is Fable's of 2026-12-24 on the MCP tool list's size.
+`"silico"` stays 1 (D5) and no feature's `v` changes; a Silico without this refuses a file that holds a material, naming the key it doesn't know. *M7.0* is docs/design/m7.0-parameters.md, *D4* and *D6* are docs/design/m2.1-document-format.md's, and *the tool ruling* is Fable's of 2026-12-24 on the MCP tool list's size.
 
 What the two readers need, and when each is asked for:
 
@@ -125,11 +125,11 @@ The cover has the part's material, EN AW-6082-T6, and weighs 24,000 mm³ × 2,70
 | `yield_strength` | MPa | the yield strength, or the 0.2% proof strength where there's no yield point: above 0, at most 1,000,000 |
 | `tensile_strength` | MPa | ultimate: the same range |
 | `shear_strength` | MPa | ultimate: the same range |
-| `source` | text | where the numbers are from: at most 1,000 bytes |
-| `library` | text | the built-in row they were copied from (section 4) |
-| `note` | text | at most 1,000 bytes |
+| `source` | text | where the numbers are from: 1 to 1,000 bytes |
+| `library` | text | the built-in row they were copied from (section 4): 1 to 1,000 bytes |
+| `note` | text | 1 to 1,000 bytes |
 
-- **Every key but `id` and `name` may be left out,** which says it isn't known. A missing value is never filled in, assumed, or worked out from another: a joint or a study that needs it says so (section 8).
+- **Every key but `id` and `name` may be left out,** which says it isn't known. A missing value is never filled in, assumed, or worked out from another: a joint or a study that needs it says so (section 8). So none is written empty either: `"source": ""` is refused, and a `library` naming nothing has no reading.
 - **At 20 °C, isotropic, linear.** Wood, fibre laminates, plastics that creep, and curves by temperature are later additions; each would be a new key.
 - **No shear modulus:** it follows from the other two, and a third number can only repeat them or contradict them, as it does by more than 3% on 11 of FreeCAD's 125 cards.
 - **No check between keys.** A tensile strength under the yield is for the reader to see; the ranges only keep a number in the wrong unit out.
@@ -142,15 +142,16 @@ The cover has the part's material, EN AW-6082-T6, and weighs 24,000 mm³ × 2,70
 - **The part's** is the document's `material`, a material's ID, after `materials`; left out when there's none.
 - **A body's own** is `material` on the feature the body starts at, one with no `base` that makes a solid (a primitive, or a pad, revolve, loft, sweep, or helix without a `base`; an import, when there is one). It's written before `note`.
 - **A body's material** is worked out from the text alone: follow `base` from its last feature to the one with none, take its `material`, else the part's, else none. Suppressing a feature never changes it.
-- **On a feature with a `base`** it's refused, naming the feature to set it on. Allowed there, a body could change material half way up, and two features could disagree.
-- **It follows the body when its holder goes.** Where `remove_feature` takes out the feature that holds a `material`, or `move_feature` gives that feature a `base`, the `material` goes to the feature the body then starts at. `rewired` lists it as two entries with `field` `material`: the old holder's from the ID to null, and the new one's from null to the ID.
+- **On a feature with a `base`** it's refused, naming the feature its body starts at and what that one holds. Allowed there, a body could change material half way up, and two features could disagree.
+- **It follows the body when its holder goes.** Where `remove_feature` takes out the feature that holds a `material`, or `move_feature` gives that feature a `base`, the `material` goes to the feature the body then starts at. The result says so in `material_moved`: the material, the feature that held it (`from`), and the feature that holds it now (`to`); null where none moved. It isn't an entry of `rewired`, which says which feature a `base` or a `tool` names, each entry reaching what uses it: a `material` reaches nothing.
 - **Nothing else moves one.** A boolean that `add_feature` puts into a chain (`before`) makes that chain's body start at the boolean's `base`, whose material it then is, by 3.4: a steel pad taken as the `tool` of a `cut` from an aluminium block leaves an aluminium body. `set_field` sets its one field: a pad whose `base` is taken away starts a body of the part's material.
-- **An edit that changes a body's material without naming one says so.** `add_feature` and `set_field` answer with `materials`, one entry a body, by its last feature, with `from` and `to`; empty but for the two cases above.
+- **An edit that changes a body's material without naming one says so.** `add_feature` and `set_field` answer with `materials`, one entry a body, by its last feature, with `from` and `to`; empty unless the edit changed which feature a body starts at. The bodies are those `outline`'s `bodies` line lists, less one whose last feature is new. An edit that names a material (`set_field` of a `material`, or of a material's key) lists none: its `before` and `after` say it.
 - **Putting a removed start back** takes one step more than docs/design/m5.0-app.md's A9 has: add the feature again, take the `material` it had passed on off its consumer (`set_field`, null), then set the consumer's `base`. In that order each passes the gate, and the document comes back byte for byte.
+- **So no typed edit takes a `material` away, or writes over one, without its own answer holding it:** in `before`, in `material_moved`, or in the feature or the material removed.
 
 A `bodies` list keyed by feature was the other way. It's a second list to keep in step with the first, and it leaves entries for bodies that are gone.
 
-**3.4 Two materials joined.** A `fuse` or `common` gives a body with its `base`'s material. Where the tool's body has one and it isn't the base's, `check` warns `tool_material_dropped`, naming both. It isn't refused, since the shape is right and only what it weighs is in doubt. A `cut` never warns: nothing of its tool is left.
+**3.4 Two materials joined.** A `fuse` or `common` gives a body with its `base`'s material. Where the tool's body has one and it isn't the base's, `check` warns `tool_material_dropped`, naming both. It isn't refused, since the shape is right and only what it weighs is in doubt. A `cut` never warns: nothing of its tool is left. The warning is of a boolean that built, its `feature` the boolean and its `parameter` `tool`. The edit that makes the boolean doesn't say it, on purpose: no body that was there has changed material, the tool keeps its line in the text, and a warning that stays until it's mended says more than an answer read once. So `check` before a commit, as docs/mcp.md's workflow has it.
 
 **3.5 What a material changes.** Nothing that's built. A feature's `material` is to its step's key as its `name` and `note` are; no fingerprint holds it, an edit to one rebuilds nothing, and, reaching no feature, it can't hide drift. A study's key and a joint's numbers read a material's *values*, so a rename leaves a result current. Each edit is an undo step: *Add material S355J2*, *Set S355J2's density*, *Set the part's material*, *Set Base's material*, *Remove material S355J2*.
 
@@ -194,7 +195,7 @@ Sources: [eca] https://eurocodeapplied.com/design/en1993/steel-design-properties
 
 ## 5. Refusals
 
-Each is `invalid_input` but where it says `reference_broken`, found from the text alone, before any kernel call. Paths are `materials.<id>.<key>`, or `materials.<index>.id` for an ID malformed or used before; the document's own is `material`; a feature's is `material` with `feature` its ID. **No error code is added.** `{unit}` and `{value}` are M7.0's section 4's, extended: `a force`, `a torque`, `a stress`, else `a quantity in ` then `N^F mm^L deg^A`; and `2000 N`, `21 Nm`, `640 MPa`.
+Each is `invalid_input` but where it says `reference_broken`, found from the text alone, before any kernel call. Paths are `materials.<id>.<key>`, or `materials.<index>.id` for an ID malformed or used before; a material whose ID one before it has is named by its index, from 0, in every path of its own, so no path is two materials'. The document's own is `material`; a feature's is `material` with `feature` its ID. **No error code is added.** `{unit}` and `{value}` are M7.0's section 4's, extended: `a force`, `a torque`, `a stress`, else `a quantity in ` then `N^F mm^L deg^A`; and `2000 N`, `21 Nm`, `640 MPa`.
 
 | Refusal | Message, and suggestion |
 |---|---|
@@ -206,17 +207,21 @@ Each is `invalid_input` but where it says `reference_broken`, found from the tex
 | A result with no unit, at a force | `"=n * 2" has no unit, and {field} is a force`; `give it a unit, as in "=(n * 2) N"; a fixed value can be the number alone, which is newtons` (`Nm`, newton metres; `MPa`, megapascals) |
 | A word after a number that is a unit in another case | `"=2 n" can't be read at column 3: n where an operator should be`; `write N for newtons, or * before n to multiply by a parameter`. For `5 nm`: `write Nm for newton metres, or a length in mm; a nanometre is 0.000001 mm` |
 | Rounding a torque | `"=round(a + b)" rounds a torque, which is held in N·mm and written in N·m`; `write round((a + b) / 1 Nm) * 1 Nm for whole newton metres` |
-| A value out of section 3.2's range | `materials.s355j216.density must be above 0 and at most 100000 kg/m³, got -7850` |
-| An ID used before, by a material or a feature | as two features' today, naming both, at the later holder: a feature, where the two are a material and a feature |
-| A `name` empty or past 64 bytes; `source` or `note` past 1,000 | `materials.{id}.name is 65 bytes, more than the 64 a material's name may be` |
+| A value out of section 3.2's range | `materials.s355j216.density must be above 0 and at most 100000 kg/m³, got -7850`; `write it in kilograms per cubic metre, such as 7850`. A number no `i64` holds, and `-0` where 0 is refused, in the same words, `got` as given |
+| An ID malformed; a name where an ID goes | `materials.0.id "S355" isn't a material ID`; `material "S355J2" isn't a material ID`, `write the ID of one of the document's materials, not its name: …` |
+| An ID used before, by a material or a feature | `id s355j216 is already the ID of materials.0 ("S355J2")`, at the later holder: a feature, where the two are a material and a feature, and the first such feature alone |
+| A `name` past 64 bytes; a `source`, `library`, or `note` past 1,000 | `materials.{id}.name is 65 bytes, more than the 64 a material's name may be` |
+| Any of the four empty | `materials.{id}.note is empty`; `leave note out, or write one` |
 | More than 1,000 materials | `the document has {n} materials, more than the 1000 it may have` |
-| `material` on a feature with a `base` | `h0000001 builds on f0000002, in a body that starts at b0000002, whose material is the body's`; `take h0000001's material out (set_field, null), and set it on b0000002` |
-| `material` on a sketch or a plane | `s0000001 is a sketch, which has no body to give a material` |
-| A `material` no material has | `reference_broken`, as an unknown parameter is, so its candidates come with it: `material zzzzzzzz isn't the ID of any material`; candidates the first five IDs, the suggestion giving their names |
+| `material` on a feature with a `base` | `h0000001 builds on f0000002, in a body that starts at b0000002, whose material is the body's`; `take h0000001's material out (set_field, null); the body's material is set on b0000002, which holds a6082t05 "EN AW-6082-T6"` (`which holds none`, where it does). Never to set this one there: the refusal is also what a `base` set on a feature that holds a material meets, and the body it would join keeps its own. Where its `base` is that start: `h0000001 builds on b0000002, where its body starts, and a body's material is set there` |
+| `material` on a feature that makes no solid, a sketch or a plane | `s0000001 is a sketch, which has no body to give a material`; `take s0000001's material out (set_field, null), and set it on the feature a body starts at` |
+| A `material` no material has | `reference_broken`, as an unknown parameter is, so its candidates come with it: `material zzzzzzzz isn't the ID of any material`; candidates the first five IDs, the suggestion giving their names. Said wherever the `material` stands, beside the refusal of its place |
 | `materials` or `material` in an assembly | `an assembly holds no materials: its instances' bodies have their parts'` |
-| Removing a material something names | one error a user, each counted, as a sketch's users are today: `b0000002's material is s355j216, "S355J2", so s355j216 can't be removed`; `give b0000002 another material, or null for the part's` (for the part, `set the part's material to another, or null for none`) |
-| `set_field` with `feature: null` on another key of the header | `parameters isn't set with set_field`; the command that edits it, or `replace_text` |
-| `suppress_feature` or `move_feature` on a material | `s355j216 is a material, which has no place in the timeline` |
+| Removing a material something names | one error a user, the part's first, then the features' in timeline order, each counted, its `parameter` `material` and its `feature` the user (null for the part), as `set_field` takes them: `b0000002's material is s355j216 "S355J2", so s355j216 can't be removed`; `give b0000002 another material, or null for the part's` (`for none` where the part has none; for the part, `set the part's material to another, or null for none`) |
+| `set_field` with `feature: null` on another key of the header | `parameters isn't set with set_field`; the command that edits it, or `replace_text`. A path the gate gives, `materials.s355j216.density`: `give feature "s355j216" and field "density": a material's key is set by the material's ID`. A field the document hasn't: `the document has no field extent.length of its own` |
+| `set_field` of a material's `id`; of a key it hasn't | `a material's id can't be set`; `add a material with the ID you want, and remove this one`. `a material has no field densty`, the candidates its keys |
+| `set_field` or `remove_feature` of an ID nothing has | `the document has no feature or material zzzzzzzz` |
+| `suppress_feature` or `move_feature` on a material, or a `before` that names one | `s355j216 is a material, which has no place in the timeline` |
 
 ## 6. Rebuilds, reads, and edits
 
@@ -227,18 +232,22 @@ Each is `invalid_input` but where it says `reference_broken`, found from the tex
   ```json
   {"feature": "b0000002", "volume": 36000, "area": 7800, "center_of_mass": [30, 20, 7.5], "material": "s355j216", "material_from": "feature", "mass": 282.6, "mass_problem": null}
   ```
-- **`outline`** prints the materials after the parameters, and a body's own beside its feature, each ID with its name:
+- **`outline`** prints the materials after the parameters, in ID order, then the part's on a line of its own, and a body's own beside its feature, each ID with its name (`(?)` where no material has it). Each text has its own line, so an edit changes its line alone:
 
   ```
   materials
-    a6082t05 "EN AW-6082-T6" density 2700, elastic_modulus 70000, …, library "EN AW-6082-T6, extrusion, over 5 to 15 mm", the part's
+    a6082t05 "EN AW-6082-T6" density 2700, elastic_modulus 70000, …, tensile_strength 310
+      source "EN 755-2; EN 1999-1-1"
+      library "EN AW-6082-T6, extrusion, over 5 to 15 mm"
     s355j216 "S355J2" density 7850, …
+      note "Certificate asked for"
+  material a6082t05 "EN AW-6082-T6"
   b0000002 "Base" box position 0, 0, 0, …, material s355j216 "S355J2" | volume 36000 …
   ```
-- **`diff`** gains `materials`, after `parameters` and before `changes`: each `{material, field, before, after}`, `field` null for a material added or removed, and `material` null with `field` `"material"` for the part's. A feature's own is in `changes`, as any field is.
+- **`diff`** gains `materials`, after `parameters` and before `changes`: each `{material, name, field, before, after}`, in the later document's ID order, then each removed, then the part's. `field` is null for a material added or removed, its `before` and `after` its place in ID order, from 0, or null; and `material` and `name` are null, with `field` `"material"`, for the part's. The order read means nothing, so a move is no entry. A feature's own is in `changes`, as any field is.
 - **`undo` and `redo`** build their states from the document's head and its features, and today the head is kept only where there are parameters (`write::placed`). It's kept wherever it holds more than the bare one, or an undo would lose the materials. `text` and `replace_text` need nothing.
 - **`set_field`** takes a material's ID as its `feature` (any key but `id`; null takes an optional one out), and `feature: null` with `field: "material"` for the part's. No other key of the header is set so.
-- **`remove_feature`** takes a material's ID, refused while the part or a feature names it. It answers with the material as the document held it, which `add_material` takes back. 
+- **`remove_feature`** takes a material's ID, refused while the part or a feature names it. It answers with `material`, the material as the document held it, which `add_material` takes back, and `feature` null; a feature's removal answers with `feature`, and `material` null. So a removed thing comes back under the key its `add_*` takes it by. `index` is then the material's place in ID order, from 0, as `diff`'s is.
 - **`version`**'s limits gain `materials`: 1,000, as parameters have.
 
 ## 7. Tools
@@ -253,10 +262,10 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 | **In all** | **5,081** | of 6,000 |
 
 - **The allotment is new,** 6,000 bytes for materials and tables: three areas read materials, and charging one of them is arbitrary. `hole_sizes` stays as it is; folding it into `library` is a protected change for later.
-- **`set_field` and `remove_feature`** each gain a sentence. `remove_feature`'s description is 1,002 of its 1,024 characters, so it's shortened first, in the ruling's own pass.
-- **`add_feature`** gains one shared property, `material`, about 200 bytes past its ratchet, and `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
+- **`set_field` and `remove_feature`** each gain a sentence: 184 bytes and 13 (QM.2, whose `remove_feature` says its refusals once, in its schema). The list is 171,940 bytes with them, under the 172,000.
+- **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 94 of them taken back from the words beside it, so 52,351 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
 - **In the server's `instructions`:** "A body's material gives its mass: add_material (a row of library's, or your own values), then set_field material on the part (feature: null) or on a body's first feature." (170 characters.)
-- **Not before** M7.5's tools and the first trim have merged: today's list has 130 bytes left.
+- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,940 bytes with QM.1 and QM.2 in it, of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
 
 ## 8. A body with no material
 
@@ -270,7 +279,7 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 The reason given with a null, a thread's stripping load here:
 
 ```json
-{"code": "invalid_input", "message": "b0000001's material a6082t05, \"EN AW-6082-T6\", has no shear_strength, which a thread's stripping load needs", "feature": "b0000001", "elements": [], "elements_total": 0, "parameter": "materials.a6082t05.shear_strength", "cause": null, "suggestion": "set it with set_field, from the material's data sheet", "candidates": [], "ranking": [], "advice": null}
+{"code": "invalid_input", "message": "b0000001's material a6082t05, \"EN AW-6082-T6\", has no shear_strength, which a thread's stripping load needs", "feature": "b0000001", "elements": [], "elements_total": 0, "parameter": "materials.a6082t05.shear_strength", "cause": null, "suggestion": "set it with set_field (feature a6082t05, field shear_strength), from the material's data sheet", "candidates": [], "ranking": [], "advice": null}
 ```
 
 **What a study's deck is given** (fem.md, millimetres, tonnes, seconds): E and stresses as they are, a density of 7,850 kg/m³ as 7.85 × 10⁻⁹ t/mm³, an expansion of 12 as 1.2 × 10⁻⁵. Each is one division of an integer.
@@ -291,7 +300,7 @@ Each expected value comes from the row beside it, not from the code.
 | 24,000 mm³ of 2,700; docs/ports/bodies.md's lower plate (#788), 35,078.934827 mm³ of 7,850; a cylinder of radius 5 by 10 of 7,850 | 64.8 g; 275.369638 g; 6.165376 g | by hand |
 | Ties: 0.5 and 1.5 mm³ of 1 kg/m³ | 0 and 0.000002 g | ties to even |
 | A body through a pad, a hole, a pattern, a fillet, each suppressed in turn | the start's material throughout | section 3.3 |
-| Removing a box under a pad with a `base`; moving a pad before its chain's start; then 3.3's three steps back | `material` moved, in `rewired`; the document byte for byte | section 3.3 |
+| Removing a box under a pad with a `base`; moving a pad before its chain's start; then 3.3's three steps back | `material` moved, in `material_moved`; the document byte for byte | section 3.3 |
 | A `cut` and a `fuse` put into a steel body's chain with the steel as `tool` and aluminium as `base`; a pad's `base` taken away | aluminium, `material` moved by neither, each body in the reply's `materials`; `tool_material_dropped` for the `fuse` | sections 3.3, 3.4 |
 | Undo and redo on a document with materials and no parameters | byte for byte | section 6 |
 | A union, a cut, and an intersection of two materials | the base's; the warning for two of the three | section 3.4 |
@@ -305,11 +314,11 @@ Listed, and **not made** here. Each lands with its step, approved there.
 
 1. `document-schema.json`: `materials`, `material`, the material's definition, the feature's `material`; later the three new field types and `Expression`'s words.
 2. `warning-codes.txt`: `tool_material_dropped` and `library_differs`, appended.
-3. `commands/`: `mass_properties`; `set_field` (its `feature` or null, and the reply's `materials`); `remove_feature`, `move_feature`, and `add_feature` (`Rewired`'s `field` gains `material`, and `add_feature`'s reply `materials`); `diff`, `outline`, `check` (the warning codes), and `version`; and the new `add_material`, `materials`, and `library`, with their examples. For QM.5, every snapshot that holds `Expression` or `ParameterKind`: `sketch`, `sketch_add`, `add_feature`, `parameters`, `add_parameter`, `set_parameter`, and `remove_parameter`.
+3. `commands/`: `mass_properties`; `set_field` (its `feature` or null, and the reply's `materials`); `remove_feature` (its `feature` or its `material`, and `material_moved`), `move_feature` (`material_moved`), and `add_feature` (`materials`); `diff`, `outline`, `check` (the warning codes), and `version`; and the new `add_material`, `materials`, and `library`, with their examples. For QM.5, every snapshot that holds `Expression` or `ParameterKind`: `sketch`, `sketch_add`, `add_feature`, `parameters`, `add_parameter`, `set_parameter`, and `remove_parameter`.
 4. `tools.json`: the three tools and the widened words.
 5. `tests/golden/materials.silico`, new. `tests/determinism/expression-reference.json` gains cases, and none changes.
 6. **docs/design/m5.0-app.md**, A9: the way back's added step (section 3.3).
-7. **ARCHITECTURE.md**, *Document model*: a sentence for materials, and in *Numbers in the file* one for the new types. The maintainer's to agree; no invariant changes.
+7. **ARCHITECTURE.md**, *Document model*: a sentence for materials, and in *Numbers in the file* one for the new types. The maintainer's to agree; no invariant changes. Not made with QM.1: the words are with him.
 
 ## 11. Steps
 
@@ -317,13 +326,13 @@ Each is one PR. 1 to 4 make materials whole; 5 waits for the first field that ho
 
 | Step | What | Done when |
 |---|---|---|
-| **QM.1** The block | `Density`, `Stress`, `Expansion`; `materials` and both `material`s read, written, checked, outlined, diffed, and undone | Section 5's rows for them; the golden document; every golden before it unchanged |
-| **QM.2** A body's material | Section 3.3's rule; `set_field` and `remove_feature` on a material; `material` moved by an edit's re-linking; `tool_material_dropped` | Section 9's rows for bodies, edits, and booleans |
+| **QM.1** The block (built) | `Density`, `Stress`, `Expansion`; `materials` and both `material`s read, written, checked, outlined, diffed, and undone | Section 5's rows for them; the golden document; every golden before it unchanged |
+| **QM.2** A body's material (built) | Section 3.3's rule; `set_field` and `remove_feature` on a material; `material` moved by an edit's re-linking; `tool_material_dropped` | Section 9's rows for bodies, edits, and booleans |
 | **QM.3** Mass | `mass_properties`' four keys | The masses by hand |
 | **QM.4** The library and the tools | The table with every value's two sources; `add_material`, `materials`, `library`; `library_differs` | An agent, given only the server, sets two materials and reads the part's mass; the tools within their bytes |
 | **QM.5** Forces, torques, and stresses | `Force`, `Torque`; the force exponent, the nine words, the three parameter kinds | Section 9's expressions, on both platforms, with the first joint or study field that takes one |
 
-QM.1 may start now; QM.4 needs section 7's room. The app gets nothing here: a material's dialog is a prototype the maintainer approves first.
+QM.4 needs section 7's room. The app gets nothing here: a material's dialog is a prototype the maintainer approves first.
 
 ## 12. Decided, and how to undo it
 
@@ -340,6 +349,11 @@ By Fable on 2026-12-24, on the options in the study and this draft, **the mainta
 | **3.2:** an ID and a name; the keys' names | the same: `fmt` rewrites; after it, a version |
 | **3.3:** the part's material, overridden where a body starts | `fmt` can write the part's onto each start and drop it |
 | **3.3:** `material` moved only when its holder goes, and `materials` in two replies (from the review, 2026-12-24; Fable's words had every re-link move it) | a rule of edits, free |
+| **3.2:** an empty `source`, `library`, or `note` refused (from QM.1, 2026-12-24) | deleting the check: no file that checks holds one |
+| **5:** its words, and a second material of one ID named by its index (QM.1) | words, free |
+| **6:** the part's material and each text on lines of their own in the outline; `name` in `diff`'s entries (QM.1) | a reply's text and shape, free before the first release |
+| **3.3:** a moved `material` said in `material_moved`, not in `rewired`; a removed material under `material`, not `feature` (QM.2, 2026-12-25) | a reply's shape, free before the first release |
+| **5:** a `material` on a feature with a `base` refused in words that say where the body's is and what's there, never to set it there (QM.2, 2026-12-25) | words, free |
 | **3.4:** the base's, with a warning | a rule of reads; refusing later would fail files that check today, so before the first release |
 | **4:** the library, and `library_differs` | rows are data; a shipped row's name stays |
 | **7:** three tools in 6,000 bytes | free before the first release |

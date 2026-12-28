@@ -2,7 +2,9 @@
 //! from prisms, cylinders, and the fillet's spandrel; the measure's bounds on them; and its
 //! 3MF mesh by hand from OCCT's rule, its chords and what it encloses. Shared by the MCP
 //! session's done test (`bracket.rs`) and the app's scripted slice (silico-app's
-//! `tests/slice.rs`), so both check against the same hand.
+//! `tests/slice.rs`), so both check against the same hand; and the bracket at any thickness,
+//! width, and hole diameter ([`Dims`]), for the parametric bracket's
+//! (`parametric_bracket.rs`).
 #![allow(dead_code)]
 
 use serde_json::Value;
@@ -195,8 +197,73 @@ pub fn on_circle(
         .count()
 }
 
+/// The bracket's dimensions its parameters vary (`tests/parametric_bracket/spec.md`), in
+/// millimetres: its legs' thickness t, its width W along y, and its holes' diameter d, each
+/// pair of holes 8 either side of the middle. The rest are the spec's: 60 long, 50 high, and
+/// a fillet of radius 5.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dims {
+    pub thickness: f64,
+    pub width: f64,
+    pub hole_d: f64,
+}
+
+/// The dimensions of `tests/bracket/spec.md`.
+pub const AS_SPECIFIED: Dims = Dims {
+    thickness: 5.0,
+    width: 40.0,
+    hole_d: 2.0 * HOLE_R,
+};
+
+impl Dims {
+    /// Where its holes' centres are along y: W/2 − 8 and W/2 + 8.
+    pub fn hole_ys(&self) -> [f64; 2] {
+        [self.width / 2.0 - 8.0, self.width / 2.0 + 8.0]
+    }
+
+    /// The bracket of these dimensions, summed as [`solids`] sums the spec's, r the fillet's
+    /// radius:
+    /// - Volume: (60t + (50 − t)t)W − 4π(d/2)²t + W·r²(1 − π/4), its centre each part's
+    ///   moment over it, the spandrel's as [`bracket`] derives it.
+    /// - Area: the L-section twice, 2(60t + (50 − t)t), and its perimeter, 2(60 + 50) = 220
+    ///   whatever t is, along W; for each hole a wall of πdt less two discs of π(d/2)²; and
+    ///   for the fillet the two strips rW it takes, the quarter cylinder (π/2)rW it adds,
+    ///   and the spandrel r²(1 − π/4) on each end.
+    /// - Its faces, edges, and vertices the spec's: no dimension here changes how many.
+    pub fn solid(&self) -> Solid {
+        let Dims {
+            thickness: t,
+            width: w,
+            hole_d,
+        } = *self;
+        let (r, hole_r) = (FILLET_R, hole_d / 2.0);
+        let mut sum = Sum::default();
+        sum.cuboid([0.0, 0.0, 0.0], [60.0, w, t]);
+        sum.cuboid([0.0, 0.0, t], [t, w, 50.0]);
+        let hole = PI * hole_r * hole_r * t;
+        for y in self.hole_ys() {
+            sum.add(-hole, [40.0, y, t / 2.0]);
+            sum.add(-hole, [t / 2.0, y, 35.0]);
+        }
+        let d = r * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+        let spandrel = r * r * (1.0 - PI / 4.0);
+        sum.add(spandrel * w, [t + d, w / 2.0, t + d]);
+        let section = 60.0 * t + (50.0 - t) * t;
+        let area = 2.0 * section
+            + 220.0 * w
+            + 4.0 * (PI * hole_d * t - 2.0 * PI * hole_r * hole_r)
+            + (PI / 2.0 - 2.0) * r * w
+            + 2.0 * spandrel;
+        Solid {
+            sum,
+            area,
+            counts: [13, 33, 22],
+        }
+    }
+}
+
 /// What the bracket's mesh encloses, by hand, its rims of `rim` chords and its fillet's
-/// arcs of `arc` ([`chords`]), the part's volume `volume`. Every vertex is on the B-rep, on
+/// arcs of `arc` ([`chords`]). Every vertex is on the B-rep, on
 /// the rims and arcs, so each hole's wall is the prism on its rim's chords and the fillet's
 /// the prism on its arc's: each curved face concave to the material, the mesh holds the
 /// part's material and, past each arc, the segments between it and its chords. A hole's
@@ -204,14 +271,15 @@ pub fn on_circle(
 /// (r²/2)(θ − sin θ), under r²θ³/12. So the mesh encloses
 /// V + 4 · 5 · (π · 2.75² − (n/2) · 2.75² sin(2π/n)) + 40 · m · (25/2)(θ − sin θ) at
 /// θ = (π/2)/m, n chords a rim and m an arc (at 0.1 mm, 126 and 32: about
-/// V + 0.197 + 0.315 = V + 0.512 mm³).
-pub fn enclosed(volume: f64, rim: usize, arc: usize) -> f64 {
+/// V + 0.197 + 0.315 = V + 0.512 mm³), the 5, 2.75, and 40 the dimensions' own.
+pub fn enclosed(dims: &Dims, rim: usize, arc: usize) -> f64 {
     let n = rim as f64;
-    let hole_short = HOLE_R * HOLE_R * (PI - n / 2.0 * libm::sin(2.0 * PI / n));
+    let hole_r = dims.hole_d / 2.0;
+    let hole_short = hole_r * hole_r * (PI - n / 2.0 * libm::sin(2.0 * PI / n));
     let theta = PI / 2.0 / arc as f64;
     let spandrel = arc as f64 * FILLET_R * FILLET_R / 2.0 * (theta - libm::sin(theta));
     assert!(spandrel <= arc as f64 * FILLET_R * FILLET_R * theta * theta * theta / 12.0);
-    volume + 4.0 * 5.0 * hole_short + 40.0 * spandrel
+    dims.solid().sum.volume + 4.0 * dims.thickness * hole_short + dims.width * spandrel
 }
 
 /// The bracket's mesh, as a 3MF holds it, asserted against the hand, meshed at the tolerance
@@ -229,28 +297,44 @@ pub fn enclosed(volume: f64, rim: usize, arc: usize) -> f64 {
 /// (25/2)(θ − sin θ) at θ = π/64, about V + 0.197 + 0.315 = V + 0.512 mm³, to what rounding
 /// each coordinate to 32 bits moves it ([`rounding`]), ε ≈ 0.062 mm³ either way.
 pub fn assert_bracket_mesh_as_by_hand(mesh: &Object, tolerance: f64) -> f64 {
+    let volume = 22_000.0 - 401.25 * PI;
+    assert!((AS_SPECIFIED.solid().sum.volume - volume).abs() < 1e-9);
+    assert_mesh_as_by_hand(mesh, tolerance, &AS_SPECIFIED)
+}
+
+/// [`assert_bracket_mesh_as_by_hand`], of the bracket of `dims`, its dimensions in place of
+/// the spec's. The counts don't depend on them: each rim's and arc's chords are the angle's
+/// rule alone, which [`chords`] asserts.
+pub fn assert_mesh_as_by_hand(mesh: &Object, tolerance: f64, dims: &Dims) -> f64 {
     let mesh_volume = printable(mesh);
-    let rim = chords(2.0 * PI, HOLE_R, tolerance);
+    let Dims {
+        thickness: t,
+        width: w,
+        hole_d,
+    } = *dims;
+    let hole_r = hole_d / 2.0;
+    let rim = chords(2.0 * PI, hole_r, tolerance);
     let arc = chords(PI / 2.0, FILLET_R, tolerance);
     let any = |_: &[f64; 3]| true;
-    for y in [12.0, 28.0] {
-        for at in [0.0, 5.0] {
+    for y in dims.hole_ys() {
+        for at in [0.0, t] {
             let v = &mesh.vertices;
             assert_eq!(
-                on_circle(v, 2, at, [40.0, y, at], HOLE_R, any),
+                on_circle(v, 2, at, [40.0, y, at], hole_r, any),
                 rim,
                 "base, y {y}"
             );
             assert_eq!(
-                on_circle(v, 0, at, [at, y, 35.0], HOLE_R, any),
+                on_circle(v, 0, at, [at, y, 35.0], hole_r, any),
                 rim,
                 "upright, y {y}"
             );
         }
     }
-    let corner = |v: &[f64; 3]| v[0] <= 10.0 && v[2] <= 10.0;
-    for y in [0.0, 40.0] {
-        let points = on_circle(&mesh.vertices, 1, y, [10.0, y, 10.0], FILLET_R, corner);
+    let inner = t + FILLET_R;
+    let corner = |v: &[f64; 3]| v[0] <= inner && v[2] <= inner;
+    for y in [0.0, w] {
+        let points = on_circle(&mesh.vertices, 1, y, [inner, y, inner], FILLET_R, corner);
         assert_eq!(points, arc + 1, "the fillet's arc at y {y}");
     }
     let vertices = 8 * rim + 2 * (arc + 1) + 2 * 5;
@@ -264,10 +348,10 @@ pub fn assert_bracket_mesh_as_by_hand(mesh: &Object, tolerance: f64) -> f64 {
             high[i] = high[i].max(p[i]);
         }
     }
-    assert_eq!((low, high), ([0.0; 3], [60.0, 40.0, 50.0]));
-    let volume = 22000.0 - 401.25 * PI;
-    let enclosed = enclosed(volume, rim, arc);
-    let rounding = rounding();
+    assert_eq!((low, high), ([0.0; 3], [60.0, w, 50.0]));
+    let volume = dims.solid().sum.volume;
+    let enclosed = enclosed(dims, rim, arc);
+    let rounding = rounding(dims);
     assert!(
         (mesh_volume - enclosed).abs() <= rounding,
         "the mesh encloses {mesh_volume} mm³; by hand {enclosed} (the part's {volume}), to {rounding}"
@@ -276,8 +360,9 @@ pub fn assert_bracket_mesh_as_by_hand(mesh: &Object, tolerance: f64) -> f64 {
 }
 
 /// How far rounding each of the mesh's coordinates to 32 bits may move the volume it
-/// encloses: a vertex by at most √3 · 60 · 2⁻²⁴, the volume by at most that times the
-/// surface (under 10,000 mm²), ε ≈ 0.062 mm³ either way.
-pub fn rounding() -> f64 {
-    10_000.0 * 3f64.sqrt() * 60.0 / 16_777_216.0
+/// encloses: a vertex by at most √3 · 60 · 2⁻²⁴ (no dimension passes 60), the volume by at
+/// most that times the surface: under 10,000 mm² as the spec has it, ε ≈ 0.062 mm³ either
+/// way, and its own area where that's more.
+pub fn rounding(dims: &Dims) -> f64 {
+    dims.solid().area.max(10_000.0) * 3f64.sqrt() * 60.0 / 16_777_216.0
 }

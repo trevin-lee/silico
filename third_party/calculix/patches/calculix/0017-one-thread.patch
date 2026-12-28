@@ -1,0 +1,63 @@
+Silico: no OpenMP. Three routines of the fluid solver ask it which thread runs
+them, outside the lines a compiler without OpenMP skips. There's one.
+
+--- a/src/mafillprhs.f
++++ b/src/mafillprhs.f
+@@ -22,7 +22,7 @@
+ !     
+ !     filling the rhs b of the pressure equations (step 2)
+ !
+-      use omp_lib
++!     no OpenMP in this build: one thread
+ !
+       implicit none
+ !     
+@@ -51,7 +51,7 @@
+       end do
+ !
+ !$omp parallel private(tid) num_threads(num_cpus)
+-      tid = omp_get_thread_num() + 1
++      tid = 1
+ !$omp do private(j,index,indexe,nope,node,jdof1,id,ist,ff)
+       do i=1,ne
+ !     
+--- a/src/mafillv1rhs.f
++++ b/src/mafillv1rhs.f
+@@ -32,7 +32,7 @@
+ !     corrections to step 2 (all fluids) and 3 (only incompressible
+ !     fluids) are done in mafillprhs and mafillv2rhs
+ !
+-      use omp_lib
++!     no OpenMP in this build: one thread
+ !
+       implicit none
+ !     
+@@ -84,7 +84,7 @@
+       endif
+ 
+ !$omp parallel private(tid) num_threads(num_cpus)
+-      tid = omp_get_thread_num() + 1
++      tid = 1
+ !$omp do
+ !$omp&private(j,k,index,indexe,nope,om,bodyf,p1,p2,node,jdof1,id,ist)
+ !$omp&private(ff,bb)
+--- a/src/mafillv2rhs.f
++++ b/src/mafillv2rhs.f
+@@ -21,7 +21,7 @@
+ !     
+ !     filling the rhs b2 of the velocity equations (step 3)
+ !
+-      use omp_lib
++!     no OpenMP in this build: one thread
+ !
+ !     
+       implicit none
+@@ -49,7 +49,7 @@
+       end do
+ !
+ !$omp parallel private(tid) num_threads(num_cpus)
+-      tid = omp_get_thread_num() + 1
++      tid = 1
+ !$omp do private(j,k,indexe,nope,node,bb)
+       do i=1,ne
+ !     

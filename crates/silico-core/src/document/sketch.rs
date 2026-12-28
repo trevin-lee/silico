@@ -11,7 +11,7 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use super::json::{Node, Value};
-use super::model::{ElementName, FeatureId, ID_ALPHABET, ID_LENGTH};
+use super::model::{ElementName, FeatureId, ID_ALPHABET, ID_LENGTH, id_pattern, is_id};
 use super::quantity::{Angle, Length};
 
 /// A sketch: its plane, its geometry, and its constraints.
@@ -75,9 +75,9 @@ impl Sketch {
     }
 }
 
-/// A sketch list's members in ID order, as the file writes them: stable, so members sharing
-/// an ID (which the gate refuses) keep their order.
-pub(super) fn in_id_order<T>(items: &[T], id: impl Fn(&T) -> &ElementId) -> Vec<&T> {
+/// A sketch list's members, or the document's materials, in ID order, as the file writes
+/// them: stable, so members sharing an ID (which the gate refuses) keep their order.
+pub(super) fn in_id_order<T, I: Ord>(items: &[T], id: impl Fn(&T) -> &I) -> Vec<&T> {
     let mut sorted: Vec<&T> = items.iter().collect();
     sorted.sort_by(|a, b| id(a).cmp(id(b)));
     sorted
@@ -503,8 +503,7 @@ pub struct ElementId(String);
 impl ElementId {
     /// The ID `text` writes, if it's one.
     pub fn new(text: &str) -> Option<Self> {
-        let ok = text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c));
-        ok.then(|| ElementId(text.to_owned()))
+        is_id(text).then(|| ElementId(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -524,11 +523,10 @@ impl JsonSchema for ElementId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        let pattern = format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$");
         json_schema!({
             "description": "A sketch element's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u), unique within its sketch.",
             "type": "string",
-            "pattern": pattern
+            "pattern": id_pattern()
         })
     }
 }

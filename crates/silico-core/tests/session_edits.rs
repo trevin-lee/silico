@@ -13,8 +13,8 @@ use std::sync::Arc;
 use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::{
-    CheckModel, ModelChoice, ModelRead, Rebuild, RebuildState, Response, Revision, SessionId,
-    Sessions,
+    CheckModel, FieldOf, ModelChoice, ModelRead, Rebuild, RebuildState, Response, Revision,
+    SessionId, Sessions,
 };
 use silico_core::document::json::{Node, Plain};
 use silico_core::document::{self, Length, Measure, Operation};
@@ -179,7 +179,7 @@ fn a_field_set_outside_a_transaction_is_saved_with_the_fingerprints_it_reached()
         })
     );
     let set = response.result.unwrap();
-    assert_eq!(set.feature, id("k7f2qx3m"));
+    assert_eq!(set.of, FieldOf::Feature(id("k7f2qx3m")));
     assert_eq!(set.field, "length");
     assert_eq!(
         (json(&set.before), json(&set.after)),
@@ -603,7 +603,9 @@ fn a_field_a_feature_hasnt_is_refused_with_every_field_it_has() {
         assert_eq!(error.suggestion(), Some("name one of the box's fields"));
         assert_eq!(
             error.candidates(),
-            ["name", "note", "position", "length", "width", "height"],
+            [
+                "name", "note", "material", "position", "length", "width", "height"
+            ],
             "{field}"
         );
     }
@@ -639,6 +641,7 @@ fn a_field_a_feature_hasnt_is_refused_with_every_field_it_has() {
             "name",
             "note",
             "base",
+            "material",
             "sketch",
             "extent",
             "extent.type",
@@ -651,9 +654,9 @@ fn a_field_a_feature_hasnt_is_refused_with_every_field_it_has() {
         refusal(&f.set("z0000009", "name", "\"Other\"")),
         (
             ErrorCode::InvalidInput,
-            "the document has no feature z0000009".to_owned(),
+            "the document has no feature or material z0000009".to_owned(),
             Some("feature".to_owned()),
-            Some("name a feature by its ID, as the document holds it".to_owned())
+            Some("name a feature or a material by its ID, as the document holds it".to_owned())
         )
     );
 }
@@ -855,14 +858,16 @@ fn a_removed_feature_comes_back_with_its_place_and_one_others_use_is_refused() {
     assert!(removed.changed);
     assert_eq!(removed.commit, None);
     let held = document::read(FUSED.as_bytes()).unwrap();
-    assert_eq!(removed.feature, held.features[2]);
+    let gone = removed.item.feature().unwrap();
+    assert_eq!(*gone, held.features[2]);
+    assert_eq!(removed.material_moved, None);
     // Put back with replace_text: the document as it was.
     let without = f.text();
     let back = without.replacen(
         "\n  ]\n}\n",
         &format!(
             ",\n    {}\n  ]\n}}\n",
-            document::write_feature(&removed.feature).unwrap()
+            document::write_feature(gone).unwrap()
         ),
         1,
     );
@@ -875,7 +880,10 @@ fn a_removed_feature_comes_back_with_its_place_and_one_others_use_is_refused() {
         f.sessions
             .remove_feature(&f.id, f.revision(), id("z0000009")),
     );
-    assert_eq!(refusal(&missing).1, "the document has no feature z0000009");
+    assert_eq!(
+        refusal(&missing).1,
+        "the document has no feature or material z0000009"
+    );
 }
 
 #[test]
