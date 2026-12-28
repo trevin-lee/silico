@@ -1,6 +1,8 @@
-//! For the bolted joints' tests (bolted_stack.rs, bolted_holes.rs, nearest_faces.rs, and
-//! adversarial_bolted_stack.rs): plates cut by the real kernel, each kept as its model keeps
-//! it, and their holes and reaches read off them.
+//! For the bolted joints' tests (bolted_stack.rs, bolted_holes.rs, nearest_faces.rs,
+//! adversarial_bolted_stack.rs, and adversarial_bolted_holes.rs): plates cut by the real kernel,
+//! each kept as its model keeps it, and their holes and reaches read off them.
+
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Edges, Reach, clamped, from_axis, neighbours};
@@ -10,12 +12,12 @@ use silico_core::bolted::stack::{
 use silico_core::document::Length;
 use silico_kernel::{
     Built, Primitive, Shape, boolean, describe_whole, distance, make, make_faces, nearest_faces,
-    point_distance, prism, translate,
+    point_distance, prism, revolution, translate,
 };
 use silico_protocol::vec3::{cross, norm, normalize, sub};
 use silico_protocol::{
-    BooleanOp, Curve, Description, ElementRef, FaceDescription, FaceFrame, FaceRegions, Region,
-    SketchPlane, Surface, Topology,
+    Axis, BooleanOp, Curve, Description, ElementRef, FaceDescription, FaceFrame, FaceRegions,
+    Region, SketchPlane, Surface, Topology,
 };
 
 pub fn mm(mm: f64) -> Length {
@@ -164,6 +166,79 @@ pub fn cone([x, y]: [f64; 2], low: (f64, f64), high: (f64, f64)) -> Shape {
         height: high.0 - low.0,
     });
     translate(&cone.unwrap(), [x, y, low.0]).unwrap().shape
+}
+
+/// What's in `outer`, each place in it how far from the line through [`AT`] along z and how far
+/// up, turned about that line.
+pub fn turned(outer: Vec<Curve>) -> Shape {
+    let side = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer,
+            holes: vec![],
+        }],
+    };
+    let up = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let whole = revolution(&make_faces(&side).unwrap().shape, &up, 0.0, TAU).unwrap();
+    translate(&whole.shape, [AT[0], AT[1], 0.0]).unwrap().shape
+}
+
+/// What rounds the root of something flat at `level` that stands in a hole of `radius` at
+/// [`AT`], by `by`, all the way round: over it, or under it.
+fn root(radius: f64, level: f64, by: f64, is_over: bool) -> Shape {
+    let (inner, outer) = (radius - by, radius + 1.0);
+    let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+    // A quarter of a mm into what stands there, and 1 into the hole's side.
+    let far = if is_over { level + by } else { level - by };
+    let within = if is_over { level - 0.25 } else { level + 0.25 };
+    let (wall, flat) = ([radius, far], [inner, level]);
+    let arc = |start: [f64; 2], end: [f64; 2], start_angle: f64, end_angle: f64| Curve::Arc {
+        center: [inner, far],
+        start,
+        end,
+        radius: by,
+        start_angle,
+        end_angle,
+    };
+    let (low, high) = ([inner, within], [outer, within]);
+    turned(if is_over {
+        vec![
+            line(low, high),
+            line(high, [outer, far]),
+            line([outer, far], wall),
+            arc(wall, flat, 0.0, -FRAC_PI_2),
+            line(flat, low),
+        ]
+    } else {
+        vec![
+            arc(flat, wall, FRAC_PI_2, 0.0),
+            line(wall, [outer, far]),
+            line([outer, far], high),
+            line(high, low),
+            line(low, flat),
+        ]
+    })
+}
+
+/// A block of `size` from its low corner `at`, to stand in the side of a hole of `radius` at
+/// [`AT`], each of its roots there rounded by `by`: none for 0. It ends more than 1 past the
+/// hole's side, or not in it. None where OCCT can't.
+pub fn ledge(at: [f64; 3], size: [f64; 3], radius: f64, by: f64) -> Option<Shape> {
+    let ledge = Part::block(at, size).shape;
+    if by == 0.0 {
+        return Some(ledge);
+    }
+    let ([x, y, low], [dx, dy, dz]) = (at, size);
+    let over = Part::block([x, y, low - by - 1.0], [dx, dy, dz + 2.0 * by + 2.0]).shape;
+    let mut whole = ledge;
+    for (level, is_over) in [(low, false), (low + dz, true)] {
+        let root = boolean(BooleanOp::Common, &over, &root(radius, level, by, is_over)).ok()?;
+        whole = boolean(BooleanOp::Fuse, &whole, &root.shape).ok()?.shape;
+    }
+    Some(whole)
 }
 
 /// A flat bar 60 × 40 from `low` to `high`, a hole of `radius` through it at (20, 20).

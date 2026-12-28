@@ -10,8 +10,9 @@ use std::f64::consts::{PI, TAU};
 use std::slice;
 
 use super::bolted_parts::{
-    AT, Part, assert_at, bar, cone, end_of, engaged, halved, hole, hole_part, mm, one, reaches,
-    read, read_across, read_listed, rod, tapped, tapped_reach, thicknesses, wall, whole_to,
+    AT, Part, assert_at, bar, cone, end_of, engaged, halved, hole, hole_part, ledge, mm, one,
+    reaches, read, read_across, read_listed, rod, tapped, tapped_reach, thicknesses, turned, wall,
+    whole_to,
 };
 use silico_core::bolted::hole::{Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Reach, neighbours};
@@ -1494,6 +1495,234 @@ fn a_ledge_or_a_rib_partway_down_a_hole_closes_it() {
     assert_eq!(thicknesses(&stack), [mm(40.0), mm(12.0)]);
 }
 
+#[test]
+fn a_ledge_with_rounded_roots_closes_a_hole_as_a_plain_one_does() {
+    // The half-moons of the test above, in a hole 11 across through 40 and in one tapped 6.8
+    // across and 30 deep: each 19 to 21 down with its straight side 2 off the axis, so it
+    // reaches 3.5 and 1.4 from the wall. Its roots are rounded by less than that, and by more,
+    // which leaves its flat faces nowhere near the wall.
+    let rounded_under = |part: &Part, level: f64| {
+        part.face(|face| matches!(face.surface, Surface::Torus { .. }) && face.centroid[2] < level)
+    };
+    let closed = |wall: Wall, face: u32| Fault::Closed {
+        wall,
+        side: Side::Head,
+        face,
+    };
+    let base = bar(-12.0, 0.0, 5.5);
+    let half_moon = |low: f64, radius: f64, by: f64| {
+        ledge([10.0, 10.0, low], [8.0, 20.0, 2.0], radius, by).unwrap()
+    };
+    for by in [0.5, 4.0] {
+        let ledged = bar(0.0, 40.0, 5.5).and(&half_moon(19.0, 5.5, by));
+        let its = wall(0, ledged.rounds(AT, 5.5)[0]);
+        let walls = [vec![its], vec![wall(1, base.round(AT, 5.5))]];
+        let found = read(&[&ledged, &base], &walls, 10.0, false).unwrap_err();
+        let under = rounded_under(&ledged, 20.0);
+        assert_eq!(found.faults, [closed(its, under)], "{by}");
+    }
+    let lid = lid();
+    for by in [0.5, 2.5] {
+        let ledged = blind(40.0, 30.0).and(&half_moon(-31.0, 3.4, by));
+        let its = lengths(&ledged)[0];
+        let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![its]];
+        let found = read(&[&lid, &ledged], &walls, 8.0, true).unwrap_err();
+        let under = rounded_under(&ledged, -30.0);
+        assert_eq!(found.faults, [closed(its, under)], "{by}");
+    }
+    // One 2 high over half of a flat bottom 16 down closes it where its root starts.
+    let over = ledge([10.0, 10.0, -26.0], [10.0, 20.0, 2.0], 3.4, 0.5).unwrap();
+    let (to, end) = ends(&blind(30.0, 16.0).and(&over));
+    assert!(near(to, 13.5) && is_closed_at(end, 13.5), "{to:?} {end:?}");
+}
+
+/// What of a ball of `radius` is over `level`, or under it, its middle at [`AT`] and `up`; the
+/// ball turned about a line across the hole, so that neither its seam nor its poles are there.
+fn cap(up: f64, radius: f64, level: f64, is_over: bool) -> Shape {
+    let half = FaceRegions {
+        plane: SketchPlane::Xy,
+        regions: vec![Region {
+            outer: vec![
+                Curve::Line {
+                    start: [-radius, 0.0],
+                    end: [radius, 0.0],
+                },
+                Curve::Arc {
+                    center: [0.0, 0.0],
+                    start: [radius, 0.0],
+                    end: [-radius, 0.0],
+                    radius,
+                    start_angle: 0.0,
+                    end_angle: PI,
+                },
+            ],
+            holes: vec![],
+        }],
+    };
+    let across = Axis {
+        origin: [0.0; 3],
+        direction: [1.0, 0.0, 0.0],
+    };
+    let ball = revolution(&make_faces(&half).unwrap().shape, &across, 0.0, TAU).unwrap();
+    let ball = Part::of(translate(&ball.shape, [AT[0], AT[1], up]).unwrap());
+    let low = if is_over { level - 100.0 } else { level };
+    let rest = Part::block([-100.0, -100.0, low], [200.0, 200.0, 100.0]);
+    ball.less(&rest.shape).shape
+}
+
+#[test]
+fn a_bottom_that_rises_into_its_hole_refuses_it_and_no_other_does() {
+    let lid = lid();
+    let screw = |base: &Part, is_tapped: bool| {
+        let walls = [wall(0, lid.round(AT, 4.5)), lengths(base)[0]];
+        let (diameter, walls) = (
+            if is_tapped { 8.0 } else { 6.0 },
+            walls.map(|wall| vec![wall]),
+        );
+        read(&[&lid, base], &walls, diameter, is_tapped)
+    };
+    // 6.8 across and 16 deep. From the edge of its bottom a cone rises 5 to a point, which a
+    // screw meets 11 down; or a dome of radius 4, which it meets 4 − √(4² − 3.4²) = 1.893 up.
+    // An oil hole across the foot of either leaves it there.
+    let flat = || blind(30.0, 16.0);
+    let deep = (4f64 * 4.0 - 3.4 * 3.4).sqrt();
+    let pointed = flat().and(&cone(AT, (-26.0, 3.4), (-21.0, 0.0)));
+    let domed = flat().and(&cap(-26.0 - deep, 4.0, -26.0, true));
+    let oil = rod([-1.0, 20.0, -26.0], [61.0, 20.0, -26.0], 1.0);
+    for base in [&pointed, &domed, &pointed.less(&oil), &domed.less(&oil)] {
+        let is_it = |face: &FaceDescription| {
+            matches!(face.surface, Surface::Cone { .. } | Surface::Sphere { .. })
+        };
+        let faces = &base.description.faces;
+        let first = faces.iter().position(is_it).unwrap();
+        for is_tapped in [true, false] {
+            let closed = Fault::Closed {
+                wall: lengths(base)[0],
+                side: Side::Head,
+                face: u32::try_from(first + 1).unwrap(),
+            };
+            let found = screw(base, is_tapped).unwrap_err();
+            assert_eq!(found.faults, [closed]);
+        }
+    }
+
+    // What bottoms are drilled and turned with: flat, a drill's point, a corner rounded by 1, a
+    // ball's end, and a pilot 5 across that goes on by a chamfer. Each closes it 16 down, with
+    // the mouth chamfered to 8.2 across or not.
+    let bottoms = [
+        flat(),
+        flat().less(&cone(AT, (-28.0, 0.0), (-26.0, 3.4))),
+        eased(&blind(30.0, 17.0), 3.4, -27.0, 1.0),
+        flat().less(&cap(-26.0 + deep, 4.0, -26.0, false)),
+        flat()
+            .less(&cone(AT, (-26.9, 2.5), (-26.0, 3.4)))
+            .bored(AT, 2.5, -31.0, -26.5),
+    ];
+    let mouth = cone(AT, (-10.7, 3.4), (-9.0, 5.1));
+    for (n, plain) in bottoms.iter().enumerate() {
+        for base in [plain, &plain.less(&mouth)] {
+            let (to, end) = ends(base);
+            assert_eq!(to, mm(16.0), "{n}");
+            assert!(is_closed_at(end, 16.0), "{n}: {end:?}");
+        }
+    }
+
+    // And one tapped right through a block whose far side is a ball's, 60 in radius about a
+    // place on the axis, and falls away from its mouth: it opens there, 39.904 down, a slot 2
+    // wide and 2 deep across that mouth or not.
+    let block = || Part::block([0.0, 0.0, -60.0], [40.0, 40.0, 50.0]);
+    let round = block().less(&block().less(&ball([20.0, 20.0, 10.0], 60.0)).shape);
+    let crowned = round.bored(AT, 3.4, -61.0, -9.0);
+    let slot = Part::block([19.0, -1.0, -61.0], [2.0, 42.0, 13.0]);
+    let mouth = (60f64 * 60.0 - 3.4 * 3.4).sqrt() - 20.0;
+    for (base, at) in [(&crowned, mouth), (&crowned.less(&slot.shape), 38.0)] {
+        let (to, end) = ends(base);
+        assert!(near(to, at), "{to:?}, and it's {at}");
+        assert!(
+            matches!(end, HoleEnd::Open { at, .. } if at == to),
+            "{end:?}"
+        );
+    }
+}
+
+#[test]
+fn what_stands_in_a_counterbore_keeps_a_nut_off_its_floor() {
+    // A plate 40 thick, its hole 9 across and 20 for the last 15. Two tabs 8 wide and 2 thick
+    // stand out from the counterbore's wall, 10 apart: 1 in from its mouth, or 8 under its
+    // floor, plain or with rounded roots. A nut 14.4 across can't pass them, and whether a
+    // narrower one can isn't worked out.
+    let lid = bar(0.0, 10.0, 4.5);
+    let plain = bar(-40.0, 0.0, 4.5).bored(AT, 10.0, -41.0, -25.0);
+    let screw = |base: &Part, across: f64| {
+        let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 4.5))];
+        let entries = walls.map(|wall| Entry::Walls(vec![wall]));
+        read_across(&[&lid, base], &entries, 8.0, 12.0, Some(across))
+    };
+    let stacks = screw(&plain, 14.4).unwrap();
+    let Foot::Nut(nut) = &stacks[0].foot else {
+        panic!("{:?}", stacks[0].foot)
+    };
+    assert_eq!((nut.face, nut.inner), (plain.flat(2, -25.0), mm(9.0)));
+    for (low, by) in [(-39.0, 0.0), (-35.0, 0.0), (-35.0, 0.5)] {
+        let tab = |x: f64| ledge([x, 16.0, low], [7.0, 8.0, 2.0], 10.0, by).unwrap();
+        let tabbed = plain.and(&tab(25.0)).and(&tab(8.0));
+        for across in [14.4, 9.5] {
+            let found = screw(&tabbed, across).unwrap_err().faults;
+            let [Fault::Closed { wall, side, face }] = found[..] else {
+                panic!("{low}, {by}: {found:?}")
+            };
+            assert_eq!((wall.body, side), (1, Side::Nut));
+            // The top of one of them, or its root there.
+            let up = tabbed.description.faces[face as usize - 1].centroid[2];
+            assert!((low + 1.999..low + 2.001 + by).contains(&up), "{up}");
+        }
+    }
+}
+
+#[test]
+fn which_length_of_a_tapped_wall_holds_a_screw_turns_on_no_order() {
+    // Two lengths with a port between them, 20 and 7 long, under a lid drilled from either side:
+    // the nearer one, however they're listed.
+    let port = rod([-1.0, 20.0, -35.0], [61.0, 20.0, -35.0], 5.0);
+    let ported = blind(40.0, 32.0).less(&port);
+    let two = lengths(&ported);
+    let swapped = [two[1], two[0]];
+    let block = Part::block([0.0, 0.0, -10.0], [60.0, 40.0, 10.0]);
+    let from_over = block.less(&rod([20.0, 20.0, 1.0], [20.0, 20.0, -11.0], 4.5));
+    for lid in [lid(), from_over] {
+        let over = Entry::Walls(vec![wall(0, lid.round(AT, 4.5))]);
+        for listed in [two.clone(), swapped.to_vec()] {
+            let entries = [over.clone(), Entry::Feature(listed.clone())];
+            let stacks = read_listed(&[&lid, &ported], &entries, 8.0, true).unwrap();
+            assert_eq!(tapped(&stacks[0]).hole.wall, two[0]);
+            let entries = [over.clone(), Entry::Walls(listed)];
+            let found = read_listed(&[&lid, &ported], &entries, 8.0, true).unwrap_err();
+            assert_eq!(found.faults, [Fault::Farther([two[0], two[1]])]);
+        }
+    }
+    // A body with ears from 50 to 60 down and from none to 10, tapped right through both, and
+    // a plate between them, on the lower or filling the gap: which ear holds a screw isn't said.
+    let ears = Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 60.0])
+        .less(&Part::block([-1.0, -1.0, -50.0], [51.0, 42.0, 40.0]).shape)
+        .bored(AT, 3.4, -61.0, 1.0);
+    let two = lengths(&ears);
+    let mut both = [two[0], two[1]];
+    both.sort_unstable();
+    for plate in [bar(-50.0, -40.0, 4.5), bar(-50.0, -10.0, 4.5)] {
+        let over = Entry::Walls(vec![wall(0, plate.round(AT, 4.5))]);
+        for listed in [[two[0], two[1]], [two[1], two[0]]] {
+            for its in [
+                Entry::Feature(listed.to_vec()),
+                Entry::Walls(listed.to_vec()),
+            ] {
+                let entries = [over.clone(), its];
+                let found = read_listed(&[&plate, &ears], &entries, 8.0, true).unwrap_err();
+                assert_eq!(found.faults, [Fault::Shared(both)]);
+            }
+        }
+    }
+}
+
 /// How far up a face of `part` is, by its middle, in nanometres.
 fn nm_up(part: &Part, face: u32) -> i64 {
     mm(part.description.faces[face as usize - 1].centroid[2]).nm()
@@ -1512,10 +1741,8 @@ fn blind(thick: f64, deep: f64) -> Part {
 
 /// Every wall 6.8 across at [`AT`] in the second of two bodies, the nearest the lid first.
 fn lengths(base: &Part) -> Vec<Wall> {
-    let high = |face: &u32| base.description.faces[*face as usize - 1].centroid[2];
-    let mut walls = base.rounds(AT, 3.4);
-    walls.sort_by(|a, b| high(b).total_cmp(&high(a)));
-    walls.into_iter().map(|face| wall(1, face)).collect()
+    let walls = base.rounds_down(AT, 3.4).into_iter();
+    walls.map(|face| wall(1, face)).collect()
 }
 
 /// How far the thread of the hole tapped in `base` under [`lid`] is whole, and how the hole ends,
@@ -1841,6 +2068,10 @@ fn a_hole_is_closed_by_what_narrows_it_though_its_edge_there_is_broken() {
         assert_eq!(whole, None, "{what}");
         assert!(is_closed_at(end, 16.0), "{what}: {end:?}");
     }
+    // And two that cross there leave four arcs of its bottom's edge, each of 37.6°.
+    let other = rod([20.0, -1.0, -26.0], [20.0, 41.0, -26.0], 1.5);
+    let (to, _, end) = foot(&flat().less(&oil).less(&other));
+    assert!(near(to, 14.5) && is_closed_at(end, 16.0), "{to:?} {end:?}");
     // The same with its middle over the bottom, so that its edge in the wall comes back in
     // under its widest: from each side, and right through.
     let ways = [
@@ -2113,29 +2344,17 @@ fn a_bead_round_a_relief_lets_in_what_its_throat_does() {
         start_angle: 1.5 * PI,
         end_angle: 0.5 * PI,
     };
-    let side = FaceRegions {
-        plane: SketchPlane::Xz,
-        regions: vec![Region {
-            outer: vec![
-                line([0.0, -61.0], [7.0, -61.0]),
-                line([7.0, -61.0], [7.0, -41.5]),
-                bead,
-                line([7.0, -38.5], [7.0, -20.0]),
-                line([7.0, -20.0], [0.0, -20.0]),
-                line([0.0, -20.0], [0.0, -61.0]),
-            ],
-            holes: vec![],
-        }],
-    };
-    let up = Axis {
-        origin: [0.0; 3],
-        direction: [0.0, 0.0, 1.0],
-    };
-    let relief = revolution(&make_faces(&side).unwrap().shape, &up, 0.0, TAU).unwrap();
-    let relief = translate(&relief.shape, [20.0, 20.0, 0.0]).unwrap();
+    let relief = turned(vec![
+        line([0.0, -61.0], [7.0, -61.0]),
+        line([7.0, -61.0], [7.0, -41.5]),
+        bead,
+        line([7.0, -38.5], [7.0, -20.0]),
+        line([7.0, -20.0], [0.0, -20.0]),
+        line([0.0, -20.0], [0.0, -61.0]),
+    ]);
     let base = Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0])
         .bored(AT, 3.4, -21.0, -9.0)
-        .less(&relief.shape);
+        .less(&relief);
     let ring = base.face(|face| matches!(face.surface, Surface::Torus { .. }));
     let is_throat = |edge: &u32| {
         let curve = &base.description.edges[*edge as usize - 1].curve;

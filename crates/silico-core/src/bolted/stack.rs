@@ -149,8 +149,8 @@ pub struct Tapped {
     /// The wall's other edges: those of an uneven end, or of what's cut through it. The thread
     /// is whole only as far as the nearest ([`Tapped::whole_to`]).
     pub cuts: Vec<Cut>,
-    /// The edges that end its wall: those that close it, if any does, or all that it opens by
-    /// ([`Tapped::end`]).
+    /// The edges that end its wall: those that close it, if any does, or all that it opens by.
+    /// [`Tapped::end`] says how it ends, by these.
     pub far: Vec<Cut>,
     /// Whether they close it.
     pub closed: bool,
@@ -162,8 +162,8 @@ pub enum HoleEnd {
     /// It narrows there, past a part of its wall's edge at least, as at a flat bottom or a
     /// drill's point: nothing as wide as the wall goes farther than `at`, the nearest place.
     Closed { at: Length },
-    /// It opens into the face `into` at `at`, where that first takes the wall. How far a screw
-    /// may go on from there isn't known.
+    /// It opens into the face `into` at `at`, where that first takes the wall: the very piece,
+    /// and of two as near the first by number. How far a screw may go on from there isn't known.
     Open { at: Length, into: u32 },
 }
 
@@ -293,7 +293,8 @@ pub enum Fault {
     NotParallel { wall: Wall, to: Wall, angle: Angle },
     /// Each lines up with the first, and no straight screw goes through them all.
     NoPlace(Vec<Wall>),
-    /// Two holes of one plate that one screw would go through.
+    /// Two holes of one plate that one screw would go through, or two lengths of a tapped wall,
+    /// one on either side of the plates it holds.
     Shared([Wall; 2]),
     /// One hole of a clamped plate whose wall is in pieces that neither an edge nor the hole's
     /// own faces join, as a channel's two ears are: so the plate is several layers there.
@@ -482,12 +483,17 @@ fn one_hole<'b, 'r>(
     if !plate.tapped {
         return Err(Fault::Split(at.iter().map(|bore| bore.hole.wall).collect()));
     }
-    // Lengths of one tapped wall: the screw is held by the one it comes to first.
-    let ahead = dot(sub(one.middle, first.middle), first.axis.direction);
-    let down = first
-        .axis
-        .direction
-        .map(|c| if ahead < 0.0 { -c } else { c });
+    // Lengths of one tapped wall: the screw is held by the one it comes to first, and which way
+    // that is can't be told with some on either side of the plates.
+    let along = first.axis.direction;
+    let is_ahead = |bore: &Bore<'_>| dot(sub(bore.middle, first.middle), along) > 0.0;
+    let ahead = is_ahead(one);
+    if let Some(other) = rest.iter().find(|other| is_ahead(other) != ahead) {
+        let mut both = [one.hole.wall, other.hole.wall];
+        both.sort_unstable();
+        return Err(Fault::Shared(both));
+    }
+    let down = along.map(|c| if ahead { c } else { -c });
     // By where each starts, and then by number.
     let mut along = at.to_vec();
     along.sort_by_key(|bore| {
@@ -915,7 +921,7 @@ fn thread(
         past: read.piece_past(edge, wall).unwrap_or(wall),
     };
     let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
-    let (far, closed) = bore.end(down);
+    let (far, closed) = bore.wall_end(down);
     let [parts, _] = up.parts(start, at);
     Ok(Tapped {
         hole: bore.hole.clone(),
