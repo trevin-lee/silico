@@ -637,8 +637,9 @@ fn made() -> impl Strategy<Value = Made> {
 }
 
 /// Whether nothing of `made` all but touches anything else: a port is off the plate's faces, the
-/// other port, the ledge, and each edge or bottom it isn't over; and none wider than the hole is
-/// over what closes it, nor takes all of the edge its wall starts at.
+/// other port, the ledge, and each edge or bottom it isn't over, and leaves no sliver at one it's
+/// over; and none wider than the hole is over what closes it, nor takes all of the edge its wall
+/// starts at.
 fn is_clear(made: &Made) -> bool {
     let levels = made.levels();
     let foot = *levels.last().unwrap();
@@ -653,6 +654,16 @@ fn is_clear(made: &Made) -> bool {
                 let wide = port.radius - radius;
                 (wide - port.aside.abs()).abs() > 0.05 && (wide + port.aside.abs()).abs() > 0.05
             }) && made.spare(port, n).abs() > 0.05
+        });
+        // Nor a sliver of a wall, a hundredth high, between it and an edge: OCCT has made a body
+        // of one with the wall still standing in the port, its edges between three faces.
+        let slivers = made.lengths.iter().enumerate().any(|(n, length)| {
+            let ends = [(levels[n], length.from), (levels[n + 1], length.to)];
+            ends.into_iter().any(|(level, radius)| {
+                let spare = port.wide(level - port.level) - radius;
+                let mut sides = [spare - port.aside.abs(), spare + port.aside.abs()].into_iter();
+                port.is_over(level) && sides.any(|spare| spare.abs() < 0.05)
+            })
         });
         let ledge = made.ledge.is_none_or(|ledge| {
             port.foot() > ledge.top + 0.2 || port.top() < ledge.top - LEDGE - 0.2
@@ -672,7 +683,7 @@ fn is_clear(made: &Made) -> bool {
                 let far = libm::hypot(R + port.aside.abs(), foot - down - port.level);
                 far > port.radius + 0.05
             });
-        off_faces && edges && sides && ledge && closes && starts
+        off_faces && edges && sides && !slivers && ledge && closes && starts
     };
     let apart = match made.ports[..] {
         [a, b] => (a.level - b.level).abs() > a.radius + b.radius + 0.1,
