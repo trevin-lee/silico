@@ -1,0 +1,270 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "parameters": [
+    {"name": "turn", "kind": "angle", "value": 360},
+    {"name": "bolts", "kind": "number", "value": 6},
+    {"name": "step", "kind": "angle", "value": "=turn / bolts", "note": "60"},
+    {"name": "disc", "kind": "length", "value": 60},
+    {"name": "bore", "kind": "length", "value": "=disc / 12", "note": "5"},
+    {"name": "coil", "kind": "length", "value": 10},
+    {"name": "lead", "kind": "length", "value": "=coil / 2", "note": "5"},
+    {"name": "wire", "kind": "length", "value": "=sqrt(4 * lead ^ 2) / 5", "note": "2"}
+  ],
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_ring_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "p0000001", "x": 10, "y": 0, "construction": false},
+        {"id": "p0000002", "x": 20, "y": 0, "construction": false},
+        {"id": "p0000003", "x": 20, "y": 5, "construction": false},
+        {"id": "p0000004", "x": 10, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000006", "type": "distance_x", "a": "origin", "b": "p0000001", "value": "=coil", "driving": true},
+        {"id": "k0000007", "type": "length", "line": "n0000001", "value": "=coil", "driving": true},
+        {"id": "k0000008", "type": "length", "line": "n0000002", "value": "=lead", "driving": true}
+      ],
+      "note": "A rectangle on xz, x 10 to 20 and z 0 to 5, driven."
+    },
+    {
+      "id": "r0000001",
+      "type": "revolve",
+      "v": 1,
+      "name": "driven_ring",
+      "sketch": "s0000001",
+      "axis": "y_axis",
+      "extent": {"type": "symmetric", "angle": "=turn * 3 / 4"},
+      "note": "Turned 270 degrees about z, 135 either side of xz: pi (20^2 - 10^2) 5 x 3 / 4 = 1125 pi; its x low 20 cos 135. Expected: volume 3534.29173529; area 2220.57504117; faces 6; edges 12; vertices 8; box -14.1421356237 -20 0 20 20 5; center 4.66830682452 0 2.5."
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_notch_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "p0000001", "x": 15, "y": 3, "construction": false},
+        {"id": "p0000002", "x": 25, "y": 3, "construction": false},
+        {"id": "p0000003", "x": 25, "y": 8, "construction": false},
+        {"id": "p0000004", "x": 15, "y": 8, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "distance_x", "a": "origin", "b": "p0000001", "value": "=1.5 * coil", "driving": true},
+        {"id": "k0000006", "type": "distance_y", "a": "origin", "b": "p0000001", "value": "=lead - 2", "driving": true},
+        {"id": "k0000007", "type": "length", "line": "n0000001", "value": "=coil", "driving": true},
+        {"id": "k0000008", "type": "length", "line": "n0000002", "value": "=lead", "driving": true}
+      ],
+      "note": "A rectangle on xz, x 15 to 25 and z 3 to 8, past the ring's outside and its top."
+    },
+    {
+      "id": "g0000001",
+      "type": "groove",
+      "v": 1,
+      "name": "driven_notch",
+      "base": "r0000001",
+      "sketch": "s0000002",
+      "axis": "y_axis",
+      "extent": {"type": "symmetric", "angle": "=turn / 4"},
+      "note": "Cut 90 degrees about z, 45 either side of xz, from the ring's outer top edge: pi (20^2 - 15^2) 2 / 4 = 87.5 pi less; its wall, its floor, and its two ends: 4 faces, 12 edges, and 8 vertices more. Expected: volume 3259.4023781; area 2224.86707791; faces 10; edges 24; vertices 16; box -14.1421356237 -20 0 20 20 5; center 3.72420002266 0 2.3734939759."
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_disc_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "c0000001", "center": "p0000001", "radius": 30, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": [
+        {"id": "7e000003", "type": "diameter", "curve": "c0000001", "value": "=disc", "driving": true},
+        {"id": "k0000001", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000002", "type": "on", "point": "p0000001", "curve": "y_axis"}
+      ],
+      "note": "A circle about the origin, 60 across; its dimension's ID starts with a digit, as a third of IDs do."
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_disc",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": "=disc / 10", "reversed": true},
+      "note": "60 across and 6 thick, its top on xy: 5400 pi. Expected: volume 16964.6003294; area 6785.84013175; faces 3; edges 3; vertices 2; box -30 -30 -6 30 30 0; center 0 0 -3."
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_bolt_point",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 20, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000002", "type": "distance", "a": "origin", "b": "p0000001", "value": "=disc / 3", "driving": true}
+      ],
+      "note": "One point, 20 from the origin along x."
+    },
+    {
+      "id": "h0000001",
+      "type": "hole",
+      "v": 1,
+      "name": "driven_countersink",
+      "base": "p0000001",
+      "sketch": "s0000004",
+      "diameter": "=bore",
+      "head": {"type": "countersink", "diameter": "=2 * bore", "angle": "=turn / 4"},
+      "extent": {"type": "through_all", "reversed": false},
+      "note": "5 across and through, a 90 degree countersink 10 across, so 2.5 deep: pi 2.5 / 3 (25 + 12.5 + 6.25) + pi 6.25 x 3.5 = 175 pi / 3 cut; its cone and its wall: 2 faces, 5 edges, 3 vertices more. Expected: volume 16781.3407579; area 6825.94728786; faces 5; edges 8; vertices 5; box -30 -30 -6 30 30 0; center -0.218408736349 0 -3.00865347114."
+    },
+    {
+      "id": "t0000001",
+      "type": "polar_pattern",
+      "v": 1,
+      "name": "driven_bolts_spaced",
+      "base": "h0000001",
+      "copies": {"type": "features", "features": ["h0000001"]},
+      "axis": "z",
+      "reversed": false,
+      "distribution": {"type": "spacing", "angle": "=step"},
+      "count": "=bolts / 2",
+      "skip": [],
+      "note": "Three holes 60 degrees apart: at 0, 60, and 120. Expected: volume 16414.821615; area 6906.16160006; faces 9; edges 18; vertices 11; box -30 -30 -6 30 30 0; center -0.223285486443 -0.386741807113 -3.02654007177."
+    },
+    {
+      "id": "t0000002",
+      "type": "polar_pattern",
+      "v": 1,
+      "name": "driven_bolts_extent",
+      "base": "t0000001",
+      "copies": {"type": "features", "features": ["h0000001"]},
+      "axis": "z",
+      "reversed": false,
+      "distribution": {"type": "extent", "angle": "=turn"},
+      "count": "=bolts - 4",
+      "skip": [],
+      "note": "The first hole again, two over a whole turn: at 0 and 180, beside those at 60 and 120. Expected: volume 16231.5620435; area 6946.26875617; faces 11; edges 23; vertices 14; box -30 -30 -6 30 30 0; center 0 -0.39110824687 -3.03578629032."
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_spring_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": true},
+        {"id": "p0000002", "x": 0, "y": 1, "construction": true},
+        {"id": "p0000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "c0000001", "center": "p0000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "vertical", "line": "n0000001"},
+        {"id": "k0000002", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000003", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000004", "type": "length", "line": "n0000001", "value": 1, "driving": true},
+        {"id": "k0000005", "type": "on", "point": "p0000003", "curve": "x_axis"},
+        {"id": "k0000006", "type": "distance_x", "a": "origin", "b": "p0000003", "value": "=coil", "driving": true},
+        {"id": "k0000007", "type": "radius", "curve": "c0000001", "value": "=wire / 2", "driving": true}
+      ],
+      "note": "A disc of radius 1 at 10 on xz, and a construction line on its sketch's y axis, from the disc's height."
+    },
+    {
+      "id": "x0000001",
+      "type": "helix",
+      "v": 1,
+      "name": "driven_spring",
+      "sketch": "s0000005",
+      "axis": "n0000001",
+      "extent": {"type": "pitch_height", "pitch": "=lead", "height": "=4 * lead", "reversed": false},
+      "hand": "right",
+      "note": "helices.silico's spring, driven: 4 turns at pitch 5; Pappus, pi x 2 pi x 10 x 4 = 80 pi^2; an edge a turn, 4 side faces and 2 ends. Expected: volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10."
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_turns_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": true},
+        {"id": "p0000002", "x": 0, "y": 1, "construction": true},
+        {"id": "p0000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "c0000001", "center": "p0000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "vertical", "line": "n0000001"},
+        {"id": "k0000002", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000003", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000004", "type": "length", "line": "n0000001", "value": 1, "driving": true},
+        {"id": "k0000005", "type": "on", "point": "p0000003", "curve": "x_axis"},
+        {"id": "k0000006", "type": "distance_x", "a": "origin", "b": "p0000003", "value": "=coil", "driving": true},
+        {"id": "k0000007", "type": "radius", "curve": "c0000001", "value": "=wire / 2", "driving": true}
+      ],
+      "note": "The spring's profile again."
+    },
+    {
+      "id": "x0000002",
+      "type": "helix",
+      "v": 1,
+      "name": "driven_turns",
+      "sketch": "s0000006",
+      "axis": "n0000001",
+      "extent": {"type": "pitch_turns", "pitch": "=lead", "turns": "=5 / 2", "reversed": false},
+      "hand": "right",
+      "note": "helices.silico's hand_right, by its turns: 2.5 at pitch 5, 50 pi^2; its centre of mass y (10^2 + 1 / 4) / 10 x 2 / (5 pi). Expected: volume 493.480220054; faces 5; edges 7; vertices 4; box -11 -11 -1 11 11 13.5; center 0 1.2764226436 6.25."
+    }
+  ]
+}

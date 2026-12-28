@@ -68,6 +68,10 @@
 //! it inside the profile at the point nearest it, where both build the same solid; an open
 //! path that comes back across the plane nearer the profile is a recorded divergence
 //! (section 2's S7d).
+//!
+//! A fillet is a case too (M7.7), built by FreeCAD as PartDesign's `Fillet` (`Refine = False`),
+//! its edges found as a shell's faces are: the parametric cases
+//! ([`parametric`](crate::parametric)) have them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -380,7 +384,7 @@ pub fn load_sweeps(dir: &Path) -> Result<Option<Cases>, String> {
 }
 
 /// The cases in `dir`'s `file`; none if it has none.
-fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
+pub(crate) fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -419,7 +423,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, sweep, sweep cut, pattern, mirror, shell, draft, loft, or loft cut, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, sweep, sweep cut, pattern, mirror, shell, draft, fillet, loft, or loft cut, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -466,8 +470,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
 }
 
 /// A pad, pocket, revolve, groove, hole, helix, helix cut, sweep, or sweep cut (each a
-/// feature of a sketch), a linear pattern, polar pattern, or mirror, a shell, a draft, or a
-/// loft or loft cut: what a case is.
+/// feature of a sketch), a linear pattern, polar pattern, or mirror, a shell, a draft, a
+/// fillet, or a loft or loft cut: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -477,6 +481,7 @@ fn is_case(operation: &Operation) -> bool {
                 | Operation::Mirror { .. }
                 | Operation::Shell { .. }
                 | Operation::Draft { .. }
+                | Operation::Fillet { .. }
                 | Operation::Loft { .. }
                 | Operation::LoftCut { .. }
         )
@@ -541,6 +546,7 @@ fn chain<'a>(
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
             | Operation::Draft { base, .. }
+            | Operation::Fillet { base, .. }
             | Operation::Hole { base, .. }
             | Operation::LoftCut { base, .. }
             | Operation::SweepCut { base, .. } => Some(place(base)?),
@@ -767,6 +773,17 @@ pub enum PartDesignFeature {
     Loft(Loft),
     /// An AdditivePipe or SubtractivePipe (M6.S4), unrefined.
     Pipe(Pipe),
+    /// A Fillet of one radius (M7.7), unrefined.
+    Fillet(Fillet),
+}
+
+/// A Fillet, in FreeCAD's terms: the edges it rounds (each an element of its base, the body's
+/// feature before it), and `Radius`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Fillet {
+    pub id: String,
+    pub edges: Vec<Reference>,
+    pub radius: f64,
 }
 
 /// An AdditiveHelix or SubtractiveHelix, in FreeCAD's terms (docs/ports/helix.md, section
@@ -990,6 +1007,18 @@ pub enum SketchGeometry {
         to: f64,
         construction: bool,
     },
+}
+
+impl SketchGeometry {
+    /// Its ID in the document.
+    pub fn id(&self) -> &str {
+        match self {
+            SketchGeometry::Point { id, .. }
+            | SketchGeometry::Line { id, .. }
+            | SketchGeometry::Circle { id, .. }
+            | SketchGeometry::Arc { id, .. } => id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1313,6 +1342,18 @@ fn part_design(
             angle: angle.degrees(),
             neutral: plane_of(base, neutral),
             reversed: *reversed,
+        })),
+        Operation::Fillet {
+            base,
+            edges,
+            radius,
+        } => Ok(PartDesignFeature::Fillet(Fillet {
+            id,
+            edges: edges
+                .iter()
+                .map(|edge| element(base, edge.as_str()))
+                .collect(),
+            radius: radius.mm(),
         })),
         Operation::Hole {
             sketch,
@@ -1784,8 +1825,31 @@ pub(crate) fn describe_model(
 }
 
 impl PartDesignFeature {
+    /// Its feature's ID in the document.
+    pub fn id(&self) -> &str {
+        match self {
+            PartDesignFeature::Primitive { id, .. }
+            | PartDesignFeature::Sketch { id, .. }
+            | PartDesignFeature::SketchOnDatum { id, .. } => id,
+            PartDesignFeature::Pad(e) | PartDesignFeature::Pocket(e) => &e.id,
+            PartDesignFeature::Revolution(r) | PartDesignFeature::Groove(r) => &r.id,
+            PartDesignFeature::LinearPattern(p) => &p.id,
+            PartDesignFeature::PolarPattern(p) => &p.id,
+            PartDesignFeature::Mirrored(m) => &m.id,
+            PartDesignFeature::Thickness(t) => &t.id,
+            PartDesignFeature::Hole(h) => &h.id,
+            PartDesignFeature::AdditiveHelix(h) | PartDesignFeature::SubtractiveHelix(h) => &h.id,
+            PartDesignFeature::Datum(d) => &d.id,
+            PartDesignFeature::Draft(d) => &d.id,
+            PartDesignFeature::Loft(l) => &l.id,
+            PartDesignFeature::Pipe(p) => &p.id,
+            PartDesignFeature::Fillet(f) => &f.id,
+        }
+    }
+
     /// A pattern's direction, axis, or plane references, a thickness's faces removed, or a
-    /// datum's support, or a draft's faces and its neutral plane; none for any other feature.
+    /// datum's support, or a draft's faces and its neutral plane, or a fillet's edges; none
+    /// for any other feature.
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             PartDesignFeature::LinearPattern(p) => {
@@ -1796,6 +1860,7 @@ impl PartDesignFeature {
             PartDesignFeature::Thickness(t) => t.faces.iter().collect(),
             PartDesignFeature::Datum(d) => d.support.iter().collect(),
             PartDesignFeature::Draft(d) => d.faces.iter().chain([&d.neutral]).collect(),
+            PartDesignFeature::Fillet(f) => f.edges.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -1810,6 +1875,7 @@ impl PartDesignFeature {
             PartDesignFeature::Thickness(t) => t.faces.iter_mut().collect(),
             PartDesignFeature::Datum(d) => d.support.iter_mut().collect(),
             PartDesignFeature::Draft(d) => d.faces.iter_mut().chain([&mut d.neutral]).collect(),
+            PartDesignFeature::Fillet(f) => f.edges.iter_mut().collect(),
             _ => Vec::new(),
         }
     }
@@ -2258,11 +2324,12 @@ pub fn compare(case: &FeatureCase, ours: &Outcome, theirs: &Outcome) -> Vec<Stri
 /// asked (each described), and each case that couldn't be described lost, naming why;
 /// refused unless Silico gave an outcome for every case (`ours`) and FreeCAD one for each
 /// it was asked, so no case is compared with another's answer.
-fn placed(
-    described: Vec<Result<FeatureCase, String>>,
+pub(crate) fn placed<T, O>(
+    described: Vec<Result<T, String>>,
     ours: usize,
-    answered: Vec<Outcome>,
-) -> Result<Vec<Outcome>, String> {
+    answered: Vec<O>,
+    lost: fn(String) -> O,
+) -> Result<Vec<O>, String> {
     let asked = described.iter().filter(|d| d.is_ok()).count();
     if ours != described.len() || answered.len() != asked {
         return Err(format!(
@@ -2277,8 +2344,8 @@ fn placed(
         .map(|d| match d {
             Ok(_) => answered
                 .next()
-                .unwrap_or_else(|| Outcome::Lost("unanswered".to_owned())),
-            Err(why) => Outcome::Lost(format!(
+                .unwrap_or_else(|| lost("unanswered".to_owned())),
+            Err(why) => lost(format!(
                 "not built: its reference isn't in Silico's rebuild, so FreeCAD can't be shown it: {why}"
             )),
         })
@@ -2297,7 +2364,7 @@ pub fn run(cases: &Cases) -> Result<Vec<crate::Difference>, String> {
     let described = describe(&cases.cases, &model);
     let asked: Vec<FeatureCase> = described.iter().filter_map(|d| d.clone().ok()).collect();
     let answered = freecad(&asked)?;
-    let theirs = placed(described, ours.len(), answered)?;
+    let theirs = placed(described, ours.len(), answered, Outcome::Lost)?;
     let mut found = Vec::new();
     for ((case, ours), theirs) in cases.cases.iter().zip(&ours).zip(theirs) {
         let ours = ours.outcome();
@@ -2347,7 +2414,7 @@ mod tests {
             Err("no such face".to_owned()),
             Ok(case("third")),
         ];
-        let placed = placed(described, 3, vec![answer("a"), answer("c")]).unwrap();
+        let placed = placed(described, 3, vec![answer("a"), answer("c")], Outcome::Lost).unwrap();
         assert_eq!(placed.len(), 3);
         assert_eq!(placed[0], answer("a"));
         assert!(
@@ -2363,17 +2430,31 @@ mod tests {
         // FreeCAD one answer short, Silico's count right; then Silico's count off, FreeCAD's
         // right: either alone is refused, so no case takes another's answer.
         let described = || vec![Ok(case("first")), Ok(case("second"))];
-        let short = placed(described(), 2, vec![answer("a")]).unwrap_err();
+        let short = placed(described(), 2, vec![answer("a")], Outcome::Lost).unwrap_err();
         assert_eq!(
             short,
             "2 feature cases gave 2 outcomes from Silico, and FreeCAD 1 for the 2 it was asked"
         );
-        let silico = placed(described(), 1, vec![answer("a"), answer("b")]).unwrap_err();
+        let silico = placed(
+            described(),
+            1,
+            vec![answer("a"), answer("b")],
+            Outcome::Lost,
+        )
+        .unwrap_err();
         assert_eq!(
             silico,
             "2 feature cases gave 1 outcomes from Silico, and FreeCAD 2 for the 2 it was asked"
         );
-        assert!(placed(described(), 2, vec![answer("a"), answer("b")]).is_ok());
+        assert!(
+            placed(
+                described(),
+                2,
+                vec![answer("a"), answer("b")],
+                Outcome::Lost
+            )
+            .is_ok()
+        );
     }
 
     #[test]
