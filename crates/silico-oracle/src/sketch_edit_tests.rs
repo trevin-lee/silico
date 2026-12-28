@@ -376,8 +376,8 @@ fn prepared_with(sketch: Sketch, edit: Edit, silico: SilicoSide) -> Prepared {
     }
 }
 
-/// Silico's `edited` sketch, its solve leaving each point where the edit put it but those of
-/// `moved`, with 0 degrees of freedom, as [`diagnosis`] has them.
+/// Silico's `edited` sketch, of no circles, its solve leaving each point where the edit put it
+/// but those of `moved`, with 0 degrees of freedom, as [`diagnosis`] has them.
 pub(super) fn solved_by_hand(edited: Sketch, moved: &[(&str, [f64; 2])]) -> SilicoEdited {
     let translation = Translation::new(&edited).unwrap();
     let model = sketch::freecad_sketch(&edited, &translation).unwrap();
@@ -2589,7 +2589,9 @@ fn a_cutters_held_end_ties_only_on_the_piece_that_ends_there_and_where_the_case_
     };
     // The tie, if there's one, by what of FreeCAD's held w and how many constraints of Silico's
     // it leaves out: `held` is the case's constraint of w, the trim leaves each of `lines`
-    // between two points, and `piece` is the curve of FreeCAD's end at w.
+    // between two points, and `piece` is the curve of FreeCAD's end at w. Each side's
+    // constraints are what an `on` and a `tangent_on` of w would each leave, whichever `held` is,
+    // so that only the case's own constraint and the piece tell a tie from none.
     let tie = |held: &str, lines: &[(&str, [&str; 2])], piece: &str| {
         let p = prepared_with(
             sketch_of(

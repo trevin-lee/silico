@@ -633,8 +633,8 @@ mod tests {
 
     #[test]
     fn a_strayed_run_as_near_as_the_one_taken_isnt_nearer() {
-        // 2 mm either side of Silico's, the second taken and the third strayed with the first,
-        // the one nearer. The reaches: 3, 4, 4, 2, 1, 1, 1 and 2.
+        // The second and third are 2 mm either side of Silico's. The second is taken; the first
+        // and third strayed, and only the first is nearer. The reaches: 3, 4, 4, 2, 1, 1, 1 and 2.
         let drags = [1.0, 2.0, -2.0, 60.0, 61.0, 62.0, 63.0, 64.0];
         let solves = [3.0, 2.0, 3.0, 2.0, 2.0, 2.0, 2.0, 2.0];
         assert_eq!(
