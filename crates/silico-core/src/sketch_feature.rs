@@ -1365,14 +1365,16 @@ pub struct Prism {
     pub ends: Vec<LengthEnd>,
 }
 
-/// A prism's start, from the profile on the plane, and the vector it sweeps.
+/// A prism's start, from the profile on the plane, and the vector it sweeps: along the
+/// feature's direction, or against it where the kernel sweeps it back ([`sweeps_back`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Span {
     pub start: [f64; 3],
     pub vector: [f64; 3],
 }
 
-/// Where one of an extent's lengths ends: the end of the sweep the length sets.
+/// Where one of an extent's lengths ends: the end of the solid the length sets, whichever
+/// end the kernel sweeps from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LengthEnd {
     /// The extent's field: `length`, or `length2`.
@@ -1397,12 +1399,26 @@ pub fn prism_direction(kind: SketchFeature, reversed: bool, normal: [f64; 3]) ->
     normal.map(|c| plus_zero(c * sign))
 }
 
+/// Whether the kernel sweeps the pad or pocket of `extent` back: from the end its direction
+/// points to, `length`'s, to `length2`'s. Only `two_sides` is, as FreeCAD 1.1.3 sweeps its
+/// *Two sides* (`FeatureExtrude.cpp`); it sweeps every other extent along its direction, and
+/// so does Silico. The solid is the same either way, but OCCT's booleans of it aren't always
+/// (docs/ports/booleans.md), so the end is FreeCAD's. Its elements' names don't tell: `G` is
+/// `length`'s end and `M` `length2`'s (docs/design/m3.6-sketch-features.md, S4).
+pub fn sweeps_back(extent: Extent) -> bool {
+    use crate::document::{PadExtent, PocketExtent};
+    matches!(
+        extent,
+        Extent::Pad(PadExtent::TwoSides { .. }) | Extent::Pocket(PocketExtent::TwoSides { .. })
+    )
+}
+
 /// Where the pad or pocket of `extent` sweeps from its sketch's plane, whose normal is
 /// `normal`; none for a revolve's or groove's extent. Each value is from the document's
 /// integers, exact or rounded once (design S3): `one_side` starts on the plane; `symmetric`
-/// half its length back (halving is exact), its end half its length on; `two_sides`
-/// `length2` back, swept their sum, taken in nanometres, `length` ending on the sweep and
-/// `length2` against it. `through_all` has no length.
+/// half its length back (halving is exact), its end half its length on; `two_sides`, swept
+/// back ([`sweeps_back`]), starts `length` on, and its vector goes against its direction by
+/// their sum, taken in nanometres, to `length2`'s end. `through_all` has no length.
 pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
     use crate::document::{PadExtent, PocketExtent};
     let kind = match extent {
@@ -1453,7 +1469,14 @@ pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
                 end("length", length, length.mm(), d, 1.0),
                 end("length2", length2, length2.mm(), against, 1.0),
             ];
-            swept(d, length2.mm(), total.mm(), ends)
+            Prism {
+                direction: d,
+                span: Some(Span {
+                    start: along(d, length.mm()),
+                    vector: along(against, total.mm()),
+                }),
+                ends,
+            }
         }
         Extent::Pocket(PocketExtent::ThroughAll { reversed }) => Prism {
             direction: prism_direction(kind, reversed, normal),
@@ -1704,8 +1727,8 @@ mod tests {
                 2.0
             )]
         );
-        // A pocket's two sides, 10 and 4, on +Z: from +4 down 14; `length` ends at −10 along
-        // the sweep, `length2` at +4 against it.
+        // A pocket's two sides, 10 and 4, on +Z: its direction down, `length` ending at −10
+        // along it and `length2` at +4 against it, and swept back, from −10 up 14.
         let p = prism(
             Extent::Pocket(PocketExtent::TwoSides {
                 length: mm(10),
@@ -1717,10 +1740,11 @@ mod tests {
         assert_eq!(
             span(&p),
             Span {
-                start: [0.0, 0.0, 4.0],
-                vector: [0.0, 0.0, -14.0]
+                start: [0.0, 0.0, -10.0],
+                vector: [0.0, 0.0, 14.0]
             }
         );
+        assert_eq!(p.direction, [0.0, 0.0, -1.0]);
         assert_eq!(
             p.ends,
             [
@@ -1754,8 +1778,9 @@ mod tests {
     fn each_length_ends_at_its_prisms_start_or_end_and_every_zero_is_plus() {
         use crate::document::{PadExtent, PocketExtent};
         // On a tilted face's normal, whose products round: `length` ends where the prism
-        // does, `length2` where it starts, and a symmetric end halfway, each exactly as the
-        // prism's own arithmetic places it.
+        // does, a symmetric end halfway, and of two sides, swept back, `length` ends where
+        // the prism starts and `length2` where it ends, each exactly as the prism's own
+        // arithmetic places it.
         let n = silico_protocol::vec3::normalize([1.0, -2.0, 3.0]);
         let mm = |text: &str| Length::parse(text).unwrap();
         let (l, l2) = (mm("10.3"), mm("0.7"));
@@ -1784,7 +1809,7 @@ mod tests {
             let Span { start, vector } = p.span.unwrap();
             for end in &p.ends {
                 let (expected, way) = match (end.field, extent.type_name()) {
-                    ("length2", _) => (start, p.direction.map(|c| -c)),
+                    ("length2", _) => (p.direction.map(|c| -c * l2.mm()), p.direction.map(|c| -c)),
                     ("length", "symmetric") => {
                         (p.direction.map(|c| c * (l.mm() / 2.0)), p.direction)
                     }
@@ -1793,18 +1818,24 @@ mod tests {
                 assert_eq!(end.offset, expected, "{extent:?} {}", end.field);
                 assert_eq!(end.way, way, "{extent:?} {}", end.field);
             }
-            // The sweep's far end is `length`'s for one side and two sides (start + vector,
-            // to within the one rounding of the sum).
-            if extent.type_name() != "symmetric" {
-                let far: [f64; 3] = std::array::from_fn(|k| start[k] + vector[k]);
-                let at = p.ends[0].offset;
-                for k in 0..3 {
-                    assert!(
-                        (far[k] - at[k]).abs() <= 1e-14,
-                        "{extent:?}: {far:?} {at:?}"
-                    );
-                }
+            // The sweep's far end (start + vector, to within the one rounding of the sum) is
+            // `length`'s for one side; two sides start there, and end at `length2`'s.
+            let far: [f64; 3] = std::array::from_fn(|k| start[k] + vector[k]);
+            let ends = match extent.type_name() {
+                "one_side" => Some(([0.0; 3], p.ends[0].offset)),
+                "two_sides" => Some((p.ends[0].offset, p.ends[1].offset)),
+                _ => None,
+            };
+            if let Some((from, to)) = ends {
+                assert_eq!(start, from, "{extent:?}");
+                assert!(
+                    (0..3).all(|k| (far[k] - to[k]).abs() <= 1e-14),
+                    "{extent:?}: {far:?} {to:?}"
+                );
             }
+            // Swept back exactly where the rule names go by says so.
+            let along = silico_protocol::vec3::dot(vector, p.direction);
+            assert_eq!(along < 0.0, sweeps_back(extent), "{extent:?}");
             assert!(plus_zeros(start) && plus_zeros(vector) && plus_zeros(p.direction));
         }
         // On an origin plane, the zeros are +0 whichever way it goes.
@@ -1841,8 +1872,8 @@ mod tests {
         assert_eq!(
             p.span.unwrap(),
             Span {
-                start: [0.0, 0.0, -0.2],
-                vector: [0.0, 0.0, 0.3]
+                start: [0.0, 0.0, 0.1],
+                vector: [0.0, 0.0, -0.3]
             }
         );
     }

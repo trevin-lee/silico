@@ -92,6 +92,39 @@ impl ElementMap {
         )
     }
 
+    /// The map of a pad's or pocket's sweep that the kernel makes back, from `length`'s end
+    /// to `length2`'s (a `two_sides` feature's, `sketch_feature::sweeps_back`): a sweep's map
+    /// ([`ElementMap::swept`]), but that `M` names where the sweep ends and `G` where it
+    /// starts, so each end's names are the feature's, whichever end the kernel sweeps from:
+    /// `M` the end at `length2`, `G` the end at `length` (docs/design/m3.6-sketch-features.md,
+    /// S4). `history` is a prism's, whose every element has one start and one end
+    /// (`History::sweep_fault`).
+    pub fn swept_back(
+        feature: FeatureId,
+        operation: OpCode,
+        faces: &ElementMap,
+        history: &History,
+    ) -> Self {
+        let mut paired = history.paired_sweep();
+        for input in &mut paired.inputs {
+            for (kind, fates) in [
+                (ElementKind::Face, &mut input.faces),
+                (ElementKind::Edge, &mut input.edges),
+                (ElementKind::Vertex, &mut input.vertices),
+            ] {
+                for fate in fates {
+                    let (ends, sides): (Vec<_>, Vec<_>) = std::mem::take(&mut fate.generated)
+                        .into_iter()
+                        .partition(|r| r.element.kind == kind);
+                    fate.generated = sides;
+                    fate.generated
+                        .append(&mut std::mem::replace(&mut fate.modified, ends));
+                }
+            }
+        }
+        Self::step(feature, operation, Stage::Sweep, &[faces], &paired)
+    }
+
     /// The map of a helix's or helix cut's sweep of its profile's faces (`faces`, the
     /// sketch's map), by `history`, the raw history the worker reported, which the core's read
     /// has checked (`History::checked_helix`), paired here by the running core

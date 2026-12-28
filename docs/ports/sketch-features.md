@@ -89,7 +89,7 @@ Op codes (`src/Mod/Part/App/TopoShapeOpCode.h:54–101`): `FUS`, `CUT`, `CMN`, `
 |---|---|
 | Pad, *One side*, *Length* | `pad`, `{"type": "one_side", "length": L, "reversed": …}`, L > 0 |
 | Pad or pocket, *Symmetric*, *Length* | `{"type": "symmetric", "length": L}`: one prism, from −L/2 |
-| Pad or pocket, *Two sides*, *Length* and *Length* | `{"type": "two_sides", "length": L, "length2": L2}`: one prism, from −L2 to L along the direction |
+| Pad or pocket, *Two sides*, *Length* and *Length* | `{"type": "two_sides", "length": L, "length2": L2}`: one prism, from −L2 to L along the direction, swept from L back to −L2, as FreeCAD sweeps it |
 | Pocket, *One side*, *ThroughAll* | `pocket`, `{"type": "through_all", "reversed": …}` |
 | Revolution or groove, *Angle* | `revolve`, `groove`, `{"type": "one_side", "angle": A, "reversed": …}`, 0° < A ≤ 360° |
 | Revolution or groove, *Angle* with *Midplane* | `{"type": "symmetric", "angle": A}` |
@@ -174,7 +174,7 @@ Each confirmed against its diff.
 | `aef10a1bc8` (2025-09) | *TwoLengths* compared without its `?`, so it broke. | Moot. |
 | `02479a1528` (2025-09) | *Symmetric* with a custom direction mirrored about the wrong plane. | Moot. |
 | `c384a52fa5` (2025-09) | After `a346c266e7`, *Symmetric* was a prism and its mirror, fused: one prism again, moved back L/2. | One prism. |
-| `a01cab21cc`, `94750baa6b` (2025-09) | *Two sides* was two prisms joined; one prism from +L back L + L2. | One prism, from −L2. |
+| `a01cab21cc`, `94750baa6b` (2025-09) | *Two sides* was two prisms joined; one prism from +L back L + L2. | One prism, from +L back L + L2, its ends' names the same whichever end it's swept from (S4). |
 | `c01b12044a` (2025-09, #23342) | A revolution lost its profile's names (a bare `TopoDS_Shape` passed). Fixed for revolution; groove still has it in 1.1.3. | Groove names alike. |
 | `8c399e1fd0` (2025-12) | After TNP the fuse order became result first; base first restored (1.0 files kept feature-first, since order changes refine). | Base first (input 0). |
 | `49d7d77274`, `bdea174d13`, `e07d1b074b` (2026-03, 2026-04) | Migrating *TwoLengths* kept the old face order by swapping lengths and toggling `Reversed`. | Moot: `two_sides` has no `reversed`. |

@@ -23,6 +23,7 @@ use silico_core::kernel::{ElementKind, KernelWorker};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::{Error, ErrorCode};
+use silico_protocol::{FaceDescription, SketchPlane, Surface};
 use sweeps::*;
 
 fn engine() -> Recompute<KernelPool> {
@@ -1233,5 +1234,446 @@ fn a_181_groove_of_two_regions_numbers_each_split_piece_as_freecad_does() {
             f.centroid,
             3.0 * one
         );
+    }
+}
+
+/// A `two_sides` extent: `length` along the feature's direction, `length2` against it.
+fn two_sides(length: &str, length2: &str) -> String {
+    format!(r#"{{"type": "two_sides", "length": {length}, "length2": {length2}}}"#)
+}
+
+/// The element of `feature`'s solid called `name`: its number among its kind, from 0.
+#[track_caller]
+fn numbered(model: &Model, feature: &str, kind: ElementKind, name: &str) -> usize {
+    let map = model.element_map(&id(feature)).unwrap();
+    let found = map
+        .iter()
+        .find(|(_, names)| names.iter().any(|n| n.to_string() == name));
+    let Some((element, _)) = found else {
+        panic!("no {name} in {feature}'s solid");
+    };
+    assert_eq!(element.kind, kind, "{name}");
+    element.index as usize - 1
+}
+
+/// Where the vertex `name` of `feature`'s solid is, as the kernel describes it.
+#[track_caller]
+fn vertex_at(model: &Model, feature: &str, name: &str) -> [f64; 3] {
+    let n = numbered(model, feature, ElementKind::Vertex, name);
+    model.description(&id(feature)).unwrap().vertices[n]
+}
+
+/// The face `name` of `feature`'s solid, as the kernel describes it.
+#[track_caller]
+fn face_of(model: &Model, feature: &str, name: &str) -> FaceDescription {
+    let n = numbered(model, feature, ElementKind::Face, name);
+    model.description(&id(feature)).unwrap().faces[n].clone()
+}
+
+/// The place `t` along the normal of `plane` from its point (`u`, `v`): the normal is +Z on
+/// xy, −Y on xz, and +X on yz (M3.5).
+fn off_plane(plane: &str, [u, v, t]: [f64; 3]) -> [f64; 3] {
+    match plane {
+        "xy" => [u, v, t],
+        "xz" => [u, -t, v],
+        "yz" => [t, u, v],
+        other => panic!("{other}"),
+    }
+}
+
+/// [`assert_at`], from two opposite corners of the element's box.
+#[track_caller]
+fn assert_between(names: &BTreeMap<String, Option<Bounds>>, name: &str, a: [f64; 3], b: [f64; 3]) {
+    let low = [0, 1, 2].map(|k: usize| a[k].min(b[k]));
+    let high = [0, 1, 2].map(|k: usize| a[k].max(b[k]));
+    assert_at(names, name, low, high);
+}
+
+#[track_caller]
+fn assert_point(got: [f64; 3], want: [f64; 3], what: &str) {
+    assert!(
+        (0..3).all(|k| (got[k] - want[k]).abs() <= 1e-9),
+        "{what}: {got:?}, not {want:?}"
+    );
+}
+
+/// The rectangle from (1, 2) to (5, 5), `ssssssss`, on `plane`: its corners pa000001 to
+/// pa000004, each with where it is.
+const CORNERS: [(&str, f64, f64); 4] = [
+    ("pa000001", 1.0, 2.0),
+    ("pa000002", 5.0, 2.0),
+    ("pa000003", 5.0, 5.0),
+    ("pa000004", 1.0, 5.0),
+];
+
+fn uneven(plane: &str) -> String {
+    rectangle("ssssssss", plane, [1.0, 2.0], 4.0, 3.0)
+}
+
+/// A block, `bbbbbbbb`, 10 by `width` by 20 from (0, `y`, −10), and the rectangle 8 by 4 from
+/// (6, 3) on xy, `ssssssss`, pocketed 6 below the plane and 2 above it, `qqqqqqqq`: a notch
+/// in the block's side x = 10, x 6 to 10, y 3 to 7, and z −6 to 2, 128 mm³. A pocket goes
+/// against its sketch's normal, so `length`'s end, 6, is its floor at z = −6, and
+/// `length2`'s its ceiling at z = 2.
+fn notched(y: f64, width: f64) -> [String; 3] {
+    [
+        box_at("bbbbbbbb", [0.0, y, -10.0], 10.0, width, 20.0),
+        rectangle("ssssssss", "xy", [6.0, 3.0], 8.0, 4.0),
+        pocket("qqqqqqqq", "bbbbbbbb", "ssssssss", &two_sides("6", "2")),
+    ]
+}
+
+// The names of a two-sided pad's and pocket's elements (S4, *Which end is which*): `M` is
+// `length2`'s end and `G` is `length`'s, whichever end the kernel sweeps from. Each test
+// below passed before the sweep's end was changed to `length`'s, as FreeCAD's, and passes
+// after it, unchanged.
+
+#[test]
+fn a_two_sided_pads_m_end_is_length2s_and_its_g_end_lengths_on_each_plane() {
+    // The 4 × 3 rectangle padded 7 along its plane's normal and 3 against it, on nothing: the
+    // `M` end 3 behind the plane, the `G` end 7 before it. All 26 elements, by hand.
+    let engine = engine();
+    for plane in ["xy", "xz", "yz"] {
+        let padded = pad("pppppppp", None, "ssssssss", &two_sides("7", "3"));
+        let model = publish(&engine, &[&uneven(plane), &padded]);
+        assert_eq!(errors(&model), []);
+        assert_close(volume(&model, "pppppppp"), 12.0 * 10.0, "the pad");
+        let names = named(&model, "pppppppp");
+        let at = |u: f64, v: f64, t: f64| off_plane(plane, [u, v, t]);
+        for (letter, t) in [("M", -3.0), ("G", 7.0)] {
+            assert_between(
+                &names,
+                &format!("pppppppp.pad.Face({letter} ssssssss.sketch.Face1)"),
+                at(1.0, 2.0, t),
+                at(5.0, 5.0, t),
+            );
+            for (i, (corner, u, v)) in CORNERS.into_iter().enumerate() {
+                let (_, next_u, next_v) = CORNERS[(i + 1) % 4];
+                assert_between(
+                    &names,
+                    &format!(
+                        "pppppppp.pad.Edge({letter} ssssssss.sketch.Edge.na00000{})",
+                        i + 1
+                    ),
+                    at(u, v, t),
+                    at(next_u, next_v, t),
+                );
+                let vertex =
+                    format!("pppppppp.pad.Vertex({letter} ssssssss.sketch.Vertex.{corner})");
+                assert_point(vertex_at(&model, "pppppppp", &vertex), at(u, v, t), &vertex);
+            }
+        }
+        for (i, (corner, u, v)) in CORNERS.into_iter().enumerate() {
+            let (_, next_u, next_v) = CORNERS[(i + 1) % 4];
+            assert_between(
+                &names,
+                &format!("pppppppp.pad.Face(G ssssssss.sketch.Edge.na00000{})", i + 1),
+                at(u, v, -3.0),
+                at(next_u, next_v, 7.0),
+            );
+            assert_between(
+                &names,
+                &format!("pppppppp.pad.Edge(G ssssssss.sketch.Vertex.{corner})"),
+                at(u, v, -3.0),
+                at(u, v, 7.0),
+            );
+        }
+        // 6 faces, 12 edges, and 8 vertices: no other element.
+        assert_eq!(names.len(), 26, "{names:#?}");
+    }
+}
+
+#[test]
+fn a_two_sided_pads_circle_names_its_rims_and_its_seam_by_their_ends() {
+    // A circle r 3 about (10, 10) padded 7 up and 3 down: its wall from z = −3 to 7, its rims
+    // and end faces at each, and its seam at angle 0, (13, 10), a circle's one vertex swept.
+    let engine = engine();
+    let model = publish(
+        &engine,
+        &[
+            &circles("ssssssss", "xy", &[([10.0, 10.0], 3.0)]),
+            &pad("pppppppp", None, "ssssssss", &two_sides("7", "3")),
+        ],
+    );
+    assert_eq!(errors(&model), []);
+    assert_close(volume(&model, "pppppppp"), PI * 9.0 * 10.0, "the cylinder");
+    let names = named(&model, "pppppppp");
+    let vertex = "ssssssss.sketch.Vertex(U ssssssss.sketch.Edge.ca000001)";
+    for (letter, z) in [("M", -3.0), ("G", 7.0)] {
+        for element in [
+            format!("pppppppp.pad.Face({letter} ssssssss.sketch.Face1)"),
+            format!("pppppppp.pad.Edge({letter} ssssssss.sketch.Edge.ca000001)"),
+        ] {
+            let Some(Some([low, high])) = names.get(&element) else {
+                panic!("{element} among {names:#?}");
+            };
+            assert!(
+                (low[2] - z).abs() <= 1e-9 && (high[2] - z).abs() <= 1e-9,
+                "{element}: {low:?} to {high:?}"
+            );
+        }
+        let end = format!("pppppppp.pad.Vertex({letter} {vertex})");
+        assert_point(vertex_at(&model, "pppppppp", &end), [13.0, 10.0, z], &end);
+    }
+    assert_between(
+        &names,
+        &format!("pppppppp.pad.Edge(G {vertex})"),
+        [13.0, 10.0, -3.0],
+        [13.0, 10.0, 7.0],
+    );
+    // 3 faces, 3 edges, and 2 vertices.
+    assert_eq!(names.len(), 8, "{names:#?}");
+}
+
+#[test]
+fn a_two_sided_pockets_m_end_is_length2s_and_its_g_end_lengths() {
+    // The notch: its floor, `length`'s end, at z = −6 and named `G`, and its ceiling,
+    // `length2`'s, at z = 2 and named `M`, each trimmed where the block ends, at x = 10.
+    let engine = engine();
+    let [block, sketch, notch] = notched(0.0, 10.0);
+    let model = publish(&engine, &[&block, &sketch, &notch]);
+    assert_eq!(errors(&model), []);
+    assert_close(volume(&model, "qqqqqqqq"), 2000.0 - 128.0, "the notch");
+    let names = named(&model, "qqqqqqqq");
+    for (letter, z) in [("G", -6.0), ("M", 2.0)] {
+        let end = format!("qqqqqqqq.pocket.Face({letter} ssssssss.sketch.Face1)");
+        assert_between(&names, &end, [6.0, 3.0, z], [10.0, 7.0, z]);
+        for (side, from, to) in [
+            ("na000001", [6.0, 3.0, z], [10.0, 3.0, z]),
+            ("na000003", [6.0, 7.0, z], [10.0, 7.0, z]),
+            ("na000004", [6.0, 3.0, z], [6.0, 7.0, z]),
+        ] {
+            let edge = format!("qqqqqqqq.pocket.Edge({letter} ssssssss.sketch.Edge.{side})");
+            assert_between(&names, &edge, from, to);
+        }
+        for (corner, y) in [("pa000001", 3.0), ("pa000004", 7.0)] {
+            let vertex =
+                format!("qqqqqqqq.pocket.Vertex({letter} ssssssss.sketch.Vertex.{corner})");
+            assert_point(vertex_at(&model, "qqqqqqqq", &vertex), [6.0, y, z], &vertex);
+        }
+        // Where the block's side cuts the end off: a section edge, named from both.
+        assert_between(
+            &names,
+            &format!("qqqqqqqq.pocket.Edge(G bbbbbbbb.box.Face2, G {end})"),
+            [10.0, 3.0, z],
+            [10.0, 7.0, z],
+        );
+    }
+    for (side, y0, y1, x1) in [
+        ("na000001", 3.0, 3.0, 10.0),
+        ("na000003", 7.0, 7.0, 10.0),
+        ("na000004", 3.0, 7.0, 6.0),
+    ] {
+        let wall = format!("qqqqqqqq.pocket.Face(G ssssssss.sketch.Edge.{side})");
+        assert_between(&names, &wall, [6.0, y0, -6.0], [x1, y1, 2.0]);
+    }
+    for (corner, y) in [("pa000001", 3.0), ("pa000004", 7.0)] {
+        let edge = format!("qqqqqqqq.pocket.Edge(G ssssssss.sketch.Vertex.{corner})");
+        assert_between(&names, &edge, [6.0, y, -6.0], [6.0, y, 2.0]);
+    }
+    // The block's 26 elements, and the notch's 5 faces, 12 edges, and 8 vertices.
+    assert_eq!(names.len(), 26 + 25, "{names:#?}");
+}
+
+/// A fillet, `ffffffff`, r 0.5, of `edge` of `base`'s solid.
+fn rounded(base: &str, edge: &str) -> String {
+    format!(
+        r#"{{"id": "ffffffff", "type": "fillet", "v": 1, "name": "F", "base": "{base}", "edges": ["{edge}"], "radius": 0.5}}"#
+    )
+}
+
+#[test]
+fn a_fillet_of_an_edge_of_each_end_of_a_two_sided_feature_is_at_that_end() {
+    // r 0.5 on a square edge ℓ long takes, or on a concave one adds, (1 − π/4) r² ℓ at either
+    // end alike, so where its round lies is what tells the ends apart: its axis runs r in
+    // from both faces of the edge.
+    let engine = engine();
+    let share = (1.0 - PI / 4.0) * 0.25 * 4.0;
+    let round = |model: &Model, edge: &str| {
+        let name = format!("ffffffff.fillet.Face(G {edge})");
+        let Surface::Cylinder { axis, radius } = face_of(model, "ffffffff", &name).surface else {
+            panic!("{name} isn't a cylinder");
+        };
+        assert!((radius - 0.5).abs() <= 1e-9, "{name}: r {radius}");
+        axis
+    };
+    // The pad's edges over the rectangle's bottom side, y = 2, x 1 to 5: outside corners, so
+    // the axis is 0.5 inside the pad.
+    for (letter, z) in [("M", -3.0 + 0.5), ("G", 7.0 - 0.5)] {
+        let edge = format!("pppppppp.pad.Edge({letter} ssssssss.sketch.Edge.na000001)");
+        let model = publish(
+            &engine,
+            &[
+                &uneven("xy"),
+                &pad("pppppppp", None, "ssssssss", &two_sides("7", "3")),
+                &rounded("pppppppp", &edge),
+            ],
+        );
+        assert_eq!(errors(&model), []);
+        assert_close(volume(&model, "ffffffff"), 120.0 - share, &edge);
+        let axis = round(&model, &edge);
+        assert_point([0.0, axis.origin[1], axis.origin[2]], [0.0, 2.5, z], &edge);
+    }
+    // The notch's edges over the rectangle's left side, x = 6, y 3 to 7: inside corners, so
+    // the axis is 0.5 out into the notch.
+    for (letter, z) in [("G", -6.0 + 0.5), ("M", 2.0 - 0.5)] {
+        let edge = format!("qqqqqqqq.pocket.Edge({letter} ssssssss.sketch.Edge.na000004)");
+        let [block, sketch, notch] = notched(0.0, 10.0);
+        let model = publish(
+            &engine,
+            &[&block, &sketch, &notch, &rounded("qqqqqqqq", &edge)],
+        );
+        assert_eq!(errors(&model), []);
+        assert_close(volume(&model, "ffffffff"), 2000.0 - 128.0 + share, &edge);
+        let axis = round(&model, &edge);
+        assert_point([axis.origin[0], 0.0, axis.origin[2]], [6.5, 0.0, z], &edge);
+    }
+}
+
+#[test]
+fn a_sketch_on_each_end_face_of_a_two_sided_feature_lies_on_that_end() {
+    // A 1 mm square on each end, its x the model's +X (docs/ports/attacher.md, F2): on a face
+    // looking up y is +Y, on one looking down −Y. From the pad's ends it's padded 1 on, so
+    // out to z = −4 and 8; from the notch's floor and ceiling pocketed 1 in, to z = −7 and 3.
+    let engine = engine();
+    let on_face = |face: &str, at: [f64; 2]| {
+        rectangle("uuuuuuuu", "xy", at, 1.0, 1.0).replace(
+            r#""plane": "xy""#,
+            &format!(r#""plane": {{"face": "{face}", "x": "+x", "reversed": false}}"#),
+        )
+    };
+    for (letter, up, z, at) in [("M", -1.0, -3.0, [2.0, -4.0]), ("G", 1.0, 7.0, [2.0, 3.0])] {
+        let face = format!("pppppppp.pad.Face({letter} ssssssss.sketch.Face1)");
+        let model = publish(
+            &engine,
+            &[
+                &uneven("xy"),
+                &pad("pppppppp", None, "ssssssss", &two_sides("7", "3")),
+                &on_face(&face, at),
+                &pad("tttttttt", Some("pppppppp"), "uuuuuuuu", &one_side("1")),
+            ],
+        );
+        assert_eq!(errors(&model), []);
+        let frame = SketchPlane::Face(*model.frame(&id("uuuuuuuu")).unwrap());
+        assert_eq!(frame.origin(), [0.0, 0.0, z], "{face}");
+        assert_eq!(frame.y_axis(), [0.0, up, 0.0], "{face}");
+        assert_eq!(frame.normal(), [0.0, 0.0, up], "{face}");
+        assert_close(volume(&model, "tttttttt"), 121.0, &face);
+        assert_between(
+            &named(&model, "tttttttt"),
+            "tttttttt.pad.Face(G uuuuuuuu.sketch.Face1)",
+            [2.0, 3.0, z + up],
+            [3.0, 4.0, z + up],
+        );
+    }
+    for (letter, up, z, at) in [("G", 1.0, -6.0, [7.0, 4.0]), ("M", -1.0, 2.0, [7.0, -5.0])] {
+        let face = format!("qqqqqqqq.pocket.Face({letter} ssssssss.sketch.Face1)");
+        let [block, sketch, notch] = notched(0.0, 10.0);
+        let model = publish(
+            &engine,
+            &[
+                &block,
+                &sketch,
+                &notch,
+                &on_face(&face, at),
+                &pocket("tttttttt", "qqqqqqqq", "uuuuuuuu", &one_side("1")),
+            ],
+        );
+        assert_eq!(errors(&model), []);
+        let frame = SketchPlane::Face(*model.frame(&id("uuuuuuuu")).unwrap());
+        assert_eq!(frame.origin(), [0.0, 0.0, z], "{face}");
+        assert_eq!(frame.y_axis(), [0.0, up, 0.0], "{face}");
+        assert_eq!(frame.normal(), [0.0, 0.0, up], "{face}");
+        assert_close(volume(&model, "tttttttt"), 2000.0 - 129.0, &face);
+        assert_between(
+            &named(&model, "tttttttt"),
+            "tttttttt.pocket.Face(G uuuuuuuu.sketch.Face1)",
+            [7.0, 4.0, z - up],
+            [8.0, 5.0, z - up],
+        );
+    }
+}
+
+#[test]
+fn the_copies_of_a_two_sided_pocket_name_their_ends_as_the_pocket_does() {
+    // A pattern's or mirror's copy is named from the original's own names (N10), so copy 1's
+    // floor is the copy of the `G` end, at z = −6, and its ceiling that of the `M` end, at
+    // z = 2: 10 further along y, and mirrored in the xz plane.
+    let engine = engine();
+    let [block, sketch, notch] = notched(-20.0, 40.0);
+    let along = r#"{"id": "tttttttt", "type": "linear_pattern", "v": 1, "name": "T", "base": "qqqqqqqq", "copies": {"type": "features", "features": ["qqqqqqqq"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 10}, "count": 2}], "skip": []}"#;
+    let across = r#"{"id": "tttttttt", "type": "mirror", "v": 1, "name": "T", "base": "qqqqqqqq", "copies": {"type": "features", "features": ["qqqqqqqq"]}, "plane": "xz"}"#;
+    for (kind, copies, y0, y1) in [
+        ("linear_pattern", along, 13.0, 17.0),
+        ("mirror", across, -7.0, -3.0),
+    ] {
+        let model = publish(&engine, &[&block, &sketch, &notch, copies]);
+        assert_eq!(errors(&model), []);
+        assert_close(volume(&model, "tttttttt"), 8000.0 - 256.0, kind);
+        let names = named(&model, "tttttttt");
+        for (letter, z) in [("G", -6.0), ("M", 2.0)] {
+            assert_between(
+                &names,
+                &format!(
+                    "tttttttt.{kind}.Face(C1 qqqqqqqq.pocket.Face({letter} ssssssss.sketch.Face1))"
+                ),
+                [6.0, y0, z],
+                [10.0, y1, z],
+            );
+            assert_between(
+                &names,
+                &format!(
+                    "tttttttt.{kind}.Edge(C1 qqqqqqqq.pocket.Edge({letter} ssssssss.sketch.Edge.na000004))"
+                ),
+                [6.0, y0, z],
+                [6.0, y1, z],
+            );
+        }
+    }
+}
+
+#[test]
+fn a_two_sided_and_a_symmetric_feature_of_one_sketch_each_name_their_own_ends() {
+    // One sketch, each feature 5 to each side of its plane: a pad `two_sides` 5 and 5 beside a
+    // pocket `symmetric` 10, and a pad `symmetric` 10 beside a pocket `two_sides` 5 and 5. The
+    // kernel's prism can be one and the same for a pair (from z = 5 down 10, say), so the
+    // names have to come from the feature: a pad's `G` end is up and its `M` end down, and a
+    // pocket's the other way.
+    let engine = engine();
+    let symmetric = r#"{"type": "symmetric", "length": 10}"#;
+    let [block, sketch, _] = notched(0.0, 10.0);
+    let other = block.replace("bbbbbbbb", "aaaaaaaa");
+    let model = publish(
+        &engine,
+        &[
+            &sketch,
+            &block,
+            &other,
+            &pad("pppppppp", None, "ssssssss", &two_sides("5", "5")),
+            &pocket("qqqqqqqq", "bbbbbbbb", "ssssssss", symmetric),
+            &pad("rrrrrrrr", None, "ssssssss", symmetric),
+            &pocket("tttttttt", "aaaaaaaa", "ssssssss", &two_sides("5", "5")),
+        ],
+    );
+    assert_eq!(errors(&model), []);
+    // The block ends at x = 10, so a pocket's ends do; a pad's go on to 14.
+    for (feature, kind, x, g, m) in [
+        ("pppppppp", "pad", 14.0, 5.0, -5.0),
+        ("qqqqqqqq", "pocket", 10.0, -5.0, 5.0),
+        ("rrrrrrrr", "pad", 14.0, 5.0, -5.0),
+        ("tttttttt", "pocket", 10.0, -5.0, 5.0),
+    ] {
+        let names = named(&model, feature);
+        for (letter, z) in [("G", g), ("M", m)] {
+            assert_between(
+                &names,
+                &format!("{feature}.{kind}.Face({letter} ssssssss.sketch.Face1)"),
+                [6.0, 3.0, z],
+                [x, 7.0, z],
+            );
+            let vertex =
+                format!("{feature}.{kind}.Vertex({letter} ssssssss.sketch.Vertex.pa000001)");
+            assert_point(vertex_at(&model, feature, &vertex), [6.0, 3.0, z], &vertex);
+        }
     }
 }
