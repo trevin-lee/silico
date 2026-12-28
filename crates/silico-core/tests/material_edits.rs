@@ -1,4 +1,4 @@
-//! What a body is made of, through every typed edit there is
+//! What a body is made of, through every typed edit that can change it ([`Edit`])
 //! (docs/design/quantities-and-materials.md, section 3.3): on random documents with materials
 //! (`chain`'s, a material given to some of the features a body starts at and to the part), each
 //! edit of a timeline, a feature, a material, the part, a sketch, and a parameter, in a session
@@ -27,7 +27,7 @@ use silico_core::command::{
 };
 use silico_core::document::json::{self, Node, Plain};
 use silico_core::document::{
-    self, Document, Feature, FeatureId, Material, Operation, Reference, read, validate,
+    self, Document, Feature, FeatureId, ItemId, Material, Operation, Reference, read, validate,
 };
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
@@ -119,8 +119,13 @@ fn made_of(mut document: Document, picks: &[u8]) -> Document {
     document
 }
 
-/// A typed edit: every command that changes the document but `replace_text`, `undo`, `redo`,
-/// and `rollback`, which each put a whole state in place.
+/// A typed edit: every command that can change a `base`, a `tool`, or a `material`, or what a
+/// parameter is, but `replace_text`, `undo`, `redo`, and `rollback`, which each put a whole state
+/// in place; and of those that change a sketch alone, the two that take and give any member
+/// (`sketch_add` and `sketch_remove`). Not made here: the sketch edits that reshape a curve
+/// (`sketch_split`, `sketch_trim`, `sketch_unjoin`, `sketch_merge`, `sketch_extend`, and
+/// `sketch_join`) and `drag_end`, which write members of one sketch as those two do, and
+/// `format`, which writes solves and fingerprints.
 #[derive(Debug, Clone)]
 enum Edit {
     /// `add_feature` of this text, before this feature.
@@ -137,6 +142,40 @@ enum Edit {
     RenameParameter,
     RemoveParameter,
 }
+
+impl Edit {
+    /// The command that makes it, as [`KINDS`] has it.
+    fn kind(&self) -> &'static str {
+        match self {
+            Edit::Add(..) => "add_feature",
+            Edit::Set(..) => "set_field",
+            Edit::Remove(_) => "remove_feature",
+            Edit::Move(..) => "move_feature",
+            Edit::Suppress(..) => "suppress_feature",
+            Edit::SketchAdd(_) => "sketch_add",
+            Edit::SketchRemove(..) => "sketch_remove",
+            Edit::AddParameter => "add_parameter",
+            Edit::SetParameter => "set_parameter",
+            Edit::RenameParameter => "rename_parameter",
+            Edit::RemoveParameter => "remove_parameter",
+        }
+    }
+}
+
+/// Every [`Edit::kind`].
+const KINDS: [&str; 11] = [
+    "add_feature",
+    "set_field",
+    "remove_feature",
+    "move_feature",
+    "suppress_feature",
+    "sketch_add",
+    "sketch_remove",
+    "add_parameter",
+    "set_parameter",
+    "rename_parameter",
+    "remove_parameter",
+];
 
 /// What an edit's answer said of materials: each key it has, and none for one it hasn't.
 #[derive(Debug, Default)]
@@ -200,7 +239,8 @@ fn edits(document: &Document) -> Vec<Edit> {
     for solid in &solids {
         let of = solid.id.as_str();
         // A pocket on it, at the end and before whatever consumes it; and it as the tool of a
-        // fuse with each other solid, there: the one insert that starts a body elsewhere.
+        // fuse with, and of a cut of, each other solid, there: the inserts that start a body
+        // elsewhere.
         let consumer = document
             .features
             .iter()
@@ -213,13 +253,15 @@ fn edits(document: &Document) -> Vec<Edit> {
             consumer.clone(),
         ));
         for other in solids.iter().filter(|other| other.id != solid.id) {
-            edits.push(Edit::Add(
-                format!(
-                    r#"{{"id": "zzzzzzz3", "type": "fuse", "name": "Both", "base": "{}", "tool": "{of}"}}"#,
-                    other.id
-                ),
-                consumer.clone(),
-            ));
+            for boolean in ["fuse", "cut"] {
+                edits.push(Edit::Add(
+                    format!(
+                        r#"{{"id": "zzzzzzz3", "type": "{boolean}", "name": "Both", "base": "{}", "tool": "{of}"}}"#,
+                        other.id
+                    ),
+                    consumer.clone(),
+                ));
+            }
             for field in ["base", "tool"] {
                 if field == "base" || input(solid, "tool").is_some() {
                     edits.push(Edit::Set(
@@ -341,7 +383,7 @@ impl Fixture {
                 }
             }
             Edit::Set(item, field, to) => {
-                let item = item.as_deref().map(id);
+                let item = item.as_deref().map(|item| ItemId::from(id(item)));
                 let set = sessions.set_field(s, at, item, field.to_owned(), value(&to));
                 let set = answer(set).result.ok()?;
                 Said {
@@ -615,6 +657,9 @@ fn no_edit_takes_a_material_or_changes_a_bodys_without_saying_so() {
             };
             let is = f.document();
             assert_eq!(said.changed, f.revision() != at, "{edit:?}");
+            if said.changed {
+                saw(&seen, edit.kind());
+            }
             let holds = std::panic::AssertUnwindSafe(|| {
                 nothing_is_lost_unsaid(&was, &is, &edit, &said, &seen);
             });
@@ -641,7 +686,10 @@ fn no_edit_takes_a_material_or_changes_a_bodys_without_saying_so() {
         "a material removed",
         "listed by an insert",
         "listed by a base set",
-    ] {
+    ]
+    .into_iter()
+    .chain(KINDS)
+    {
         assert!(seen.get(what).is_some_and(|n| *n > 5), "{what}: {seen:?}");
     }
 }

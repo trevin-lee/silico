@@ -895,17 +895,37 @@ pub struct BodyMaterial {
     pub to: Option<MaterialId>,
 }
 
-/// What `set_field` did (the design's section 7): the feature or material (none for the part,
-/// whose `material` it set) and the field, as the request named them, the field's value before
-/// and after, each as the document's canonical form writes it (`null` for a field the feature
-/// hasn't, a note removed; after, outside a transaction, as its commit saved it, a sketch's
-/// solve and all), each body whose material the edit changed without naming one, in timeline
-/// order ([`BodyMaterial`]), whether the document changed (not if the field was given the
-/// value it has: then there's no new revision and nothing is written), and, outside a
-/// transaction, the commit's result, none inside one or if nothing changed.
+/// What a field `set_field` set is of: what the ID its request gave is the ID of, or the part,
+/// for none, whose own `material` it set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldOf {
+    Part,
+    Feature(FeatureId),
+    Material(MaterialId),
+}
+
+impl FieldOf {
+    /// The ID, as the request named it; none for the part.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            FieldOf::Part => None,
+            FieldOf::Feature(id) => Some(id.as_str()),
+            FieldOf::Material(id) => Some(id.as_str()),
+        }
+    }
+}
+
+/// What `set_field` did (the design's section 7): what the field is of ([`FieldOf`]) and the
+/// field, as the request named them, the field's value before and after, each as the document's
+/// canonical form writes it (`null` for a field the feature hasn't, a note removed; after, outside
+/// a transaction, as its commit saved it, a sketch's solve and all), each body whose material the
+/// edit changed without naming one, in timeline order ([`BodyMaterial`]), whether the document
+/// changed (not if the field was given the value it has: then there's no new revision and nothing
+/// is written), and, outside a transaction, the commit's result, none inside one or if nothing
+/// changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSet {
-    pub feature: Option<FeatureId>,
+    pub of: FieldOf,
     pub field: String,
     pub before: Plain,
     pub after: Plain,

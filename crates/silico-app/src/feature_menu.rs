@@ -614,10 +614,11 @@ pub fn suppressed_words(done: &Suppressed, name: impl Fn(&FeatureId) -> String) 
     ))
 }
 
-/// What the status bar says a deletion did: the feature deleted, `gone` its name, then each
-/// feature rewired in its place, and the one its body's material went to, by `name`.
-pub fn removed_words(removed: &Removed, gone: &str, name: impl Fn(&FeatureId) -> String) -> String {
-    let mut words = format!("Deleted {gone}");
+/// What the status bar says a deletion did: what was deleted, by the name the document gave
+/// it, then each feature rewired in its place, and the one its body's material went to, by
+/// `name`.
+pub fn removed_words(removed: &Removed, name: impl Fn(&FeatureId) -> String) -> String {
+    let mut words = format!("Deleted {}", removed.item.name());
     for rewired in &removed.rewired {
         words.push_str(" · ");
         words.push_str(&rewired_words(rewired, &name));
@@ -1417,7 +1418,7 @@ mod tests {
             changed: true,
             commit: None,
         };
-        let words = |removed: &Removed| removed_words(removed, removed.item.name(), named);
+        let words = |removed: &Removed| removed_words(removed, named);
         assert_eq!(words(&removed), "Deleted Block");
         removed.rewired.push(Rewired {
             feature: fid("d0000001"),

@@ -12,8 +12,9 @@ use std::path::PathBuf;
 
 use super::{Json, Layout, RequestFields, ToWire, write};
 use crate::command::{
-    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, FoundOutside, Opened, Problems,
-    Reformatted, Removed, RemovedItem, Replaced, Revision, RolledBack, SessionId, Warnings,
+    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldOf, FieldSet, FoundOutside, Opened,
+    Problems, Reformatted, Removed, RemovedItem, Replaced, Revision, RolledBack, SessionId,
+    Warnings,
 };
 use crate::document::json::{Plain, read};
 use crate::document::{Feature, FeatureId};
@@ -36,6 +37,11 @@ fn revision(n: u64) -> Revision {
 
 fn ids(ids: &[&str]) -> Vec<FeatureId> {
     ids.iter().map(|id| FeatureId::new(id).unwrap()).collect()
+}
+
+/// A field of the feature `id`.
+fn of_feature(id: &str) -> FieldOf {
+    FieldOf::Feature(FeatureId::new(id).unwrap())
 }
 
 /// `value` written, and a newline, as an example file holds it.
@@ -309,7 +315,7 @@ fn the_edits_results_are_written_as_the_design_gives_them() {
         "set_field",
         "result",
         &FieldSet {
-            feature: FeatureId::new("p0000001"),
+            of: of_feature("p0000001"),
             field: "extent.length".to_owned(),
             before: Plain::Number("6".to_owned()),
             after: Plain::Number("8".to_owned()),
@@ -336,7 +342,7 @@ fn the_edits_results_are_written_as_the_design_gives_them() {
 #[test]
 fn inside_a_transaction_an_edits_commit_and_replaced_text_are_null() {
     let set = FieldSet {
-        feature: FeatureId::new("p0000001"),
+        of: of_feature("p0000001"),
         field: "note".to_owned(),
         before: Plain::String("old".to_owned()),
         after: Plain::Null,
@@ -404,7 +410,7 @@ fn an_added_features_commit_is_written_outside_a_transaction() {
 #[test]
 fn a_boolean_fields_before_and_after_are_each_its_own() {
     let set = FieldSet {
-        feature: FeatureId::new("p0000001"),
+        of: of_feature("p0000001"),
         field: "extent.reversed".to_owned(),
         before: Plain::Bool(false),
         after: Plain::Bool(true),
@@ -495,7 +501,7 @@ fn set_fields_edges_are_laid_out_as_the_feature_writer_lays_out_a_fillets() {
     );
     let names = |text: &str| Plain::of(&read(text.as_bytes()).unwrap());
     let set = FieldSet {
-        feature: FeatureId::new("f0000001"),
+        of: of_feature("f0000001"),
         field: "edges".to_owned(),
         before: names(r#"["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"]"#),
         after: names(r#"["k7f2qx3m.box.Edge1"]"#),

@@ -11,9 +11,9 @@ use silico_core::command::export::{Export, Exported};
 use silico_core::command::wire::Named;
 use silico_core::command::{
     Added, Begun, Cancellable, CheckAnswer, CheckModel, Closed, Committed, DiffAnswer, ExtendBy,
-    FieldSet, ModelChoice, Moved, NewMembers, Problems, RebuildState, Removed, Replaced, Response,
-    Revision, RolledBack, Running, SessionId, SessionInfo, Sessions, SketchCut, SketchEdited,
-    SketchJoined, Status, StepState, Stepped, Suppressed, TextAnswer, TimelineAnswer,
+    FieldOf, FieldSet, ModelChoice, Moved, NewMembers, Problems, RebuildState, Removed, Replaced,
+    Response, Revision, RolledBack, Running, SessionId, SessionInfo, Sessions, SketchCut,
+    SketchEdited, SketchJoined, Status, StepState, Stepped, Suppressed, TextAnswer, TimelineAnswer,
 };
 use silico_core::disk::Disk;
 use silico_core::document::json::{At, Node, Plain, Value};
@@ -1839,13 +1839,16 @@ fn made_by(feature: &silico_core::document::Feature) -> (Words, Effect) {
 
 /// What a rename's answer says of the step it made, and does to the names of the state it
 /// made from: "Rename" and the name it replaced, as the session held it there (`before`),
-/// and the feature named as it set it (`after`). None for an edit of another field, or of
-/// a value that isn't a name.
+/// and the feature named as it set it (`after`). None for an edit of another field, of a
+/// value that isn't a name, or of a material, whose name no step shows.
 fn renaming(set: &FieldSet) -> Option<(Words, Effect)> {
+    let FieldOf::Feature(feature) = &set.of else {
+        return None;
+    };
     match (set.field.as_str(), &set.before, &set.after) {
         ("name", Plain::String(before), Plain::String(after)) => Some((
             Words::Text(format!("Rename {}", step_name(before))),
-            Effect::Names(set.feature.clone()?, after.clone()),
+            Effect::Names(feature.clone(), after.clone()),
         )),
         _ => None,
     }
@@ -4280,15 +4283,9 @@ impl Tab {
                 Ok(response) => {
                     self.took_session(&response);
                     // The feature's name, as the session held it.
-                    let gone = response
-                        .result
-                        .as_ref()
-                        .map_or("", |removed| removed.item.name())
-                        .to_owned();
-                    let words = response
-                        .result
-                        .is_ok()
-                        .then(|| Words::Text(format!("Delete {}", step_name(&gone))));
+                    let words = response.result.as_ref().ok().map(|removed| {
+                        Words::Text(format!("Delete {}", step_name(removed.item.name())))
+                    });
                     self.applied_as(&sending, &response, words, Effect::Same);
                     match response.result {
                         Ok(removed) => {
@@ -4297,7 +4294,7 @@ impl Tab {
                                 self.selection.clear();
                             }
                             self.edit_words.told =
-                                Some(crate::feature_menu::removed_words(&removed, &gone, |id| {
+                                Some(crate::feature_menu::removed_words(&removed, |id| {
                                     self.name_of(id)
                                 }));
                         }
@@ -16591,7 +16588,7 @@ mod tests {
         // A boolean's `tool` set (a string, as a name is) is no rename: its answer says nothing of
         // a name, nor names the state it made. A name's is one.
         let set = |field: &str| FieldSet {
-            feature: FeatureId::new("m3tq8v0z"),
+            of: FieldOf::Feature(FeatureId::new("m3tq8v0z").unwrap()),
             field: field.to_owned(),
             before: Plain::String("a91cw0de".to_owned()),
             after: Plain::String("k7f2qx3m".to_owned()),
@@ -16607,6 +16604,14 @@ mod tests {
                 Effect::Names(FeatureId::new("m3tq8v0z").unwrap(), "k7f2qx3m".to_owned())
             ))
         );
+        // Of a material, or of the part, there's no feature to name.
+        for of in [
+            FieldOf::Material(silico_core::document::MaterialId::new("s355j216").unwrap()),
+            FieldOf::Part,
+        ] {
+            let set = FieldSet { of, ..set("name") };
+            assert_eq!(renaming(&set), None, "{set:?}");
+        }
     }
 
     #[test]

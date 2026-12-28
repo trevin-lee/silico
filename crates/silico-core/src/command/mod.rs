@@ -46,9 +46,9 @@ pub mod wire;
 pub use call::{Answered, Call, Calling, Command};
 pub use session::{
     Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed,
-    Committed, DiffAnswer, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet,
-    FoundOutside, FrameEnd, MAX_PUBLISHED_READS, MAX_SESSIONS, ModelChoice, ModelRead, Moved,
-    NOT_RELOADED, NewMembers, Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed,
+    Committed, DiffAnswer, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldOf,
+    FieldSet, FoundOutside, FrameEnd, MAX_PUBLISHED_READS, MAX_SESSIONS, ModelChoice, ModelRead,
+    Moved, NOT_RELOADED, NewMembers, Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed,
     ParameterSet, Progress, Published, Read, ReadClient, Rebuild, RebuildState, Reformatted,
     Removed, RemovedItem, Replaced, Response, Revision, RolledBack, Running, SessionId,
     SessionInfo, Sessions, SketchCut, SketchEdited, SketchJoined, Status, Stepped, Stopper,

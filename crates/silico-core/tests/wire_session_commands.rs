@@ -37,6 +37,7 @@ use silico_core::command::wire::session::CancelRequest;
 use silico_core::command::wire::snapshot_value;
 use silico_core::command::wire::transaction::{CommitRequest, FormatRequest, SessionRequest};
 use silico_core::command::{Problems, Response, Revision, SessionId, Sessions};
+use silico_core::document::ItemId;
 use silico_core::document::json::{Node, Plain, Value, read};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
@@ -547,7 +548,7 @@ fn the_designs_requests_are_read_written_back_byte_for_byte_and_hold_to_their_sc
                 request.feature.clone(),
                 request.field.as_str()
             ),
-            (s1(), revision(at), Some(id(feature)), field),
+            (s1(), revision(at), Some(ItemId::from(id(feature))), field),
             "{name}"
         );
         assert_eq!(written(&request), text, "{name}");
@@ -565,7 +566,7 @@ fn the_designs_requests_are_read_written_back_byte_for_byte_and_hold_to_their_sc
             RemoveFeatureRequest {
                 session: s1(),
                 revision: revision(8),
-                feature: id(feature),
+                feature: id(feature).into(),
             }
         );
         assert_eq!(written(&request), text, "{name}");
@@ -825,10 +826,10 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
     );
     // Null sets the part's own field, read, written back, and held by the schema, as a
     // material's ID, spelled as a feature's, is.
-    for (given, item) in [("null", None), (r#""s355j216""#, Some(id("s355j216")))] {
+    for (given, item) in [("null", None), (r#""s355j216""#, Some("s355j216"))] {
         let text = set.replace(r#""p0000001""#, given);
         let request = SetFieldRequest::read(&parsed(&text)).unwrap();
-        assert_eq!(request.feature, item);
+        assert_eq!(request.feature.as_ref().map(ItemId::as_str), item);
         assert_eq!(written(&request), text);
         holds(&schema_of("set_field", "request"), &text, given);
     }

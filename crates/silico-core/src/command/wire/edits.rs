@@ -27,7 +27,7 @@ use crate::command::{
 };
 use crate::document::chain::{MaterialMoved, Rewired};
 use crate::document::json::Node;
-use crate::document::{AxisToken, ElementName, Feature, FeatureId, Material, MaterialId};
+use crate::document::{AxisToken, ElementName, Feature, FeatureId, ItemId, Material, MaterialId};
 
 /// An `add_feature` request: the session, the revision the edit was made against, the
 /// feature to add it before (none for the end), and the feature, an object as the document
@@ -164,7 +164,7 @@ impl ToWire for SuppressFeatureRequest {
 pub struct SetFieldRequest {
     pub session: SessionId,
     pub revision: Revision,
-    pub feature: Option<FeatureId>,
+    pub feature: Option<ItemId>,
     pub field: String,
     pub value: Node,
 }
@@ -211,7 +211,7 @@ impl ToWire for SetFieldRequest {
 pub struct RemoveFeatureRequest {
     pub session: SessionId,
     pub revision: Revision,
-    pub feature: FeatureId,
+    pub feature: ItemId,
 }
 
 impl RemoveFeatureRequest {
@@ -361,10 +361,7 @@ impl ToWire for FieldSet {
     /// the document changed, and the commit outside a transaction.
     fn to_wire(&self) -> Json<'_> {
         Json::object([
-            (
-                "feature",
-                Json::or_null(self.feature.as_ref(), ToWire::to_wire),
-            ),
+            ("feature", Json::or_null(self.of.id(), Json::str)),
             ("field", Json::str(&self.field)),
             ("before", Json::field(&self.field, &self.before)),
             ("after", Json::field(&self.field, &self.after)),

@@ -203,7 +203,7 @@ pub fn remove_all(checked: &Checked, id: &FeatureId, listed: usize) -> Result<Re
     let index = Index::of(document);
     let at = index
         .place(id)
-        .ok_or_else(|| Refusals::one(no_feature(document, id, "feature")))?;
+        .ok_or_else(|| Refusals::one(document.no_such_feature(id)))?;
     let removed = &document.features[at];
     let refusals = removal_refusals(checked, id, listed);
     if refusals.total > 0 {
@@ -356,12 +356,12 @@ pub fn move_feature(
     let index = Index::of(document);
     let from = index
         .place(id)
-        .ok_or_else(|| no_feature(document, id, "feature"))?;
+        .ok_or_else(|| document.no_such_feature(id))?;
     let target = match before {
         None => document.features.len(),
         Some(target) => index
             .place(target)
-            .ok_or_else(|| no_feature(document, target, "before"))?,
+            .ok_or_else(|| no_feature_before(document, target))?,
     };
     if target == from {
         return Err(Error::new(
@@ -1014,23 +1014,14 @@ fn come_before(moving: &Feature, parent: &FeatureId, why: &str) -> Error {
     ))
 }
 
-/// The refusal of an edit naming a feature the document hasn't: as its `feature`, the one
-/// to remove or move, or as a move's `before`.
-fn no_feature(document: &Document, id: &FeatureId, parameter: &str) -> Error {
-    let (message, suggestion) = if parameter == "before" {
-        (
-            document.no_place(id, " to move this one before"),
-            "name a feature by its ID, or give null to move it to the end",
-        )
-    } else {
-        (
-            document.no_place(id, ""),
-            "name a feature by its ID, as the document holds it",
-        )
-    };
-    Error::new(ErrorCode::InvalidInput, message)
-        .with_parameter(parameter)
-        .with_suggestion(suggestion)
+/// The refusal of a move whose `before` is `id`, which no feature has.
+fn no_feature_before(document: &Document, id: &FeatureId) -> Error {
+    Error::new(
+        ErrorCode::InvalidInput,
+        document.no_place(id, " to move this one before"),
+    )
+    .with_parameter("before")
+    .with_suggestion("name a feature by its ID, or give null to move it to the end")
 }
 
 /// Every feature the element names `feature` stores ([`Operation::stored_names`]: a

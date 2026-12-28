@@ -116,34 +116,44 @@ impl Document {
     /// the gate, which asks it of every feature, keeps an index of its own.
     pub(crate) fn holder_of(&self, id: &str) -> Option<(&'static str, &str)> {
         let feature = self.features.iter().find(|f| f.id.as_str() == id);
-        let material = self.materials.iter().find(|m| m.id.as_str() == id);
         feature
             .map(|feature| ("feature", feature.name.as_str()))
-            .or_else(|| material.map(|material| ("material", material.name.as_str())))
+            .or_else(|| {
+                self.material_of(id)
+                    .map(|material| ("material", material.name.as_str()))
+            })
     }
 
-    /// Why no feature has the ID `id`, which an edit of the timeline named: what the ID is,
-    /// where it's a material's (docs/design/quantities-and-materials.md, section 5), or else
-    /// that the document has none of it, `purpose` ending that.
+    /// The material whose ID is `id`, if there's one. A scan, as [`holder_of`](Self::holder_of)
+    /// is.
+    pub(crate) fn material_of(&self, id: &str) -> Option<&Material> {
+        self.materials.iter().find(|m| m.id.as_str() == id)
+    }
+
+    /// Why an edit of the timeline that named `id`, an ID no feature has, can't be made: what
+    /// the ID is, where it's a material's (docs/design/quantities-and-materials.md, section
+    /// 5), or else that the document has no such feature, then `purpose`, what the edit wanted
+    /// of it (` to add this one before`, or nothing).
     pub(crate) fn no_place(&self, id: &FeatureId, purpose: &str) -> String {
-        match self.holder_of(id.as_str()) {
-            Some(("material", _)) => {
-                format!("{id} is a material, which has no place in the timeline")
-            }
-            _ => format!("the document has no feature {id}{purpose}"),
+        if self.material_of(id.as_str()).is_some() {
+            format!("{id} is a material, which has no place in the timeline")
+        } else {
+            format!("the document has no feature {id}{purpose}")
         }
     }
 
-    /// The material `id` as a message names it: its ID, and its name beside it, where the
-    /// document has it: `s355j216 "S355J2"`.
+    /// The refusal of an edit whose `feature` is `id`, which no feature has.
+    pub(crate) fn no_such_feature(&self, id: &FeatureId) -> crate::Error {
+        crate::Error::new(crate::ErrorCode::InvalidInput, self.no_place(id, ""))
+            .with_parameter("feature")
+            .with_suggestion("name a feature by its ID, as the document holds it")
+    }
+
+    /// The material `id` as a message names it ([`Material::named`]), or its ID alone where
+    /// the document hasn't it. A scan, as [`holder_of`](Self::holder_of) is.
     pub(crate) fn material_named(&self, id: &MaterialId) -> String {
-        self.materials
-            .iter()
-            .find(|material| material.id == *id)
-            .map_or_else(
-                || id.to_string(),
-                |material| format!("{id} {}", super::json::shown(&material.name)),
-            )
+        self.material_of(id.as_str())
+            .map_or_else(|| id.to_string(), Material::named)
     }
 }
 
@@ -288,6 +298,43 @@ impl Ord for FeatureId {
         #[cfg(test)]
         count_comparison();
         self.0.cmp(&other.0)
+    }
+}
+
+/// The ID of a feature or a material, as an edit that takes either is given one: a document
+/// spells the two alike and gives no ID to both, so which it is of is the document's to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemId(String);
+
+impl ItemId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<FeatureId> for ItemId {
+    fn from(id: FeatureId) -> Self {
+        ItemId(id.0)
+    }
+}
+
+impl From<MaterialId> for ItemId {
+    fn from(id: MaterialId) -> Self {
+        ItemId(id.as_str().to_owned())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<FeatureId> for Option<ItemId> {
+    fn from(id: FeatureId) -> Self {
+        Some(id.into())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<MaterialId> for Option<ItemId> {
+    fn from(id: MaterialId) -> Self {
+        Some(id.into())
     }
 }
 

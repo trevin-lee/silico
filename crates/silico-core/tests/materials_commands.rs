@@ -22,10 +22,12 @@ use silico_core::command::{
 };
 use silico_core::document::chain::MaterialMoved;
 use silico_core::document::json::{Node, Plain};
-use silico_core::document::{self, Document, FeatureId, MaterialChange, diff, diff_materials};
+use silico_core::document::{
+    self, Document, FeatureId, MaterialChange, MaterialId, diff, diff_materials,
+};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
-use silico_core::{Error, ErrorCode};
+use silico_core::{Error, ErrorCode, WarningCode};
 use tempfile::TempDir;
 
 use crate::sessions::{answer, id};
@@ -1225,14 +1227,32 @@ fn a_material_goes_to_the_feature_its_body_starts_at_once_its_start_is_removed()
 #[test]
 fn a_removal_that_moves_a_material_asks_the_kernel_for_nothing_the_removal_didnt() {
     // The pad alone, of the steel or not, is one build: the moved material's no reach.
-    let calls = |held: &str| {
+    let calls = |held: &str, went: Option<MaterialMoved>| {
         let f = opened(&padded(None, held));
         let removed = f.remove("k7f2qx3m").result.unwrap();
+        assert_eq!(removed.material_moved, went);
         let commit = removed.commit.unwrap();
         assert!(commit.written);
-        (f.kernel.calls().len(), commit.refingerprinted)
+        // By hand: the one solid left, its base gone, is measured again.
+        assert_eq!(commit.refingerprinted, [id("h0000002")]);
+        // The file: the sketch, and the pad with the material and its new fingerprint.
+        let mut saved = document::read(&std::fs::read(f.path()).unwrap()).unwrap();
+        assert!(saved.features[1].fingerprint.take().is_some());
+        assert_eq!(
+            document::write(&saved).unwrap(),
+            canonical(&pad_alone(None, held))
+        );
+        f.kernel.calls().len()
     };
-    assert_eq!(calls(r#", "material": "s355j216""#), calls(""));
+    let steel = MaterialMoved {
+        material: MaterialId::new("s355j216").unwrap(),
+        from: id("k7f2qx3m"),
+        to: id("h0000002"),
+    };
+    assert_eq!(
+        calls(r#", "material": "s355j216""#, Some(steel)),
+        calls("", None)
+    );
 }
 
 #[test]
@@ -1565,7 +1585,7 @@ fn each_answer_that_says_something_of_a_material_holds_to_the_schema_an_agent_is
     assert_eq!(set.materials.len(), 1);
     holds("set_field", &wired(&set));
     let set = f.set_part("material", "null").result.unwrap();
-    assert_eq!(set.feature, None);
+    assert_eq!(set.of, command::FieldOf::Part);
     holds("set_field", &wired(&set));
     holds(
         "set_field",
@@ -1594,35 +1614,58 @@ fn each_answer_that_says_something_of_a_material_holds_to_the_schema_an_agent_is
 }
 
 #[test]
-fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
+fn a_boolean_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
     // The post on the plate of aluminium, and a block of steel before them: a union of the
-    // block and the plate, inserted before the post, starts the post's body at the block.
+    // block and the plate, or a cut of the block with it, inserted before the post, starts the
+    // post's body at the block.
     let text = two(None, Some("a6082t05"), None, true);
     let (head, rest) = text.split_once(r#""features": ["#).unwrap();
     let block = r#"{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10, "material": "s355j216"}"#;
     let f = opened(&format!(r#"{head}"features": [{block}, {rest}"#));
     f.begin();
-    let union = |base: &str, tool: &str| {
+    let boolean = |of: &str, base: &str, tool: &str| {
         format!(
-            r#"{{"id": "w0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#
+            r#"{{"id": "w0000001", "type": "{of}", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#
         )
     };
-    let added = f
-        .add_before(&union("k7f2qx3m", "b0000001"), "p0000001")
-        .result
-        .unwrap();
-    assert_eq!(
-        wired(&added),
-        r#"{"feature": {"id": "w0000001", "type": "fuse", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}, "index": 3, "rewired": [{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "w0000001"}], "materials": [{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}], "changed": true, "commit": null}"#
-    );
     let schema = snapshot_value("add_feature").unwrap();
     let validator = jsonschema::validator_for(&schema["result"]).unwrap();
-    assert!(validator.is_valid(&serde_json::from_str(&wired(&added)).unwrap()));
-    // The other way round the plate still starts it, and what's left at the end lists none: a
-    // new body, of its base's.
-    answer(f.sessions.undo(&f.id, f.revision(), None))
+    // The union drops the plate's aluminium, which `check` warns of too; the cut keeps none of
+    // the plate, so its answer is all there is to say what the post's body is of now.
+    for (of, dropped) in [("fuse", 1), ("cut", 0)] {
+        let added = f
+            .add_before(&boolean(of, "k7f2qx3m", "b0000001"), "p0000001")
+            .result
+            .unwrap();
+        assert_eq!(
+            wired(&added),
+            format!(
+                r#"{{"feature": {{"id": "w0000001", "type": "{of}", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}}, "index": 3, "rewired": [{{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "w0000001"}}], "materials": [{{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}}], "changed": true, "commit": null}}"#
+            )
+        );
+        assert!(validator.is_valid(&serde_json::from_str(&wired(&added)).unwrap()));
+        let checked = answer(
+            f.sessions
+                .check(&f.id, CheckModel::Current { fresh: false }),
+        )
         .result
         .unwrap();
+        assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+        let warnings = checked.warnings.listed().iter();
+        assert_eq!(
+            warnings
+                .filter(|w| w.code() == WarningCode::ToolMaterialDropped)
+                .count(),
+            dropped,
+            "{of}"
+        );
+        answer(f.sessions.undo(&f.id, f.revision(), None))
+            .result
+            .unwrap();
+    }
+    // The other way round the plate still starts it, and what's left at the end lists none: a
+    // new body, of its base's.
+    let union = |base: &str, tool: &str| boolean("fuse", base, tool);
     let added = f
         .add_before(&union("b0000001", "k7f2qx3m"), "p0000001")
         .result

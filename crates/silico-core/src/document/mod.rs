@@ -56,9 +56,9 @@ pub(crate) use model::TURN_BILLIONTHS;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
     FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
-    ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
-    Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation, TurnExtent, Units,
-    copyable_types,
+    ID_LENGTH, ItemId, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent,
+    PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation, TurnExtent,
+    Units, copyable_types,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};

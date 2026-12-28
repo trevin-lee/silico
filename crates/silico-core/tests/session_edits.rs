@@ -13,8 +13,8 @@ use std::sync::Arc;
 use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::{
-    CheckModel, ModelChoice, ModelRead, Rebuild, RebuildState, Response, Revision, SessionId,
-    Sessions,
+    CheckModel, FieldOf, ModelChoice, ModelRead, Rebuild, RebuildState, Response, Revision,
+    SessionId, Sessions,
 };
 use silico_core::document::json::{Node, Plain};
 use silico_core::document::{self, Length, Measure, Operation};
@@ -179,7 +179,7 @@ fn a_field_set_outside_a_transaction_is_saved_with_the_fingerprints_it_reached()
         })
     );
     let set = response.result.unwrap();
-    assert_eq!(set.feature, Some(id("k7f2qx3m")));
+    assert_eq!(set.of, FieldOf::Feature(id("k7f2qx3m")));
     assert_eq!(set.field, "length");
     assert_eq!(
         (json(&set.before), json(&set.after)),

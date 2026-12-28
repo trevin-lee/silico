@@ -7,15 +7,16 @@
 
 use super::Problems;
 use super::edit::{Candidate, FieldValues, candidate, shown_field};
-use super::session::BodyMaterial;
+use super::session::{BodyMaterial, FieldOf};
 use crate::document::json::{self, Member, Node, Plain, Value};
 use crate::document::{
     self, BodyMaterials, Document, FeatureId, MATERIAL_KEYS, Material, MaterialId,
 };
 use crate::{Error, ErrorCode};
 
-/// The document's own field that `set_field` sets with `feature` null: the part's material.
-pub(super) const PART: &str = "material";
+/// The field that names a material by its ID: the document's own, the one `set_field` sets with
+/// `feature` null (the part's material), and a feature's (its body's).
+pub(super) const MATERIAL: &str = "material";
 
 /// What a material's required key is: the one an edit can't take out.
 const NAME: &str = "name";
@@ -80,6 +81,7 @@ pub(super) fn set(
     }
     let set = document::read_material(tree)?;
     let values = FieldValues {
+        of: FieldOf::Material(material.id.clone()),
         before: held(material, field),
         after: held(&set, field),
         path: field.to_owned(),
@@ -102,7 +104,7 @@ pub(super) fn set_part(
     field: &str,
     mut value: Node,
 ) -> Result<(FieldValues, Option<Candidate>), Problems> {
-    if field != PART {
+    if field != MATERIAL {
         return Err(Problems::from(not_the_parts(document, field)));
     }
     json::unplace(&mut value);
@@ -111,6 +113,7 @@ pub(super) fn set_part(
         _ => Some(document::read_part_material(value)?),
     };
     let values = FieldValues {
+        of: FieldOf::Part,
         before: reference(document.material.as_ref()),
         after: reference(material.as_ref()),
         path: field.to_owned(),
@@ -161,7 +164,7 @@ fn not_the_parts(document: &Document, field: &str) -> Error {
                 format!("the document has no field {} of its own", shown_field(field)),
                 "give feature the ID of the feature or material whose field it is: null is for the part's material alone",
             )
-            .with_candidates([PART]);
+            .with_candidates([MATERIAL]);
         }
     };
     no_field(
@@ -188,7 +191,7 @@ pub(super) fn remove(
                 ErrorCode::InvalidInput,
                 format!("the part's material is {called}, so {id} can't be removed"),
             )
-            .with_parameter(PART)
+            .with_parameter(MATERIAL)
             .with_suggestion("set the part's material to another, or null for none"),
         );
     }
@@ -207,7 +210,7 @@ pub(super) fn remove(
                     ),
                 )
                 .with_feature(feature.id.as_str())
-                .with_parameter(PART)
+                .with_parameter(MATERIAL)
                 .with_suggestion(format!(
                     "give {} another material, or {or_null}",
                     feature.id

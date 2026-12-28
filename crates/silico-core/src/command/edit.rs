@@ -25,7 +25,7 @@ use std::sync::Arc;
 use super::elements::{worded, worded_of};
 use super::material_edit;
 use super::of_kind::{Kind, feature_in};
-use super::session::{BodyMaterial, RemovedItem};
+use super::session::{BodyMaterial, FieldOf, RemovedItem};
 use super::{ExtendBy, Gated, NewMembers, Problems};
 use crate::document::chain::{self, MaterialMoved, Rewired};
 use crate::document::json::{self, Member, Node, Plain, Value};
@@ -33,8 +33,8 @@ use crate::document::suppression;
 use crate::document::undo::Prepared;
 use crate::document::{
     self, AxisToken, Checked, Document, ElementId, ElementKind, Feature, FeatureId, FeatureVersion,
-    ID_ALPHABET, ID_LENGTH, Material, NamingScheme, Operation, PROBLEMS_LISTED, Reference, Sketch,
-    sketch_edit,
+    ID_ALPHABET, ID_LENGTH, ItemId, Material, NamingScheme, Operation, PROBLEMS_LISTED, Reference,
+    Sketch, sketch_edit,
 };
 use crate::drag::DragStop;
 use crate::extend;
@@ -116,11 +116,7 @@ fn place_of<'a>(document: &'a Document, id: &FeatureId) -> Result<(usize, &'a Fe
         .iter()
         .enumerate()
         .find(|(_, feature)| feature.id == *id)
-        .ok_or_else(|| {
-            Error::new(ErrorCode::InvalidInput, document.no_place(id, ""))
-                .with_parameter("feature")
-                .with_suggestion("name a feature by its ID, as the document holds it")
-        })
+        .ok_or_else(|| document.no_such_feature(id))
 }
 
 /// What the ID a `set_field` or `remove_feature` names is of, with its place among the
@@ -132,16 +128,14 @@ enum Item<'a> {
 
 /// What `id` is the ID of in `document`, or the refusal of a request whose `feature` names
 /// nothing of it.
-fn item_of<'a>(document: &'a Document, id: &FeatureId) -> Result<Item<'a>, Error> {
-    if let Ok((index, feature)) = place_of(document, id) {
-        return Ok(Item::Feature(index, feature));
-    }
-    document
-        .materials
-        .iter()
-        .enumerate()
-        .find(|(_, material)| material.id.as_str() == id.as_str())
-        .map(|(at, material)| Item::Material(at, material))
+fn item_of<'a>(document: &'a Document, id: &ItemId) -> Result<Item<'a>, Error> {
+    let features = document.features.iter().enumerate();
+    let materials = document.materials.iter().enumerate();
+    features
+        .map(|(index, feature)| (feature.id.as_str(), Item::Feature(index, feature)))
+        .chain(materials.map(|(at, material)| (material.id.as_str(), Item::Material(at, material))))
+        .find(|(held, _)| *held == id.as_str())
+        .map(|(_, item)| item)
         .ok_or_else(|| {
             Error::new(
                 ErrorCode::InvalidInput,
@@ -159,12 +153,13 @@ fn feature_tree(feature: &Feature) -> Result<(String, Node), Error> {
     Ok((text, tree))
 }
 
-/// What `set_field` found: the field's value before the edit and after it, each as the
-/// document's canonical form writes it (`null` for a field the feature hasn't), and the path
+/// What `set_field` found: what the field is of; its value before the edit and after it, each
+/// as the document's canonical form writes it (`null` for a field the feature hasn't); the path
 /// that names the field after it (a sketch member's, by its new ID if the edit gave one), by
 /// which a commit's saved document gives it back ([`value_of`]); and each body whose material
 /// the edit changed without naming one ([`material_edit::changed_bodies`]).
 pub(super) struct FieldValues {
+    pub(super) of: FieldOf,
     pub(super) before: Plain,
     pub(super) after: Plain,
     pub(super) path: String,
@@ -180,7 +175,7 @@ pub(super) struct FieldValues {
 /// reader or the gate finds.
 pub(super) fn set_field(
     document: &Document,
-    item: Option<&FeatureId>,
+    item: Option<&ItemId>,
     field: &str,
     mut value: Node,
 ) -> Result<(FieldValues, Option<Candidate>), Problems> {
@@ -206,7 +201,7 @@ pub(super) fn set_field(
     }
     let set = document::read_feature(index, edited)?;
     if let (Operation::Sketch(sketch), Some(sketched)) = (&set.operation, target.sketched) {
-        repeated_ids(sketch, sketched, field, id)?;
+        repeated_ids(sketch, sketched, field, &feature.id)?;
     }
     let (set_text, set_tree) = feature_tree(&set)?;
     // An item of a set, `skip` or `copies.features`, is written where it sorts, so it's named
@@ -224,6 +219,7 @@ pub(super) fn set_field(
             ))
         })?;
     let mut values = FieldValues {
+        of: FieldOf::Feature(feature.id.clone()),
         before,
         after,
         path: after_field,
@@ -238,7 +234,7 @@ pub(super) fn set_field(
     }
     let candidate = candidate(&edited, "value")?;
     // An edit of a `material` names what it changes; any other says so.
-    if field != material_edit::PART {
+    if field != material_edit::MATERIAL {
         values.materials = material_edit::changed_bodies(document, &edited);
     }
     Ok((values, Some(candidate)))
@@ -287,20 +283,17 @@ fn landed(feature: &document::Feature, path: &str) -> String {
     path.to_owned()
 }
 
-/// The value of `field` of `item` as `document` holds it, as `set_field` finds a field's: how
+/// The value of `field` of `of` as `document` holds it, as `set_field` finds a field's: how
 /// a commit's saved document gives back the value an edit set, with the solve it wrote. None
-/// if the document hasn't the item, or a feature the field.
-pub(super) fn value_of(
-    document: &Document,
-    item: Option<&FeatureId>,
-    field: &str,
-) -> Option<Plain> {
-    let Some(id) = item else {
-        return Some(material_edit::reference(document.material.as_ref()));
-    };
-    let feature = match item_of(document, id).ok()? {
-        Item::Feature(_, feature) => feature,
-        Item::Material(_, material) => return Some(material_edit::held(material, field)),
+/// if the document hasn't the feature or the material, or the feature the field.
+pub(super) fn value_of(document: &Document, of: &FieldOf, field: &str) -> Option<Plain> {
+    let feature = match of {
+        FieldOf::Part => return Some(material_edit::reference(document.material.as_ref())),
+        FieldOf::Material(id) => {
+            let material = document.material_of(id.as_str())?;
+            return Some(material_edit::held(material, field));
+        }
+        FieldOf::Feature(id) => place_of(document, id).ok()?.1,
     };
     let (_, tree) = feature_tree(feature).ok()?;
     let target = resolve(feature, &tree, field).ok()?;
@@ -1331,32 +1324,35 @@ pub(super) struct Taken {
     pub(super) material_moved: Option<MaterialMoved>,
 }
 
-/// The feature or the material `id` removed from `checked` (the design's `remove_feature`,
-/// as M5.0's A9 amends it: `document::chain::remove`; [`material_edit::remove`]): what was
-/// removed, and the state it leads to. Refused for an ID nothing in the document has; for a
-/// feature, where nothing can stand in for it (a chain's root under a feature that needs a
-/// base, a feature whose sketch it is, or one that stores names of its elements, each naming
-/// both), and where a feature's base would no longer be built from a maker of its stored
-/// names (open item 2b); for a material, while the part or a feature names it; and with every
-/// error the gate finds in the document without it.
+/// The feature or the material whose ID is `id` removed from `checked` (the design's
+/// `remove_feature`, as M5.0's A9 amends it: `document::chain::remove`;
+/// [`material_edit::remove`]): what was removed, and the state it leads to. Refused for an ID
+/// nothing in the document has; for a feature, where nothing can stand in for it (a chain's root
+/// under a feature that needs a base, a feature whose sketch it is, or one that stores names of
+/// its elements, each naming both), and where a feature's base would no longer be built from a
+/// maker of its stored names (open item 2b); for a material, while the part or a feature names it;
+/// and with every error the gate finds in the document without it.
 pub(super) fn remove_feature(
     checked: &Checked,
-    id: &FeatureId,
+    id: &ItemId,
 ) -> Result<(Taken, Candidate), Problems> {
     let document = checked.document();
-    if let Item::Material(at, material) = item_of(document, id)? {
-        let (index, candidate) = material_edit::remove(document, at, material)?;
-        let taken = Taken {
-            item: RemovedItem::Material(Box::new(material.clone())),
-            index,
-            rewired: Vec::new(),
-            material_moved: None,
-        };
-        return Ok((taken, candidate));
-    }
+    let feature = match item_of(document, id)? {
+        Item::Feature(_, feature) => feature,
+        Item::Material(at, material) => {
+            let (index, candidate) = material_edit::remove(document, at, material)?;
+            let taken = Taken {
+                item: RemovedItem::Material(Box::new(material.clone())),
+                index,
+                rewired: Vec::new(),
+                material_moved: None,
+            };
+            return Ok((taken, candidate));
+        }
+    };
     // Every feature that can't do without it, all at once (a pattern copying it and a
     // fillet naming its edges alike: docs/design/m6.0-patterns.md, section 6).
-    let removed = chain::remove_all(checked, id, PROBLEMS_LISTED).map_err(|refused| {
+    let removed = chain::remove_all(checked, &feature.id, PROBLEMS_LISTED).map_err(|refused| {
         let unlisted = refused.total.saturating_sub(refused.errors.len());
         Problems::with_unlisted(refused.errors, u64::try_from(unlisted).unwrap_or(u64::MAX))
     })?;
@@ -2070,7 +2066,7 @@ mod tests {
     /// `field` of the sketch set to `value`: the values before and after, and the feature's
     /// constraints as the candidate's text writes them.
     fn set(document: &Document, field: &str, value: &str) -> (Plain, Plain, Option<String>) {
-        let id = FeatureId::new("k7f2qx3m").unwrap();
+        let id = ItemId::from(FeatureId::new("k7f2qx3m").unwrap());
         let value = json::read(value.as_bytes()).unwrap();
         let (values, candidate) = set_field(document, Some(&id), field, value).unwrap();
         let text = candidate.map(|c| String::from_utf8(c.parts().0.to_vec()).unwrap());
@@ -2125,7 +2121,7 @@ mod tests {
                 r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "features": [{sketch}, {feature}]}}"#
             );
             let document = document::read(text.as_bytes()).unwrap();
-            let id = FeatureId::new("f0000001").unwrap();
+            let id = ItemId::from(FeatureId::new("f0000001").unwrap());
             let value = json::read(b"false").unwrap();
             let (values, candidate) =
                 set_field(&document, Some(&id), "extent.reversed", value).unwrap();
@@ -2140,7 +2136,7 @@ mod tests {
 
     #[test]
     fn set_field_refuses_reversed_on_a_member_that_isnt_an_angle_and_a_wrong_kind() {
-        let id = FeatureId::new("k7f2qx3m").unwrap();
+        let id = ItemId::from(FeatureId::new("k7f2qx3m").unwrap());
         let refused = |document: &Document, field: &str, value: &str| {
             let value = json::read(value.as_bytes()).unwrap();
             match set_field(document, Some(&id), field, value) {

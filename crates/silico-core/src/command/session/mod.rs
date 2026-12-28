@@ -117,7 +117,7 @@ use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand, SessionCo
 use crate::cache::{Cache, Cleared};
 use crate::disk::{DISK_CHECK_INTERVAL, Disk, DiskWatch};
 use crate::document::json::Node;
-use crate::document::{Document, FeatureId};
+use crate::document::{Document, FeatureId, ItemId};
 use crate::file::{Workspace, shown_path};
 use crate::kernel::{Clients, Kernel};
 use crate::recompute::{self, SketchSolvers};
@@ -148,7 +148,7 @@ pub use transaction::{NOT_RELOADED, TOO_LONG};
 pub(crate) use types::SESSION_ID_PATTERN;
 pub use types::{
     Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed,
-    Committed, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet,
+    Committed, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldOf, FieldSet,
     FoundOutside, FrameEnd, ModelChoice, ModelRead, Moved, NewMembers, Opened, OutlineAnswer,
     ParameterPlaced, ParameterRenamed, ParameterSet, Progress, Published, Read, ReadClient,
     Rebuild, RebuildState, Reformatted, Removed, RemovedItem, Replaced, Response, Revision,
@@ -1644,10 +1644,10 @@ impl<P: Clients + 'static> Sessions<P> {
         )
     }
 
-    /// Sets `field` of `session`'s feature or material `feature` to `value` (the design's
-    /// `set_field`), or, for none, the part's `material`, as an edit made against `revision`:
-    /// the field named by its path (decision 15: a sketch's members by ID only, any other
-    /// array's items by place), the value read as the document reader reads that field,
+    /// Sets `field` of `item`, a feature or a material of `session`'s document, to `value` (the
+    /// design's `set_field`), or, for none, the part's `material`, as an edit made against
+    /// `revision`: the field named by its path (decision 15: a sketch's members by ID only, any
+    /// other array's items by place), the value read as the document reader reads that field,
     /// replacing it whole; a note set to `null` removed.
     /// A feature's `id`, `type`, `v`, and `fingerprint`, and a material's `id`, can't be set.
     /// Each body whose material the edit changed without naming one is in the answer's
@@ -1659,12 +1659,12 @@ impl<P: Clients + 'static> Sessions<P> {
         &self,
         session: &SessionId,
         revision: Revision,
-        feature: impl Into<Option<FeatureId>>,
+        item: impl Into<Option<ItemId>>,
         field: String,
         value: Node,
     ) -> Running<FieldSet> {
         let registry = Arc::downgrade(&self.registry);
-        let feature = feature.into();
+        let item: Option<ItemId> = item.into();
         self.queued(
             session,
             SessionCommand::SetField,
@@ -1675,22 +1675,23 @@ impl<P: Clients + 'static> Sessions<P> {
                     revision,
                     |base| {
                         let document = base.checked()?.document();
-                        edit::set_field(document, feature.as_ref(), &field, value)
+                        edit::set_field(document, item.as_ref(), &field, value)
                     },
                     model,
                     &|resolved| reclaim(&registry, id, resolved),
                 )?;
                 let edit::FieldValues {
+                    of,
                     before,
                     after,
                     path,
                     materials,
                 } = edited.made;
                 let after = as_committed(edited.saved.as_deref(), after, |saved| {
-                    edit::value_of(saved, feature.as_ref(), &path)
+                    edit::value_of(saved, &of, &path)
                 })?;
                 Ok(FieldSet {
-                    feature,
+                    of,
                     field,
                     before,
                     after,
@@ -1702,29 +1703,29 @@ impl<P: Clients + 'static> Sessions<P> {
         )
     }
 
-    /// Removes `session`'s feature or material `feature` (the design's `remove_feature`, as
-    /// M5.0's A9 amends it), as an edit made against `revision`, giving it back as the document
-    /// held it (a feature's fingerprint too), with its place, a feature's in the timeline, a
-    /// material's among the materials in ID order. To put a feature back, give
-    /// `add_feature` the feature without its fingerprint, `before` the feature that followed
-    /// it (inside a transaction, the fingerprint `begin`'s document stored is kept); then, with
+    /// Removes `item`, a feature or a material of `session`'s document (the design's
+    /// `remove_feature`, as M5.0's A9 amends it), as an edit made against `revision`, giving it
+    /// back as the document held it (a feature's fingerprint too), with its place, a feature's in
+    /// the timeline, a material's among the materials in ID order. To put a feature back, give
+    /// `add_feature` the feature without its fingerprint, `before` the feature that followed it
+    /// (inside a transaction, the fingerprint `begin`'s document stored is kept); then, with
     /// `set_field`, take the `material` off the feature it moved to, and set `base` back on each
     /// rewired entry whose `to` is none; or `rollback`, of a removal inside a transaction. The
     /// feature that consumed it takes its base, listed in `rewired`, and, where the body then
     /// starts there, its `material`, said in `material_moved` (`document::chain::remove`). A
     /// material is refused while the part or a feature names it, naming each. A feature is
-    /// refused, naming both features, where nothing
-    /// can stand in: a chain's root under a feature that needs a base, a feature whose
-    /// sketch it is, or one that stores names of its elements; and where a feature's base
-    /// would no longer be built from a maker of the names it stores (open item 2b);
-    /// otherwise as [`add_feature`](Self::add_feature).
+    /// refused, naming both features, where nothing can stand in: a chain's root under a feature
+    /// that needs a base, a feature whose sketch it is, or one that stores names of its elements;
+    /// and where a feature's base would no longer be built from a maker of the names it stores
+    /// (open item 2b); otherwise as [`add_feature`](Self::add_feature).
     pub fn remove_feature(
         &self,
         session: &SessionId,
         revision: Revision,
-        feature: FeatureId,
+        item: impl Into<ItemId>,
     ) -> Running<Removed> {
         let registry = Arc::downgrade(&self.registry);
+        let item: ItemId = item.into();
         self.queued(
             session,
             SessionCommand::RemoveFeature,
@@ -1734,7 +1735,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     stop,
                     revision,
                     |base| {
-                        let (removed, candidate) = edit::remove_feature(base.checked()?, &feature)?;
+                        let (removed, candidate) = edit::remove_feature(base.checked()?, &item)?;
                         Ok((removed, Some(candidate)))
                     },
                     model,

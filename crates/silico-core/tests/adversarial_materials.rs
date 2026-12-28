@@ -17,8 +17,8 @@ use silico_core::document::chain::{self, MaterialMoved};
 use silico_core::document::json::{self, MAX_DOCUMENT_LEN, Plain};
 use silico_core::document::undo::{After, Prepared, UNDO_BYTES, UndoStack};
 use silico_core::document::{
-    Checked, Density, Document, Expansion, Material, MaterialChange, MaterialId, Proportion,
-    Stress, diff_materials, read, validate, write,
+    Checked, Density, Document, Expansion, ItemId, Material, MaterialChange, MaterialId,
+    Proportion, Stress, diff_materials, read, validate, write,
 };
 use silico_core::fake::FakeKernel;
 use silico_core::{Error, ErrorCode};
@@ -236,6 +236,37 @@ fn a_long_chain_with_a_material_on_every_feature_is_refused_at_each_promptly() {
     });
     assert_eq!(invalid.total(), 2 * n);
     assert!(invalid.errors()[0].message().contains("a0000000"));
+}
+
+#[test]
+fn misplaced_materials_among_many_are_refused_promptly() {
+    // A box holding the last of 200,000 materials, and 40,000 cuts of it, each with a material
+    // of its own: looked for in the list from each, the box's would cost 8 billion comparisons.
+    let (m, n) = (200_000, 40_000);
+    let materials: Vec<String> = (0..m)
+        .map(|i| format!(r#"{{"id": "m{i:07}", "name": "M"}}"#))
+        .collect();
+    let mut features = vec![format!(
+        r#"{{"id": "a0000000", "type": "box", "v": 1, "name": "N", "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "material": "m{:07}"}}"#,
+        m - 1
+    )];
+    features.extend((0..n).map(|i| {
+        format!(
+            r#"{{"id": "f{i:07}", "type": "cut", "v": 1, "name": "N", "base": "a0000000", "tool": "zzzzzzzz", "material": "m0000000"}}"#
+        )
+    }));
+    let text = format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{}], "features": [{}]}}"#,
+        materials.join(", "),
+        features.join(", ")
+    );
+    let document = read(text.as_bytes()).unwrap();
+    let invalid = within(Duration::from_secs(10), move || {
+        validate(&document).unwrap_err()
+    });
+    // The count of materials; then of the cuts, a tool nothing has (n), a base another cut has
+    // used (n - 1), and a material misplaced (n).
+    assert_eq!(invalid.total(), 3 * n);
 }
 
 #[test]
@@ -711,7 +742,7 @@ impl Fixture {
         let set = self.sessions.set_field(
             &self.id,
             before.1,
-            item.map(id),
+            item.map(|item| ItemId::from(id(item))),
             field.to_owned(),
             json::read(to.as_bytes()).unwrap(),
         );
@@ -786,7 +817,7 @@ fn a_path_that_names_no_field_of_a_material_or_the_part_is_refused_in_a_short_me
     let set = f.sessions.set_field(
         &f.id,
         f.text().1,
-        id("s355j216"),
+        MaterialId::new("s355j216").unwrap(),
         "density".to_owned(),
         json::read(b"1").unwrap(),
     );
@@ -842,7 +873,8 @@ fn a_material_with_a_hostile_name_is_shown_on_one_line_in_every_refusal_that_nam
     let f = Fixture::begun(&ball(""));
     // In use, so not removed.
     let (before, revision) = f.text();
-    let problems = answer(f.sessions.remove_feature(&f.id, revision, id("s355j216")))
+    let steel = MaterialId::new("s355j216").unwrap();
+    let problems = answer(f.sessions.remove_feature(&f.id, revision, steel))
         .result
         .unwrap_err();
     readable(problems.errors()[0].message());

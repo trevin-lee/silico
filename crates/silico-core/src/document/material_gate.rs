@@ -32,15 +32,23 @@ impl Known<'_> {
         self.by_id.contains_key(id.as_str())
     }
 
+    /// The material `id` as a message names it ([`Material::named`]), or its ID alone where no
+    /// material has it: found by the index, as the gate asks it of every misplaced `material`.
+    pub(super) fn named(&self, id: &MaterialId) -> String {
+        self.by_id
+            .get(id.as_str())
+            .map_or_else(|| id.to_string(), |(_, material)| material.named())
+    }
+
     /// The refusal of `material`, `id`, where no material [`holds`](Self::holds) it:
     /// `reference_broken`, its candidates the first of their IDs, in ID order, which the
     /// suggestion names.
     pub(super) fn broken(&self, id: &MaterialId) -> Error {
         let first: Vec<String> = self
             .by_id
-            .iter()
+            .values()
             .take(CANDIDATES)
-            .map(|(id, (_, material))| format!("{id} {}", shown(&material.name)))
+            .map(|(_, material)| material.named())
             .collect();
         let suggestion = match (first.as_slice(), self.by_id.len()) {
             // SEAM (QM.4): `add_material` adds one, and this names it.

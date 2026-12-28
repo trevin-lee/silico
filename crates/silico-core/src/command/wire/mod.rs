@@ -55,8 +55,8 @@ use super::{
 use crate::document::json::{Member, Node, Plain, Value};
 use crate::document::write::{self, Out, text};
 use crate::document::{
-    Angle, Coordinate, ElementId, ElementKind, ElementName, Feature, FeatureId, Length, Material,
-    Measure, NumberError, PROBLEMS_LISTED, Parameter, Position, Sketch,
+    Angle, Coordinate, ElementId, ElementKind, ElementName, Feature, FeatureId, ItemId, Length,
+    Material, Measure, NumberError, PROBLEMS_LISTED, Parameter, Position, Sketch,
 };
 use crate::warnings::Warnings;
 use crate::{Error, ErrorCode, Rank, Said, Warning, WarningCode};
@@ -422,6 +422,13 @@ impl ToWire for SessionId {
 }
 
 impl ToWire for FeatureId {
+    /// Its 8 characters.
+    fn to_wire(&self) -> Json<'_> {
+        Json::str(self.as_str())
+    }
+}
+
+impl ToWire for ItemId {
     /// Its 8 characters.
     fn to_wire(&self) -> Json<'_> {
         Json::str(self.as_str())
@@ -1324,22 +1331,24 @@ impl<'a> RequestFields<'a> {
     }
 
     /// The ID of a feature or a material, which a document spells alike and never gives both.
-    pub fn feature_or_material(&mut self, key: &str) -> Option<FeatureId> {
+    pub fn feature_or_material(&mut self, key: &str) -> Option<ItemId> {
         let node = self.take(key)?;
         self.feature_of(key, node, "a feature's or a material's ID")
+            .map(ItemId::from)
     }
 
     /// As [`feature_or_material`](RequestFields::feature_or_material), or `null`.
-    pub fn nullable_feature_or_material(&mut self, key: &str) -> Option<Option<FeatureId>> {
+    pub fn nullable_feature_or_material(&mut self, key: &str) -> Option<Option<ItemId>> {
         match self.take_nullable(key)? {
             None => Some(None),
             Some(node) => self
                 .feature_of(key, node, "a feature's or a material's ID, or null")
-                .map(Some),
+                .map(|id| Some(id.into())),
         }
     }
 
-    /// `node`, `key`'s value, as a feature's ID: `what` it must be, refused.
+    /// `node`, `key`'s value, as a feature's ID, spelled as a material's is: `what` it must be,
+    /// refused.
     fn feature_of(&mut self, key: &str, node: &Node, what: &str) -> Option<FeatureId> {
         let id = match &node.value {
             Value::String(text) => FeatureId::new(text),

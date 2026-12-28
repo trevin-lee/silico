@@ -932,7 +932,7 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
         // the materials, said too of one misplaced, since the ID goes where the material does.
         if let Some(material) = &feature.material {
             if let Some((message, suggestion)) =
-                misplaced_material(index, document, &roots, &holder, &label)
+                misplaced_material(index, features, &materials, &roots, &holder, &label)
             {
                 problems.add(|| refuse("material", message, suggestion));
             }
@@ -1201,15 +1201,16 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
 
 /// Why the feature at `index` can't have a `material`, and what to do instead, if it can't:
 /// it makes no solid, or it has a `base`, so its body starts at another feature, its chain's
-/// root (`roots`, each feature's), which is named where the chain reaches one.
+/// root (`roots`, each feature's), which is named where the chain reaches one, with the
+/// material it holds.
 fn misplaced_material(
     index: usize,
-    document: &Document,
+    features: &[Feature],
+    materials: &super::material_gate::Known<'_>,
     roots: &[usize],
     holder: &dyn Fn(&FeatureId) -> Option<usize>,
     label: &dyn Fn(usize) -> String,
 ) -> Option<(String, String)> {
-    let features = &document.features;
     let operation = &features.get(index)?.operation;
     let this = label(index);
     let out = format!("take {this}'s material out (set_field, null)");
@@ -1252,7 +1253,7 @@ fn misplaced_material(
     let there = features
         .get(start)
         .and_then(|start| start.material.as_ref())
-        .map_or_else(|| "none".to_owned(), |id| document.material_named(id));
+        .map_or_else(|| "none".to_owned(), |id| materials.named(id));
     Some((
         message,
         format!(
