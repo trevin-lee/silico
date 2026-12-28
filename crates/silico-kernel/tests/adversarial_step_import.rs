@@ -2117,7 +2117,8 @@ fn a_cube_that_a_shape_holds_by_another_item_is_never_lost_in_silence() {
             let read = read.unwrap_or_else(|error| panic!("{what}: {error}"));
             let there = [[5.0; 3], [105.0, 5.0, 5.0]];
             let there = if has_its_own { &there[..] } else { &there[..1] };
-            stand_at(&read, there, if is_the_cube { &[one] } else { &[] });
+            let left = if is_the_cube { &[one][..] } else { &[] };
+            stand_at(&read, there, left);
             // The use, the relationship that places it, and its transformation.
             let uses = StepUses {
                 placed: if has_its_own { 3 } else { 0 },
