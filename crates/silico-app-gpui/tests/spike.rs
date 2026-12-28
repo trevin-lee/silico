@@ -106,7 +106,7 @@ fn run() {
     let marked = never_waits::marked();
     // A window of a laptop's size, not the test platform's 1920 × 1080, so lavapipe draws a
     // fraction of the pixels.
-    vcx.simulate_resize(size(px(800.0), px(600.0)));
+    vcx.simulate_resize(size(px(1344.0), px(634.0)));
     // A screen reader connected, so each frame builds the accessibility tree.
     vcx.simulate_accessibility_activation();
 

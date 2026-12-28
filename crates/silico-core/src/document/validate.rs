@@ -27,7 +27,11 @@
 //!
 //! Before the features, the parameters (docs/design/m7.0-parameters.md, section 4.2;
 //! `parameter_gate`): their names, their count, their expressions, and their values,
-//! evaluated, which a document the gate passes carries ([`Checked::parameters`]).
+//! evaluated, which a document the gate passes carries ([`Checked::parameters`]). Then the
+//! materials (docs/design/quantities-and-materials.md, section 5; `material_gate`): their
+//! count, their IDs, unlike the features' too, and their values; and the part's `material`,
+//! which one of them has. A feature's own `material` is set only where a body starts, on a
+//! feature that makes a solid and has no `base`.
 
 use silico_protocol::{
     ChamferSize, MAX_LENGTH, MAX_LOFT_SECTIONS, check_fillet_radius, check_offset, format_number,
@@ -93,9 +97,10 @@ impl Invalid {
     }
 }
 
-/// Whether the document's parameters and features fit together and the kernel can make
-/// each, or every problem with them: the parameters' first, in list order (each one's name,
-/// then its value: `parameter_gate`), then the features', in timeline order. Within a
+/// Whether the document's parameters, materials, and features fit together and the kernel
+/// can make each feature, or every problem with them: the parameters' first, in list order
+/// (each one's name, then its value: `parameter_gate`), then the materials', in list order,
+/// and the part's (`material_gate`), then the features', in timeline order. Within a
 /// feature, problems come in the order of its fields: its ID, its values, its references.
 pub fn validate(document: &Document) -> Result<(), Invalid> {
     gate(document).map(|_| ())
@@ -120,6 +125,11 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
     // expressions read them.
     let mut problems = Problems::default();
     let evaluated = super::parameter_gate::check(&document.parameters, &mut problems);
+    let materials = super::material_gate::check(
+        &document.materials,
+        document.material.as_ref(),
+        &mut problems,
+    );
     // Then each feature's expressions, each value put in its field, so every check after
     // reads the values the expressions give (docs/design/m7.0-parameters.md, section 5.1).
     let scope = field::scope(&document.parameters, evaluated.as_slice());
@@ -233,6 +243,14 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
                         feature.id,
                         described(first[index])
                     ),
+                    "give this feature an ID of its own".to_owned(),
+                )
+            });
+        } else if let Some(material) = materials.holder(feature.id.as_str()) {
+            problems.add(|| {
+                refuse(
+                    "id",
+                    format!("id {} is already the ID of {material}", feature.id),
                     "give this feature an ID of its own".to_owned(),
                 )
             });
@@ -909,6 +927,20 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             }
         }
 
+        // Its `material`: only where a body starts, on a feature that makes a solid and has no
+        // `base` (docs/design/quantities-and-materials.md, section 3.3); and the ID of one of
+        // the materials, said too of one misplaced, since the ID goes where the material does.
+        if let Some(material) = &feature.material {
+            if let Some((message, suggestion)) =
+                misplaced_material(index, features, &roots, &holder, &label)
+            {
+                problems.add(|| refuse("material", message, suggestion));
+            }
+            if !materials.holds(material) {
+                problems.add(|| materials.broken(material).with_feature(label(index)));
+            }
+        }
+
         // A feature that depends on a suppressed one is suppressed with it (the M5.0
         // design's `suppress_feature`): its sketch, a maker of a name it stores, or an input
         // it needs with nothing unsuppressed up its chain; or one of those has to be.
@@ -1167,6 +1199,55 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
     problems.into_result().map(|()| (evaluated, settled))
 }
 
+/// Why the feature at `index` can't have a `material`, and what to do instead, if it can't:
+/// it makes no solid, or it has a `base`, so its body starts at another feature, its chain's
+/// root (`roots`, each feature's), which is named where the chain reaches one.
+fn misplaced_material(
+    index: usize,
+    features: &[Feature],
+    roots: &[usize],
+    holder: &dyn Fn(&FeatureId) -> Option<usize>,
+    label: &dyn Fn(usize) -> String,
+) -> Option<(String, String)> {
+    let operation = &features.get(index)?.operation;
+    let this = label(index);
+    let out = format!("take {this}'s material out (set_field, null), and set it on");
+    if !operation.makes_solid() {
+        return Some((
+            format!(
+                "{this} is {}, which has no body to give a material",
+                crate::error::article(operation.type_name())
+            ),
+            format!("{out} the feature a body starts at"),
+        ));
+    }
+    let base = operation.base()?;
+    // The chain's root, if a body does start there: a chain cut short, by a `base` that isn't
+    // an earlier solid's, ends at a feature that has one, or that makes none.
+    let start = roots.get(index).copied().filter(|&root| {
+        features
+            .get(root)
+            .is_some_and(|root| root.operation.makes_solid() && root.operation.base().is_none())
+    });
+    let Some(start) = start else {
+        return Some((
+            format!("{this} builds on {base}, and a body's material is set where the body starts"),
+            format!("{out} the feature its body starts at"),
+        ));
+    };
+    let message = if holder(base) == Some(start) {
+        format!(
+            "{this} builds on {base}, where its body starts, and a body's material is set there"
+        )
+    } else {
+        format!(
+            "{this} builds on {base}, in a body that starts at {}, whose material is the body's",
+            label(start)
+        )
+    };
+    Some((message, format!("{out} {}", label(start))))
+}
+
 /// Where `text` names a sketch's edge whole (`s.sketch.Edge.<id>`, which the parser
 /// refuses: its elements are in no solid), and the fillet's or chamfer's base sweeps that
 /// sketch, what to write instead. Where the sweep starts at the sketch's plane (one side,
@@ -1413,8 +1494,8 @@ impl Checked {
 
     /// `document`, if it passes the gate; if not, the document back with every problem with
     /// it, for a client that keeps a document the gate refuses (a session holds one, so it
-    /// can be mended).
-    pub fn try_new(document: Document) -> Result<Self, (Document, Invalid)> {
+    /// can be mended). It comes back boxed: the refusal is a pointer and its problems.
+    pub fn try_new(document: Document) -> Result<Self, (Box<Document>, Invalid)> {
         match gate(&document) {
             Ok((parameters, settled)) => {
                 let mut document = document;
@@ -1437,7 +1518,7 @@ impl Checked {
                     parameters,
                 })
             }
-            Err(invalid) => Err((document, invalid)),
+            Err(invalid) => Err((Box::new(document), invalid)),
         }
     }
 

@@ -426,7 +426,7 @@ Neither load has a `moment`, so each pull is its load. B and C take one road thr
 - **It has 26 bytes left. If it grows,** cut in this order: `loads`, which `set_field` can set after; then the drilling, to a tool of its own, which would want more than what's left. The entries, the row's keys, `end`, and `revision` stay. An assembly's `instance` is some 130 bytes more, so the first cut is made then.
 - **`render`, `meshes`, and `add_feature`** are held at their own bytes by the ruling, so each asks for its by name.
 - **In the server's `instructions`:** "Join plates with screws by add_bolted_joint, which can drill them; bolted_joint says whether the screws fit and what they hold. A thicker plate can leave a screw too short: read it again." (187 characters.)
-- **Not before** M7.5's tools and the first trim have merged: today's list has 130 bytes left.
+- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,186 bytes of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
 
 ## 7. The two costs the study flagged
 

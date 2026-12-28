@@ -3,8 +3,8 @@
 //! the egui app's `theme` turns into egui's colours and the GPUI app's into GPUI's, and which
 //! `silico-render`'s frames take as they are ([`rgb_of`] for those it takes without alpha).
 //! Rerun's greys, the surfaces, text, selection, and state colours the GPUI app draws so far,
-//! the axes, the sketch states' colours, and the viewport's. The egui app's other tokens move
-//! here as the panes that use them are ported.
+//! the axes, the sketch states' colours, the viewport's, and how long its view transitions
+//! take. The egui app's other tokens move here as the panes that use them are ported.
 //!
 //! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
 //! `data/color_table.ron`, and `src/design_tokens.rs`), but for the few the prototype proposes
@@ -107,6 +107,10 @@ pub const TEXT_SUBDUED: Rgba8 = GRAY_550;
 pub const TEXT_DISABLED: Rgba8 = GRAY_400;
 /// A browser row's name (`list_item_default_text`, Gray.700).
 pub const TEXT_ROW: Rgba8 = GRAY_700;
+/// Body text (`text_default`, Gray.750).
+pub const TEXT_DEFAULT: Rgba8 = GRAY_750;
+/// Titles, and values that matter (`text_strong`, Gray.1000).
+pub const TEXT_STRONG: Rgba8 = GRAY_1000;
 
 // ---- Selection ----
 
@@ -154,6 +158,26 @@ pub fn sketch_state_colour(state: SketchState) -> Rgba8 {
     }
 }
 
+// ---- The window's parts, in points ----
+
+/// The application bar's height: `re_ui`'s 28, and 2 for macOS's traffic lights.
+pub const TOP_BAR_HEIGHT: f32 = 30.0;
+/// A pane's title row, and a tab bar's (`title_bar_height`).
+pub const TITLE_BAR_HEIGHT: f32 = 24.0;
+/// The timeline's height.
+pub const TIMELINE_HEIGHT: f32 = 40.0;
+/// The status bar's height.
+pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+/// Section headers, uppercase, and small text.
+pub const HEADER_SIZE: f32 = 11.0;
+/// A banner's place over the canvas, from its left and top (`.canvas-banner`), and the least
+/// width it keeps (a proposal: the prototype's canvas is never narrow).
+pub const BANNER_MARGIN: f32 = 10.0;
+pub const BANNER_MIN_WIDTH: f32 = 320.0;
+/// The canvas's least width: room for a banner at its least, [`BANNER_MARGIN`] at each side
+/// (340). The side panes give width back before the canvas goes below it.
+pub const CANVAS_MIN_WIDTH: f32 = BANNER_MIN_WIDTH + 2.0 * BANNER_MARGIN;
+
 // ---- The viewport: plain values the apps pass to the renderer's frames ----
 
 /// The canvas: a vertical gradient, soft charcoal along its top to a lighter grey along its
@@ -191,6 +215,13 @@ pub const VIEWPORT_SELECTION_EDGE: Rgba8 = rgba8(0x5b95ff);
 /// A selected edge's width, in points: its stroke, [`VIEWPORT_EDGE_WIDTH`], and its outline
 /// either side (the egui app's `renderer::look`).
 pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
+
+/// How long a view transition takes, in seconds (DESIGN.md's *egui mapping*: "a 200 ms view
+/// transition"; the prototype's `animateTo` takes 220 ms by default, DESIGN.md the 200):
+/// Home, Fit, a named view, a ViewCube click, and Look At ease to their view over it
+/// (`crate::transition`). The app's own, not egui's `animation_time`, which only says
+/// whether the view moves at all (0: it jumps).
+pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
 #[cfg(test)]
 mod tests {

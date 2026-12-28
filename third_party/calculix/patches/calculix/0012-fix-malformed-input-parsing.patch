@@ -1,0 +1,356 @@
+diff --git a/src/allocation.f b/src/allocation.f
+index 90aa801..a4caaa4 100644
+--- a/src/allocation.f
++++ b/src/allocation.f
+@@ -379,6 +379,13 @@
+           ntmatl=ntmatl+1
+           ntmat_=max(ntmatl,ntmat_)
+         enddo
++      elseif(textpart(1)(1:20).eq.'*SPECIFICGASCONSTANT') then
++!
++!       the specific gas constant is stored in shcon(3,1,*)
++!
++        ntmat_=max(1,ntmat_)
++        call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
++     &       ipoinp,inp,ipoinpc)
+       elseif(textpart(1)(1:11).eq.'*CONSTRAINT') then
+         do
+           call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+@@ -874,7 +881,9 @@ c          endif
+      &           inl,ipoinp,inp,ipoinpc)
+             if((istat.lt.0).or.(key.eq.1)) exit
+             ntmatl=ntmatl+1
+-            iline=iline+1
++            call getnewline(inpc,textpart,istat,n,key,iline,ipol,
++     &           inl,ipoinp,inp,ipoinpc)
++            if((istat.lt.0).or.(key.eq.1)) exit
+           enddo
+           ntmat_=max(ntmatl,ntmat_)
+         elseif(ityp.eq.21) then
+@@ -883,7 +892,12 @@ c          endif
+      &           inl,ipoinp,inp,ipoinpc)
+             if((istat.lt.0).or.(key.eq.1)) exit
+             ntmatl=ntmatl+1
+-            iline=iline+2
++            call getnewline(inpc,textpart,istat,n,key,iline,ipol,
++     &           inl,ipoinp,inp,ipoinpc)
++            if((istat.lt.0).or.(key.eq.1)) exit
++            call getnewline(inpc,textpart,istat,n,key,iline,ipol,
++     &           inl,ipoinp,inp,ipoinpc)
++            if((istat.lt.0).or.(key.eq.1)) exit
+           enddo
+           ntmat_=max(ntmatl,ntmat_)
+         endif
+@@ -1535,7 +1549,9 @@ c            nmpc_=nmpc_+3
+             if((istat.lt.0).or.(key.eq.1)) exit
+             ntmatl=ntmatl+1
+             ntmat_=max(ntmatl,ntmat_)
+-            iline=iline+1
++            call getnewline(inpc,textpart,istat,n,key,iline,ipol,
++     &           inl,ipoinp,inp,ipoinpc)
++            if((istat.lt.0).or.(key.eq.1)) exit
+           enddo
+         endif
+       elseif(textpart(1)(1:10).eq.'*HYPERFOAM') then
+@@ -1569,7 +1585,9 @@ c            nmpc_=nmpc_+3
+             if((istat.lt.0).or.(key.eq.1)) exit
+             ntmatl=ntmatl+1
+             ntmat_=max(ntmatl,ntmat_)
+-            iline=iline+1
++            call getnewline(inpc,textpart,istat,n,key,iline,ipol,
++     &           inl,ipoinp,inp,ipoinpc)
++            if((istat.lt.0).or.(key.eq.1)) exit
+           enddo
+         endif
+       elseif(textpart(1)(2:10).eq.'KINEMATIC') then
+diff --git a/src/arpack.c b/src/arpack.c
+index 2fdf6d9..525d60c 100644
+--- a/src/arpack.c
++++ b/src/arpack.c
+@@ -853,8 +853,9 @@ void arpack(double *co, ITG *nk, ITG **konp, ITG **ipkonp, char **lakonp,
+     if(info!=0){
+       printf(" *ERROR in d[n,s]aupd: info=%" ITGFORMAT "\n",info);
+       printf("       # of converged eigenvalues=%" ITGFORMAT "\n\n",iparam[4]);
+-    }         
+-    
++      if(info<0) FORTRAN(stop,());
++    }
++
+     NNEW(select,ITG,ncv);
+     
+     if(nasym==1){
+diff --git a/src/calinput.f b/src/calinput.f
+index afa7faf..cf60668 100644
+--- a/src/calinput.f
++++ b/src/calinput.f
+@@ -265,6 +265,13 @@
+       loop: do
+ !     
+       if(istat.lt.0) then
++        if(ier.ge.1) then
++          write(*,*) '*ERROR in calinput: at least one fatal'
++          write(*,*) '       error message while reading the'
++          write(*,*) '       input deck: CalculiX stops.'
++          write(*,*)
++          call exit(201)
++        endif
+         write(*,*)
+         write(*,*) 'Job finished'
+         write(*,*)
+@@ -1254,7 +1261,7 @@ c
+         do
+           call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &         ipoinp,inp,ipoinpc)
+-          if(key.eq.1) exit
++          if((istat.lt.0).or.(key.eq.1)) exit
+         enddo
+         ier=2
+       endif
+diff --git a/src/calinput_rfn.f b/src/calinput_rfn.f
+index feec1cf..5b0e4b0 100644
+--- a/src/calinput_rfn.f
++++ b/src/calinput_rfn.f
+@@ -98,7 +98,7 @@
+           do
+             call getnewline(inpc,textpart,istatrfn,n,key,iline,ipol,inl,
+      &           ipoinp,inp,ipoinpc)
+-            if(key.eq.1) exit
++            if((istatrfn.lt.0).or.(key.eq.1)) exit
+           enddo
+           ier=2
+         endif
+diff --git a/src/contactprints.f b/src/contactprints.f
+index cf47873..4e657ee 100644
+--- a/src/contactprints.f
++++ b/src/contactprints.f
+@@ -172,7 +172,7 @@ c      jout=max(jout,1)
+       do
+          call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &        ipoinp,inp,ipoinpc)
+-         if(key.eq.1) exit
++         if((istat.lt.0).or.(key.eq.1)) exit
+          do ii=1,n
+             if((textpart(ii)(1:4).ne.'CSTR').and.
+      &         (textpart(ii)(1:4).ne.'CELS').and.
+diff --git a/src/couplings.f b/src/couplings.f
+index 3f2c998..06cf65e 100644
+--- a/src/couplings.f
++++ b/src/couplings.f
+@@ -108,6 +108,7 @@
+       enddo
+ !     
+       name(1:1)=' '
++      irefnode=0
+       do i=2,n
+         if(textpart(i)(1:8).eq.'REFNODE=') then
+            read(textpart(i)(9:18),'(i10)',iostat=istat) irefnode
+@@ -199,6 +200,15 @@
+      &       "*COUPLING%",ier)
+         return
+       endif
++!     
++      if(irefnode.le.0) then
++        write(*,*)
++     &       '*ERROR reading *COUPLING: no valid REF NODE given'
++        write(*,*) '  '
++        call inputerror(inpc,ipoinpc,iline,
++     &       "*COUPLING%",ier)
++        return
++      endif
+ !     
+       if(orientation.eq.'                    ') then
+         iorientation=0
+diff --git a/src/dloads.f b/src/dloads.f
+index 2c74afd..35db0d2 100644
+--- a/src/dloads.f
++++ b/src/dloads.f
+@@ -469,6 +469,13 @@ c     BernhardiEnd
+             call bodyadd(cbody,ibody,xbody,nbody,nbody_,elset,label,
+      &           iamplitude,xmagnitude,p1,p2,bodyf,xbodyold,lc,idefbody)
+           else
++            if(istartset(i).gt.iendset(i)) then
++              elset(ipos:ipos)=' '
++              write(*,*) '*WARNING reading *DLOAD: element set'
++              write(*,*) '         or facial surface ',elset
++              write(*,*) '         is empty'
++              cycle
++            endif
+             l=ialset(istartset(i))
+             if(surface) then
+               write(label(2:2),'(i1)') l-10*(l/10)
+diff --git a/src/elprints.f b/src/elprints.f
+index 9e4fdb8..809d8bc 100644
+--- a/src/elprints.f
++++ b/src/elprints.f
+@@ -195,7 +195,7 @@ c          enddo
+       do
+          call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &        ipoinp,inp,ipoinpc)
+-         if(key.eq.1) exit
++         if((istat.lt.0).or.(key.eq.1)) exit
+          do ii=1,n
+             if(textpart(ii)(1:4).eq.'PEEQ') then
+                if((nmethod.eq.2).or.(nmethod.eq.3)) then
+diff --git a/src/mpcs.f b/src/mpcs.f
+index 0b663e6..7cf1c8a 100644
+--- a/src/mpcs.f
++++ b/src/mpcs.f
+@@ -141,6 +141,13 @@
+                   inode=inode-1
+                   cycle
+                endif
++               if((node.lt.0).or.(node.gt.nk)) then
++                  write(*,*) '*ERROR reading *MPC: node ',node
++                  write(*,*) '       does not exist'
++                  call inputerror(inpc,ipoinpc,iline,
++     &"*MPC%",ier)
++                  return
++               endif
+                if(label(1:8).eq.'STRAIGHT') then
+                   call straightmpc(ipompc,nodempc,coefmpc,
+      &                 labmpc,nmpc,nmpc_,mpcfree,ikmpc,ilmpc,
+diff --git a/src/nodeprints.f b/src/nodeprints.f
+index e51c57d..4b54a92 100644
+--- a/src/nodeprints.f
++++ b/src/nodeprints.f
+@@ -196,7 +196,7 @@
+       do
+          call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &        ipoinp,inp,ipoinpc)
+-         if(key.eq.1) exit
++         if((istat.lt.0).or.(key.eq.1)) exit
+          do ii=1,n
+             if((textpart(ii)(1:4).ne.'U   ').and.
+      &         (textpart(ii)(1:4).ne.'NT  ').and.
+diff --git a/src/pretensionsections.f b/src/pretensionsections.f
+index 0348528..9c4f912 100644
+--- a/src/pretensionsections.f
++++ b/src/pretensionsections.f
+@@ -269,6 +269,13 @@ c     enddo
+      &        '*ERROR reading *PRE-TENSION SECTION: nonexistent surface'
+           write(*,*) '       or surface consists of nodes'
+           call inputerror(inpc,ipoinpc,iline,
++     &         "*PRE-TENSION SECTION%",ier)
++          return
++        endif
++        if(istartset(iset).gt.iendset(iset)) then
++          write(*,*) 
++     &        '*ERROR reading *PRE-TENSION SECTION: surface is empty'
++          call inputerror(inpc,ipoinpc,iline,
+      &         "*PRE-TENSION SECTION%",ier)
+           return
+         endif
+diff --git a/src/readinput.c b/src/readinput.c
+index 269c765..e883770 100644
+--- a/src/readinput.c
++++ b/src/readinput.c
+@@ -484,6 +484,11 @@ void readinput(char *jobnamec,char **inpcp,ITG *nline,ITG *nset,
+       }
+   }while(1);
+ 
++  if(ikey==0){
++      printf(" *ERROR in readinput: file %s\n contains no keyword cards\n",fninp);
++      exit(201);
++  }
++
+   inp[3*ipoinp[2*ikey-1]-2]=*nline;
+   RENEW(inpc,char,(long long)132**nline);
+   
+diff --git a/src/rigidbodys.f b/src/rigidbodys.f
+index 9439585..833886b 100644
+--- a/src/rigidbodys.f
++++ b/src/rigidbodys.f
+@@ -113,7 +113,7 @@
+      &           "*RIGID BODY%",ier)
+             return
+           endif
+-          if(irefnode.gt.nk) then
++          if((irefnode.lt.0).or.(irefnode.gt.nk)) then
+             write(*,*) '*ERROR reading *RIGID BODY: ref node',
+      &           irefnode
+             write(*,*) '       has not been defined'
+@@ -127,7 +127,7 @@
+      &           "*RIGID BODY%",ier)
+             return
+           endif
+-          if(irotnode.gt.nk) then
++          if((irotnode.lt.0).or.(irotnode.gt.nk)) then
+             write(*,*) '*ERROR reading *RIGID BODY: rot node',
+      &           irotnode
+             write(*,*) '       has not been defined'
+diff --git a/src/sectionprints.f b/src/sectionprints.f
+index 25c301d..93bfba1 100644
+--- a/src/sectionprints.f
++++ b/src/sectionprints.f
+@@ -172,7 +172,7 @@ c          enddo
+       do
+          call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &        ipoinp,inp,ipoinpc)
+-         if(key.eq.1) exit
++         if((istat.lt.0).or.(key.eq.1)) exit
+          loop: do ii=1,n
+             if((textpart(ii)(1:4).ne.'DRAG').and.
+      &         (textpart(ii)(1:4).ne.'FLUX').and.
+diff --git a/src/surfaces.f b/src/surfaces.f
+index 361290c..15f51f4 100644
+--- a/src/surfaces.f
++++ b/src/surfaces.f
+@@ -303,6 +303,12 @@
+                 if(l.gt.0) then
+                   kstart=kend
+                   kend=l
++                  if(l.gt.ne) then
++                    write(*,*) '*WARNING reading *SURFACE: element ',
++     &                   l
++                    write(*,*) '         in set ',set(iset),' > ne'
++                    cycle
++                  endif
+                   nalset=nalset+1
+                   if(nalset.gt.nalset_) then
+                     write(*,*) 
+@@ -331,9 +337,10 @@
+                   ialset(nalset)=iside+10*l
+                 else
+                   kstart=kstart
+-                  nalset=nalset-1
++                  if(kend.le.ne) nalset=nalset-1
+                   kincrement=-ialset(j)
+                   do l=kstart+kincrement,kend,kincrement
++                    if(l.gt.ne) exit
+                     nalset=nalset+1
+                     if(nalset.gt.nalset_) then
+                       write(*,*) 
+@@ -374,7 +381,13 @@
+               return
+             endif
+           else
+-            if(l.gt.ne) then
++            if(l.le.0) then
++              write(*,*) '*ERROR reading *SURFACE: element ',
++     &             l,' is not a valid element number'
++              call inputerror(inpc,ipoinpc,iline,
++     &             "*SURFACE%",ier)
++              return
++            elseif(l.gt.ne) then
+               write(*,*) '*WARNING reading *SURFACE: element ',
+      &             l
+               write(*,*) '         in set ',set(iset),' > ne'
+diff --git a/src/usermaterials.f b/src/usermaterials.f
+index 05cfe9f..2883bac 100644
+--- a/src/usermaterials.f
++++ b/src/usermaterials.f
+@@ -122,6 +122,14 @@
+                if(8*j.gt.nconstants+1) then
+                   imax=nconstants-8*j+9
+                endif
++               if(n.gt.imax) then
++                  write(*,*) 
++     &           '*ERROR reading *USER MATERIAL: more entries than'
++                  write(*,*) '  allowed by the CONSTANTS parameter'
++                  call inputerror(inpc,ipoinpc,iline,
++     &                 "*USER MATERIAL%",ier)
++                  return
++               endif
+                do i=1,imax
+                   if(isum+i.le.nconstants) then
+                      read(textpart(i)(1:20),'(f20.0)',iostat=istat) 

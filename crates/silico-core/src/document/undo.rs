@@ -8,11 +8,12 @@
 //!
 //! A state is held as its features' canonical texts, in chunks of [`CHUNK`] features, each
 //! chunk shared with the state before while none of its features changes: a state costs
-//! its list of chunks and the chunks its edit changed. A document with parameters has a
-//! head of its own (its header, which holds them: docs/design/m7.0-parameters.md, section
-//! 5.5), held as a chunk of one text is, shared with the state before while it's the same,
-//! and one more entry in its list; a document without them has the one head every such
-//! document has, which no state holds or counts. A text that isn't a document's
+//! its list of chunks and the chunks its edit changed. A document with parameters, materials,
+//! or a part's material has a head of its own (its header, which holds them:
+//! docs/design/m7.0-parameters.md, section 5.5; docs/design/quantities-and-materials.md,
+//! section 6), held as a chunk of one text is, shared with the state before while it's the
+//! same, and one more entry in its list; a document with none of them has the one head every
+//! such document has, which no state holds or counts. A text that isn't a document's
 //! canonical form (one `replace_text` wrote, say) is held whole, sharing nothing, so an
 //! undo gives it back as it was. The state `begin` saw is the file's bytes, held whole,
 //! and never dropped (it's `rollback`'s). Past the bound, the oldest state after it is
@@ -51,7 +52,7 @@ pub const CHUNK_BYTES: usize = 16;
 /// What a state held whole counts for beyond its text's bytes, as a list of no chunks does.
 pub const WHOLE_BYTES: usize = LIST_BYTES;
 
-/// A document's head, if it has parameters, and its features' canonical texts, as its
+/// A document's head, if it has one of its own, and its features' canonical texts, as its
 /// canonical form places them: an edit's state, made before the stack is touched, and the
 /// edit's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +146,7 @@ enum Text {
     /// Its bytes, as they were: `begin`'s, and any text that isn't a document's canonical
     /// form, shared with whoever else holds them.
     Whole(Arc<Vec<u8>>),
-    /// A document's canonical text: its head, if it has parameters, as a chunk of one text,
+    /// A document's canonical text: its head, if it has one of its own, as a chunk of one text,
     /// and its features in chunks.
     Chunked {
         head: Option<Arc<Chunk>>,

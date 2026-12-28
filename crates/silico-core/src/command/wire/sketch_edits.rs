@@ -920,8 +920,7 @@ pub struct SketchJoinRequestSchema {
     /// The point the two pieces share, by ID: one ends there and the other starts there,
     /// two lines held on one line by a `tangent_at` (`same`) at it, or two arcs about one
     /// centre (a split circle's two, sharing both ends, make its circle again). The piece
-    /// that ends there keeps its ID and takes the other's far end; the other piece, the
-    /// point, and the constraints naming the point are removed.
+    /// that ends there keeps its ID and takes the other's far end.
     pub point: ElementId,
 }
 
@@ -1055,7 +1054,7 @@ pub enum ExtendBySchema {
     NextCurve,
 }
 
-/// `sketch_extend`'s request: extend a line's or an arc's end, its other end staying.
+/// `sketch_extend`'s request: extend a line's or an arc's end.
 #[derive(JsonSchema)]
 #[schemars(rename = "SketchExtendRequest", transform = wire_shape)]
 pub struct SketchExtendRequestSchema {
@@ -1110,11 +1109,13 @@ pub struct SketchJoinResultSchema {
     pub added: Vec<ElementId>,
     /// The members changed in place (the joined curve, the start-side piece's ID, a
     /// circle's where a split circle's two arcs join, and so first, as the one curve
-    /// changed; a constraint on the other piece, now on it), by kind, then by ID.
+    /// changed; a constraint on the other piece, now on it; a piece's own `tangent_on` at
+    /// the point, now the joined curve's edge `tangent`), by kind, then by ID.
     pub modified: Vec<ElementId>,
     /// The members removed (the point, the other piece, the constraints naming the point,
-    /// the joining `tangent_at` among them, and a constraint the join makes repeat another
-    /// or name the joined curve twice), by kind, then by ID.
+    /// the joining `tangent_at` among them but not a piece's own `tangent_on`, and a
+    /// constraint the join makes repeat another or name the joined curve twice), by kind,
+    /// then by ID.
     pub removed: Vec<ElementId>,
     /// The features that store a name made from either piece's ID or its points' IDs, in
     /// timeline order: a name made from the kept piece then finds the whole joined curve;

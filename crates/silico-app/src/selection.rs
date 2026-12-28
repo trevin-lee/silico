@@ -2636,7 +2636,7 @@ pub(crate) mod tests {
         ViewFrame {
             session: silico_core::command::SessionId::parse("s1").unwrap(),
             rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0)),
-            camera: crate::navigate::HOME.camera(crate::navigate::NO_BOX, 100, 100),
+            camera: silico_ui::navigate::HOME.camera(silico_ui::navigate::NO_BOX, 100, 100),
             size_px: [100, 100],
             pixels_per_point: 1.0,
             pointer_px: None,

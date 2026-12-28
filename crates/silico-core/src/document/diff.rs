@@ -18,12 +18,15 @@
 //! The parameters (docs/design/m7.0-parameters.md, section 6.4) are diffed alike, by name, in
 //! a list of their own ([`diff_parameters`]): each added, removed, or moved, and each of its
 //! fields that changed, `kind`, `value`, or `note`, before and after as the document writes
-//! them.
+//! them. The materials (docs/design/quantities-and-materials.md, section 6) are too, by ID,
+//! in a third ([`diff_materials`]), with the part's material last; never one moved, since
+//! their order says nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::json::{self, MAX_DOCUMENT_LEN, Node, Plain, Value};
+use super::material::{Held, MATERIAL_KEYS, Material, MaterialId, in_material_order};
 use super::{Document, Feature, FeatureId, Operation, Parameter, write};
 use crate::Error;
 
@@ -162,6 +165,104 @@ pub fn diff_parameters(from: &Document, to: &Document) -> Vec<ParameterChange> {
         if !to_at.contains_key(key) {
             changes.push(placed(parameter, Some(at), None));
         }
+    }
+    changes
+}
+
+/// One change to a document's materials: a material added or removed, or one of its keys; or
+/// the part's material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterialChange {
+    /// The material changed, by ID; none for a change of the part's (the document's own
+    /// `material`).
+    pub material: Option<MaterialId>,
+    /// Its name: the later document's, or, for a material removed, the earlier one's; none
+    /// for the part's. Shared by each of the material's changes, never copied for each.
+    pub name: Option<Arc<str>>,
+    /// The key that changed, or `material` for the part's; none for a material added or
+    /// removed.
+    pub field: Option<&'static str>,
+    /// The key's value before, as the document writes it, or the material's place before in
+    /// the list as it's written (in ID order, from 0): `null` where it hadn't the key, or
+    /// wasn't there. For the part's, the material's ID, `null` for none.
+    pub before: Plain,
+    /// The key's value after, or the material's place after: `null` likewise.
+    pub after: Plain,
+}
+
+/// Every change to the materials from `from` to `to`: in `to`'s ID order, each one added, or
+/// each of its keys that changed, in the order the document writes them; then each removed,
+/// in `from`'s ID order; then the part's material, if it changed. Each is keyed by its ID,
+/// an ID two share (in a document the gate refuses) pairing the first on one side with the
+/// first on the other, and so on. A list held in another order is the same list, so no
+/// material is ever moved. A value is compared as the document writes it. Empty where
+/// neither document has any.
+pub fn diff_materials(from: &Document, to: &Document) -> Vec<MaterialChange> {
+    let part = (&from.material, &to.material);
+    let (from, to) = (
+        in_material_order(&from.materials),
+        in_material_order(&to.materials),
+    );
+    let _span = tracing::debug_span!("diff_materials", from = from.len(), to = to.len()).entered();
+    let from_keys = counted(from.iter().map(|m| &m.id));
+    let to_keys = counted(to.iter().map(|m| &m.id));
+    let from_by: BTreeMap<&(&MaterialId, usize), &Material> =
+        from_keys.iter().zip(from.iter().copied()).collect();
+    let to_by: BTreeSet<&(&MaterialId, usize)> = to_keys.iter().collect();
+    let place = |at: usize| Plain::Number(at.to_string());
+
+    let mut changes = Vec::new();
+    for (at, (key, &material)) in to_keys.iter().zip(&to).enumerate() {
+        let name: Arc<str> = Arc::from(material.name.as_str());
+        let mut change = |field, before, after| {
+            changes.push(MaterialChange {
+                material: Some(material.id.clone()),
+                name: Some(Arc::clone(&name)),
+                field,
+                before,
+                after,
+            });
+        };
+        let Some(&before) = from_by.get(key) else {
+            change(None, Plain::Null, place(at));
+            continue;
+        };
+        let (was, is) = (before.held(), material.held());
+        let at_key = |held: &[Held], key: &str| {
+            held.iter()
+                .find(|held| held.key() == key)
+                .map_or(Plain::Null, Held::written)
+        };
+        for field in MATERIAL_KEYS {
+            let (a, b) = (at_key(&was, field), at_key(&is, field));
+            if a != b {
+                change(Some(field), a, b);
+            }
+        }
+    }
+    for (at, (key, &material)) in from_keys.iter().zip(&from).enumerate() {
+        if !to_by.contains(key) {
+            changes.push(MaterialChange {
+                material: Some(material.id.clone()),
+                name: Some(Arc::from(material.name.as_str())),
+                field: None,
+                before: place(at),
+                after: Plain::Null,
+            });
+        }
+    }
+    if part.0 != part.1 {
+        let id = |id: &Option<MaterialId>| {
+            id.as_ref()
+                .map_or(Plain::Null, |id| Plain::String(id.to_string()))
+        };
+        changes.push(MaterialChange {
+            material: None,
+            name: None,
+            field: Some("material"),
+            before: id(part.0),
+            after: id(part.1),
+        });
     }
     changes
 }
@@ -372,6 +473,7 @@ fn union(before: &Feature, after: &Feature) -> Option<Feature> {
         version: _,
         name: _,
         suppressed,
+        material,
         note,
         fingerprint,
         // An expression is written in its field's place, and adds no member.
@@ -382,6 +484,9 @@ fn union(before: &Feature, after: &Feature) -> Option<Feature> {
     }
     let mut union = after.clone();
     union.suppressed |= *suppressed;
+    if union.material.is_none() {
+        union.material.clone_from(material);
+    }
     if union.note.is_none() {
         union.note.clone_from(note);
     }

@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 
 use super::fingerprint::{Fingerprint, Measure};
 use super::hole::{DrillPoint, HoleExtent, HoleHead};
+use super::material::{Held, Material, MaterialId, in_material_order};
 use super::model::{
     Axis, Document, ElementName, Extent, ExtentValue, Feature, FeatureId, FeatureVersion,
     FormatVersion, NamingScheme, Operation, Position, SweepOrientation, Units,
@@ -21,7 +22,7 @@ use super::pattern::{
     Copies, LinearDirection, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
 use super::plane::PlaneMethod;
-use super::quantity::{Angle, Length};
+use super::quantity::{Angle, Length, write_decimal};
 use super::sketch::{
     Coordinate, ElementId, ElementKind, Form, Plane, Reference, Sketch, SketchConstraint, id_order,
     in_id_order,
@@ -56,9 +57,9 @@ const FEATURE_DEPTH: usize = 2;
 const EMPTY_TAIL: &str = "[]\n}\n";
 const TAIL: &str = "\n  ]\n}\n";
 
-/// The head of a document of no parameters: the same for every such document, whose header
-/// then holds no value that varies (its format version, units, and naming scheme), so
-/// written once.
+/// The head of a document of no parameters, no materials, and no `material` of the part's
+/// ([`has_bare_head`]): the same for every such document, whose header then holds no value
+/// that varies (its format version, units, and naming scheme), so written once.
 fn bare_head() -> &'static str {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
@@ -67,6 +68,8 @@ fn bare_head() -> &'static str {
             units: Units,
             naming: NamingScheme,
             parameters: Vec::new(),
+            materials: Vec::new(),
+            material: None,
             features: Vec::new(),
         };
         // Unbounded, it can't run out.
@@ -74,8 +77,26 @@ fn bare_head() -> &'static str {
     })
 }
 
+/// Whether `document`'s head is [`bare_head`]'s: every member of the header that varies left
+/// out, as [`header`] leaves it out.
+fn has_bare_head(document: &Document) -> bool {
+    // Taken apart whole, so a member added to the header is a compile error here until a
+    // document holding it keeps a head of its own: an undo gives back only what's kept.
+    let Document {
+        silico: FormatVersion,
+        units: Units,
+        naming: NamingScheme,
+        parameters,
+        materials,
+        material,
+        features: _,
+    } = document;
+    parameters.is_empty() && materials.is_empty() && material.is_none()
+}
+
 /// The canonical form's text before `document`'s features' array: its format version,
-/// units, naming scheme, and parameters (docs/design/m7.0-parameters.md, section 5.5), if
+/// units, naming scheme, parameters (docs/design/m7.0-parameters.md, section 5.5),
+/// materials, and part's material (docs/design/quantities-and-materials.md, section 6), if
 /// it's at most `limit` bytes.
 fn head_of(document: &Document, limit: usize) -> Result<String, TooLong> {
     let mut members = header(document);
@@ -96,7 +117,7 @@ fn head_of(document: &Document, limit: usize) -> Result<String, TooLong> {
 }
 
 /// A document's canonical text in parts, as [`assemble`] puts it back together: its head,
-/// none where it has no parameters ([`bare_head`]'s), and each feature's text as the
+/// none where it's [`bare_head`]'s, and each feature's text as the
 /// canonical form places it (indented, with neither the line break before it nor the comma
 /// after it), so a state of it can be kept a part at a time (`super::undo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +131,7 @@ pub(crate) struct Placed {
 pub(crate) fn placed(document: &Document, limit: usize) -> Result<Placed, TooLong> {
     // The head, each feature with the line break or comma and line break before it, and
     // the array's and the document's close: what `assemble` writes.
-    let head = if document.parameters.is_empty() {
+    let head = if has_bare_head(document) {
         None
     } else {
         Some(head_of(document, limit)?)
@@ -241,6 +262,8 @@ fn header(document: &Document) -> Vec<(&'static str, Out<'_>)> {
         units: Units,
         naming: NamingScheme,
         parameters,
+        materials,
+        material,
         features: _,
     } = document;
     let mut members = vec![
@@ -262,6 +285,22 @@ fn header(document: &Document) -> Vec<(&'static str, Out<'_>)> {
             "parameters",
             Out::Array(parameters.iter().map(parameter).collect()),
         ));
+    }
+    // The same of the materials and the part's (docs/design/quantities-and-materials.md,
+    // section 3.1).
+    if !materials.is_empty() {
+        members.push((
+            "materials",
+            Out::Array(
+                in_material_order(materials)
+                    .into_iter()
+                    .map(self::material)
+                    .collect(),
+            ),
+        ));
+    }
+    if let Some(material) = material {
+        members.push(("material", material_reference(material)));
     }
     members
 }
@@ -294,6 +333,27 @@ pub(crate) fn parameter(parameter: &Parameter) -> Out<'_> {
     Out::Object(members)
 }
 
+/// `material` as the canonical form writes it: one line, its ID, then each key it has, in
+/// the order docs/design/quantities-and-materials.md, section 3.2, gives.
+fn material(material: &Material) -> Out<'_> {
+    let held = material.held().into_iter().map(|held| match held {
+        Held::Number(rule, units) => (
+            rule.key,
+            Out::Raw(write_decimal(i128::from(units), rule.decimals)),
+        ),
+        Held::Text(rule, text) => (rule.key, Out::Str(text)),
+    });
+    Out::Object(
+        std::iter::once(("id", material_reference(&material.id)))
+            .chain(held)
+            .collect(),
+    )
+}
+
+fn material_reference(id: &MaterialId) -> Out<'_> {
+    Out::Str(id.as_str())
+}
+
 /// `feature` as the canonical form writes it, inside a document or alone (the command
 /// API's results write a feature through this too, `command::wire`).
 pub(crate) fn feature(feature: &Feature) -> Out<'_> {
@@ -303,6 +363,7 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
         version: FeatureVersion,
         name,
         suppressed,
+        material,
         note,
         fingerprint,
         expressions,
@@ -319,6 +380,9 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
         members.push(("suppressed", boolean(true)));
     }
     members.extend(fields(operation));
+    if let Some(material) = material {
+        members.push(("material", material_reference(material)));
+    }
     if let Some(note) = note {
         members.push(("note", Out::Str(note)));
     }

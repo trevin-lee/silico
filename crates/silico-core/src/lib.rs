@@ -17,8 +17,11 @@
 //! name's element and whether a store can take it, or why it's gone); the rest of the
 //! command API arrives later.
 
+pub mod bolted;
 pub mod cache;
 pub mod command;
+#[cfg(test)]
+mod determinism;
 pub mod disk;
 pub mod document;
 mod draft;
@@ -52,6 +55,7 @@ mod references;
 pub mod render;
 pub mod selection;
 mod shell;
+pub mod simulation;
 pub mod sketch;
 pub mod sketch_feature;
 pub mod sketch_judge;

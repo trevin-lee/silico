@@ -15,8 +15,8 @@
 //! ([`sketch::freecad_sketch`]), solved there, and has to be fully defined. A sketch with
 //! none is at the coordinates the document stores, as every sketch-feature case's is.
 //!
-//! The parametric bracket's four variants (M7.0, section 10: M7.6's document) join
-//! [`MODELS`] once M7.6 has recorded it.
+//! The parametric bracket's four variants (M7.0, section 10), whose document M7.6 has
+//! recorded, are still to join [`MODELS`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

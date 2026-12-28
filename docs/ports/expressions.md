@@ -401,7 +401,7 @@ FreeCAD is asked the row's text in its own words too (`expressions/translate.rs`
 
 **Generated expressions** (`adversarial_expressions.rs`): 1,800 texts in every gate, over 1,600 of them with a value to compare: nested, of functions, and of operators with no parentheses, every pair of operators around an operand with a minus on it and without, each worked out by Silico and, in FreeCAD's words, by FreeCAD, and one value in both. The harness's reader is its own, of M7.0's grammar, and reads 60,000 random texts as the core does.
 
-The parametric bracket's four variants (M7.0, section 10) aren't among them yet: they're M7.6's document, and join `parametric::MODELS` once it's recorded.
+The parametric bracket's four variants (M7.0, section 10) aren't among them yet: M7.6 has recorded their document, and they're still to join `parametric::MODELS`.
 
 **Section 5's tests that aren't rows,** and what stands for each:
 

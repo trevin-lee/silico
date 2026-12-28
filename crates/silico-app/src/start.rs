@@ -18,13 +18,13 @@ use eframe::egui::{
 };
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use silico_ui::wake::Wake;
 
 use crate::icons::{Icon, IconSize};
 use crate::recent::{Recent, Recents};
 use crate::shortcuts::Command;
 use crate::theme;
 use crate::thumbs::Thumbs;
-use crate::wake::Wake;
 
 /// How the warm start (decision 10) stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +103,8 @@ impl Warm {
 
     /// A frame asked of `ctx` when it changes.
     pub(crate) fn waking(&self, ctx: &egui::Context) {
-        self.wake.set(ctx);
+        let ctx = ctx.clone();
+        self.wake.set(move || ctx.request_repaint());
     }
 }
 

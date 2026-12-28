@@ -282,10 +282,10 @@ fi
 pass
 
 # The macOS-only list: each line a mutant keyed as mutants-new.sh keys it, in a function the
-# macOS lane mutates (app-macos.yml's FUNCTIONS, read from the workflow), naming the Metal
-# test that catches it (a test the Metal suite holds); and the macOS lane's verdict never
-# reads it, so each is still a miss there. An entry for a function the lane doesn't mutate
-# would leave its mutant tested by no lane.
+# macOS lane mutates (app-macos.yml's FUNCTIONS, read from the workflow), naming the test
+# that catches it (one tests/metal.rs or tests/binary.rs holds); and the macOS lane's verdict
+# never reads it, so each is still a miss there. An entry for a function the lane doesn't
+# mutate would leave its mutant tested by no lane.
 functions=$(awk '/^ *FUNCTIONS: >-$/ { getline; sub(/^ +/, ""); print; exit }' "$repo/.github/workflows/app-macos.yml")
 case $functions in *'MetalView::('*) ;; *) fail "couldn't read FUNCTIONS from app-macos.yml: $functions" ;; esac
 in_lane() { printf '%s \n' "$1" | grep -qE "^$functions"; }
@@ -296,10 +296,18 @@ while IFS= read -r line; do
   case $line in '#'* | '') continue ;; esac
   rest=${line#* | }
   named=${rest%% | *}
-  in_lane "$named" || fail "macOS-only list, a function the macOS lane doesn't mutate: $line"
-  [[ $line =~ \ \|\ #[0-9]+\ metal::([a-z_0-9]+)$ ]] || fail "macOS-only list, no test named: $line"
-  grep -q "^const NAME: &str = \"${BASH_REMATCH[1]}\";" "$repo/crates/silico-app-gpui/tests/metal.rs" ||
-    fail "macOS-only list, a test the Metal suite hasn't: ${BASH_REMATCH[1]}"
+  described=${rest#* | }
+  described=${described% | #*}
+  # Its name as cargo-mutants writes it, matched as the lane matches it.
+  case $described in "replace $named "*) mutant=$described ;; *) mutant="$described in $named" ;; esac
+  grep -qE "$functions" <<<"$mutant" || fail "macOS-only list, a function the macOS lane doesn't mutate: $line"
+  [[ $line =~ \ \|\ #[0-9]+\ (metal|binary)::([a-z_0-9]+)$ ]] || fail "macOS-only list, no test named: $line"
+  case ${BASH_REMATCH[1]} in
+    metal) held="^const NAME: &str = \"${BASH_REMATCH[2]}\";" ;;
+    binary) held="^fn ${BASH_REMATCH[2]}\(\)" ;;
+  esac
+  grep -qE "$held" "$repo/crates/silico-app-gpui/tests/${BASH_REMATCH[1]}.rs" ||
+    fail "macOS-only list, a test ${BASH_REMATCH[1]}.rs hasn't: ${BASH_REMATCH[2]}"
 done <"$repo/.github/mutants-macos-only.txt"
 pass
 grep -q 'mutants-new.sh --list .github/mutants-triaged.txt "$out/missed.txt"' "$repo/.github/workflows/app-macos.yml" ||

@@ -74,6 +74,7 @@ fn a_box(id: &str, name: &str) -> Feature {
         version: FeatureVersion,
         name: Name::new(name).unwrap(),
         suppressed: false,
+        material: None,
         note: None,
         fingerprint: None,
         expressions: Default::default(),
@@ -86,6 +87,8 @@ fn one_feature(feature: Feature) -> Document {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features: vec![feature],
     }
 }
@@ -939,6 +942,7 @@ fn any_document() -> impl Strategy<Value = Document> {
             version: FeatureVersion,
             name: Name::new(name).unwrap(),
             suppressed,
+            material: None,
             note,
             fingerprint: None,
             expressions: Default::default(),
@@ -948,6 +952,8 @@ fn any_document() -> impl Strategy<Value = Document> {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features,
     })
 }

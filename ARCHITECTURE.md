@@ -80,11 +80,11 @@ Evidence, in `tests/determinism/`: with OCCT 7.9.3, PR #1600, and the full shim,
 | `silico-sketch` | PlaneGCS binding and sketch worker |
 | `silico-worker` | What every worker process is: the inherited socket, the request loop, and logging, shared by every worker; the floating-point trap checks, by those whose output is a result |
 | `silico-assembly` | OndselSolver binding and assembly worker (planned, not yet a crate) |
-| `silico-render` | `re_renderer` rendering: the render worker binary (headless PNGs on lavapipe, M4.6) and the viewport (M5), and the viewport's camera controls both apps share (`navigate`) |
+| `silico-render` | `re_renderer` rendering: the render worker binary (headless PNGs on lavapipe, M4.6) and the viewport (M5) |
 | `silico-app` | The egui UI client, shipping until the GPUI app reaches parity, then removed (docs/design/gpui-port.md) |
 | `silico-app-gpui` | The GPUI UI client: Zed's GPUI (gpui 0.3.0, gpui-essentials' pin) with gpui-essentials' components; its viewport on a wgpu device of its own, drawing into a native view GPUI shows (docs/design/gpui-port.md) |
 | `silico-surface` | The viewport's view in GPUI's window (an `NSView` hosting a `CAMetalLayer`, shown by GPUI as a native view and drawn into as a wgpu surface; macOS), an FFI crate |
-| `silico-ui` | What the two apps share while the port runs, neither toolkit's: the theme's values as plain sRGB, the words, and the timeline's steps, the rest of the egui app's shared logic moving in as each pane is ported (docs/design/gpui-port.md, section 5) |
+| `silico-ui` | What the two apps share while the port runs, neither toolkit's: the theme's values as plain sRGB, the words, the timeline's steps, the viewport's camera arithmetic (`navigate`, `transition`), the panes' kept widths, documents' paths, what's asked before edits are dropped, and who to ask for a frame, the rest of the egui app's shared logic moving in as each pane is ported (docs/design/gpui-port.md, section 5) |
 | `silico-font` | The app's fonts (Inter Medium, JetBrains Mono Regular) with their OFL-1.1 licences, a crate of its own so `deny.toml` admits that licence for it alone |
 | `silico-mcp` | MCP server client, including the perception tools |
 | `silico-cli` | `check`, `fmt`, `show`, `export`, `serve`, CI commands |

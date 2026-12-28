@@ -1,6 +1,7 @@
 //! The tool list (docs/design/m4.9-mcp.md, *Tools*; M4.1 decision 24): `tools.json`, the
 //! `tools/list` reply written canonically, equal to what the server sends; each tool's
-//! `inputSchema` the core's committed request snapshot, and its `outputSchema` what the
+//! `inputSchema` the core's committed request snapshot less its root's `title` and
+//! `description`, and its `outputSchema` what the
 //! committed envelope and result snapshots build, put together here from the files; and
 //! every example in the core's contract validating against its tool's schemas. Expected
 //! values: the committed snapshots (protected), the note's construction done by hand on
@@ -259,6 +260,57 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
     assert!(!said("version", "transaction"));
 }
 
+#[test]
+fn a_fact_only_a_requests_root_description_held_is_in_its_tools_description() {
+    // Each read from the core's snapshots by hand, 2026-12-24, when the input schemas lost
+    // their roots' descriptions (docs/design/m4.9-mcp.md, *Size*).
+    let sent = sent();
+    for (name, fact) in [
+        (
+            "cancel",
+            "its queued command, a drag's moves, and every read of the published model of that name",
+        ),
+        ("cancel", "answered at once"),
+        (
+            "cancel",
+            "A rebuild and the command waiting on it stop together, whichever is named.",
+        ),
+        (
+            "cancel",
+            "Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
+        ),
+        (
+            "format",
+            "Inside a transaction it writes no file: what it would write becomes the transaction's document, one edit `undo` can undo, which the transaction's `commit` saves.",
+        ),
+        (
+            "cache_clear",
+            "An untitled session (opened with `path: null`) keeps no cache until its first save: its clear is refused, naming `session`.",
+        ),
+        (
+            "drag_begin",
+            "It queues behind the session's commands before it, and drags the sketch as the session holds it when it runs.",
+        ),
+        ("drag_move", "It runs beside the session's queue."),
+        (
+            "drag_end",
+            "It queues behind the session's commands before it.",
+        ),
+        (
+            "meshes",
+            "Every body asked is meshed, never culled to the view.",
+        ),
+        ("undo", "It never touches the file."),
+        ("redo", "It never touches the file."),
+    ] {
+        let description = tool(&sent, name)["description"].as_str().unwrap();
+        assert!(description.contains(fact), "{name}: {fact}");
+    }
+    // `format` runs inside a transaction since M5 (docs/design/m5.0-app.md, A6).
+    let format = tool(&sent, "format")["description"].as_str().unwrap();
+    assert!(!format.contains("Refused inside a transaction"), "{format}");
+}
+
 /// `result`'s schema, as the note says it's inlined: without its `$schema`, `title`, and
 /// `$defs`.
 fn inlined(result: &Value) -> Value {
@@ -269,6 +321,16 @@ fn inlined(result: &Value) -> Value {
     Value::Object(result)
 }
 
+/// `request`'s schema as a tool sends it: without its root's `title` and `description`, which
+/// every snapshot has, and all the rest as it is.
+pub fn as_input(request: &Value) -> Value {
+    let mut input = request.as_object().unwrap().clone();
+    for key in ["title", "description"] {
+        assert!(input.remove(key).is_some_and(|v| v.is_string()), "{key}");
+    }
+    Value::Object(input)
+}
+
 #[test]
 fn each_tools_schemas_are_what_the_committed_snapshots_build() {
     let sent = sent();
@@ -277,7 +339,11 @@ fn each_tools_schemas_are_what_the_committed_snapshots_build() {
     for name in TOOLS {
         let snapshot = snapshot(name);
         let tool = tool(&sent, name);
-        assert_eq!(tool["inputSchema"], snapshot["request"], "{name}");
+        assert_eq!(
+            tool["inputSchema"],
+            as_input(&snapshot["request"]),
+            "{name}"
+        );
         assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         // The root: the dialect, an object, the envelope's two branches.
         let output = &tool["outputSchema"];
@@ -341,7 +407,17 @@ fn a_definition_both_schemas_give_must_be_the_same_in_both() {
         refused.message(),
         "the result's definition Error differs from the envelope's"
     );
-    // And a tool built from one names its command.
+    // And a tool built from one names its command, as one whose request is no object does.
+    let refused = tools::tool(
+        Command::Close,
+        &envelope,
+        &json!({"request": [], "result": with(json!({}))}),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "close's input schema couldn't be built: the request's schema isn't an object"
+    );
     let refused = tools::tool(
         Command::Close,
         &envelope,
@@ -450,8 +526,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // its two results (a tangent chain, and a face unchanged), and its two refusals; and
     // M7.5's 19: parameters' request and its two results (a document taken, and one
     // refused), add_parameter's 3, set_parameter's 4, rename_parameter's 4, and
-    // remove_parameter's 5.
-    assert_eq!(seen, 236);
+    // remove_parameter's 5; and #517's, commit's result where it writes nothing and finds
+    // the file changed.
+    assert_eq!(seen, 237);
 }
 
 #[test]
@@ -525,17 +602,23 @@ fn no_tools_schema_gives_a_format() {
 /// `outputSchema` isn't counted: clients check results against it, and few put it before
 /// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day), and at
 /// 179,870 on 2026-12-24, with M7.5's five tools: `add_parameter` 4,814, `set_parameter`
-/// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480.
+/// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480. Then
+/// each input schema lost its root's `title` and `description`, 9,607 bytes, 813 of them
+/// kept as facts in the tools' own descriptions: 171,076, and 171,170 with #790's 94 on
+/// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29;
+/// 171,320 with #835's 16 on `cancel` and #783's 15 on `sketch_join`; and 171,743 with QM.1's
+/// materials, `add_feature` 335 more, `set_field` 61, `outline` 21, and `set_parameter` 6.
 ///
-/// This is a ratchet. Raising it is an ordinary reviewed edit that names the tool that
-/// grew and by how many bytes; 180,000 is the most M7 may raise it to, and a prose-only
-/// trim of the descriptions after M7.6 will lower it.
-const TOOL_LIST_CEILING: usize = 180_000;
+/// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
+/// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes
+/// 180,000 without the maintainer (Fable's ruling of 2026-12-24).
+const TOOL_LIST_CEILING: usize = 172_000;
 
-#[test]
-fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
+/// Each tool's bytes in an agent's context, with its name: its `name`, `description`, and
+/// `inputSchema` as one compact JSON object.
+fn sizes() -> Vec<(usize, String)> {
     let list = tools::list().unwrap();
-    let mut sizes: Vec<(usize, &str)> = list["tools"]
+    list["tools"]
         .as_array()
         .unwrap()
         .iter()
@@ -545,14 +628,19 @@ fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
                 "description": tool["description"],
                 "inputSchema": tool["inputSchema"],
             });
-            let name = tool["name"].as_str().unwrap();
+            let name = tool["name"].as_str().unwrap().to_owned();
             (serde_json::to_string(&seen).unwrap().len(), name)
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
+    let mut sizes = sizes();
     assert_eq!(sizes.len(), TOOLS.len());
     let total: usize = sizes.iter().map(|(bytes, _)| bytes).sum();
     if total > TOOL_LIST_CEILING {
-        sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let each: Vec<String> = sizes
             .iter()
             .map(|(bytes, name)| format!("{bytes:>8}  {name}"))
@@ -563,5 +651,43 @@ fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
              in all",
             each.join("\n")
         );
+    }
+}
+
+/// The most bytes one tool may put in an agent's context, its `name`, `description`, and
+/// `inputSchema` as one compact JSON object: what a client that defers tools pays to load
+/// one (Fable's ruling of 2026-12-24, item 3).
+const TOOL_CEILING: usize = 4_096;
+
+/// The tools past [`TOOL_CEILING`], each held to its own bytes that day: a ratchet, lowered
+/// as it's trimmed, and raised only by a reviewed edit. `add_feature`'s was raised from 52,016 by
+/// 335, for a feature's `material` (QM.1), within the 52,450 Fable allowed (2026-12-24).
+const LARGER_TOOLS: [(&str, usize); 7] = [
+    ("add_feature", 52_351),
+    ("sketch_add", 14_335),
+    ("meshes", 5_749),
+    ("sketch_extend", 5_281),
+    ("query", 5_118),
+    ("render", 4_707),
+    ("add_parameter", 4_678),
+];
+
+#[test]
+fn each_tool_stays_under_its_own_ceiling_and_its_description_whole_in_claude_code() {
+    let sizes = sizes();
+    for (name, _) in LARGER_TOOLS {
+        assert!(sizes.iter().any(|(_, tool)| tool == name), "no tool {name}");
+    }
+    for (bytes, name) in &sizes {
+        let ceiling = LARGER_TOOLS
+            .iter()
+            .find(|(larger, _)| larger == name)
+            .map_or(TOOL_CEILING, |(_, own)| *own);
+        assert!(*bytes <= ceiling, "{name}: {bytes} bytes, over {ceiling}");
+    }
+    // Claude Code cuts a tool's description, listed up front, at 4,096 characters.
+    for tool in tools::list().unwrap()["tools"].as_array().unwrap() {
+        let characters = tool["description"].as_str().unwrap().encode_utf16().count();
+        assert!(characters <= 4_096, "{}: {characters}", tool["name"]);
     }
 }

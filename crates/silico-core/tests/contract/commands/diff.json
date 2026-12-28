@@ -91,6 +91,69 @@
         ],
         "type": "object"
       },
+      "DiffMaterialChange": {
+        "additionalProperties": false,
+        "description": "One change to a document's materials: a material added or removed, one of its keys, or\nthe part's material.",
+        "properties": {
+          "after": {
+            "$ref": "#/$defs/DiffMaterialValue"
+          },
+          "before": {
+            "$ref": "#/$defs/DiffMaterialValue"
+          },
+          "field": {
+            "description": "The key that changed, or `material` for the part's. Null for a material added or\nremoved.",
+            "enum": [
+              "name",
+              "density",
+              "elastic_modulus",
+              "poisson_ratio",
+              "thermal_expansion",
+              "yield_strength",
+              "tensile_strength",
+              "shear_strength",
+              "source",
+              "library",
+              "note",
+              "material",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MaterialId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The material, by ID. Null for a change of the part's: the document's `material`."
+          },
+          "name": {
+            "description": "Its name: as `to` has it, or, for a material removed, as `from` had it. Null for the\npart's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "after",
+          "before",
+          "field",
+          "material",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DiffMaterialValue": {
+        "description": "With a field, its value on that side, as the document writes it: a number, a string, or null where the material has none; and for the part's, the material's ID, or null for none. With field null, the material's place in that side's list, in ID order, from 0: null where it isn't there."
+      },
       "DiffParameterChange": {
         "additionalProperties": false,
         "description": "One change to a document's parameters: a parameter's place in the list, or one of its\nfields.",
@@ -137,6 +200,11 @@
         "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
         "type": "string"
+      },
+      "MaterialId": {
+        "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -165,6 +233,13 @@
         ],
         "description": "The revision compared from: the request's, or, for null, the session's then; or\n\"disk\", the session's file as the command read it."
       },
+      "materials": {
+        "description": "Each change to the document's materials from `from` to `to`, in `to`'s ID order (one\nadded, or each of its keys that changed, in the order the document writes them), then\neach material removed, in `from`'s, then the part's `material`, if it changed. Never\none moved: their order is their IDs'. Empty if they're the same. A feature's own\n`material` is in `changes`.",
+        "items": {
+          "$ref": "#/$defs/DiffMaterialChange"
+        },
+        "type": "array"
+      },
       "parameters": {
         "description": "Each change to the document's parameters from `from` to `to`, in `to`'s list order (a\nparameter's change of place first, then its fields in the order the document writes\nthem: kind, value, note), then each parameter removed, in `from`'s order, as `changes`\norders the features. Empty if their parameters are the same.",
         "items": {
@@ -191,6 +266,7 @@
     "required": [
       "changes",
       "from",
+      "materials",
       "parameters",
       "to"
     ],
