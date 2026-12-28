@@ -200,7 +200,7 @@ mod tests {
     ]}"#;
 
     /// [`BLOCKS`] open in a session, its first model published, and the directory of its file.
-    fn built() -> (tempfile::TempDir, Arc<Sessions<FakeKernel>>, SessionId) {
+    fn built() -> (tempfile::TempDir, Arc<Sessions<Arc<FakeKernel>>>, SessionId) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blocks.silico");
         std::fs::write(&path, BLOCKS).unwrap();
@@ -269,10 +269,9 @@ mod tests {
     #[test]
     fn a_read_cancelled_is_stopped_and_one_only_let_go_runs_on() {
         let (_dir, sessions, session) = built();
-        let ends: [(fn(ElementRead), bool); 2] = [(ElementRead::cancel, true), (drop, false)];
-        for (end, stopped) in ends {
-            // Its page's work is the test's: begun, it waits till the read has been ended, then
-            // tells whether the core has stopped it.
+        for cancelled in [true, false] {
+            // Its page's work is the test's: begun, it waits till the read has been cancelled or
+            // let go, then tells whether the core has stopped it.
             let (begun, has_begun) = mpsc::channel();
             let (go, wait) = mpsc::channel::<()>();
             let (told, tells) = mpsc::channel();
@@ -290,14 +289,19 @@ mod tests {
                 },
             );
             has_begun.recv().unwrap();
-            end(ElementRead {
+            let read = ElementRead {
                 sought,
                 running,
                 limit: ENTRIES_AT_MOST,
                 pages: 1,
-            });
+            };
+            if cancelled {
+                read.cancel();
+            } else {
+                drop(read);
+            }
             go.send(()).unwrap();
-            assert_eq!(tells.recv(), Ok(stopped));
+            assert_eq!(tells.recv(), Ok(cancelled));
         }
     }
 }
