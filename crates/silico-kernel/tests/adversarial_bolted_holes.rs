@@ -279,6 +279,14 @@ impl Made {
         self.ledge.map_or(lets, |ledge| lets.max(ledge.top))
     }
 
+    /// Whether one of its ports opens into the other.
+    fn has_ports_that_meet(&self) -> bool {
+        match self.ports[..] {
+            [a, b] => (a.level - b.level).abs() < a.radius + b.radius,
+            _ => false,
+        }
+    }
+
     /// Whether the ledge is in the first length of the hole's wall.
     fn is_stopped_at_once(&self) -> bool {
         let levels = self.levels();
@@ -634,9 +642,33 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
     same("how thick", &plate.thickness, &thick)
 }
 
+/// `made`, whose ports meet, read as [`as_tapped`] reads it. How deep that's said to be isn't
+/// known but by columns, so it's only held to be no deeper than they are.
+fn as_no_deeper(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
+    let walls = [
+        wall(0, lid.round(AT, 4.5)),
+        wall(1, part.rounds_down(AT, R)[0]),
+    ];
+    let entries = walls.map(|wall| Entry::Walls(vec![wall]));
+    let stacks = match read_across(&[lid, part], &entries, 8.0, 12.0, None) {
+        Err(_) if made.is_stopped_at_once() => return Ok(()),
+        Err(reading) if is_refused(&reading, Side::Head) => return Ok(()),
+        got => got.map_err(|reading| format!("tapped: {:?}", reading.faults))?,
+    };
+    let (deep, lets) = (tapped(&stacks[0]).deep, made.lets());
+    let is_long = deep.is_none_or(|deep| -deep.mm() < lets - 1e-4);
+    if lets.is_finite() && is_long {
+        return Err(format!("too deep: {deep:?}, and it goes to {lets}"));
+    }
+    Ok(())
+}
+
 /// `made`'s hole, as `part` has it, read each way there is.
 fn judge(made: &Made, part: &Part, across: f64) -> Result<(), String> {
     let lid = bar(0.0, 10.0, 4.5);
+    if made.has_ports_that_meet() {
+        return as_no_deeper(made, &lid, part);
+    }
     as_tapped(made, &lid, part)?;
     as_clamped(made, &lid, part, across)
 }
@@ -775,9 +807,9 @@ fn made() -> impl Strategy<Value = Made> {
 }
 
 /// Whether nothing of `made` all but touches anything else: a port is off the plate's faces, the
-/// other port, the ledge, and each edge or bottom it isn't over, and leaves no sliver at one it's
-/// over, nor where what closes it is as narrow as the wall; and none takes all of the edge its
-/// wall starts at.
+/// ledge, the other port, or well into that, and each edge or bottom it isn't over, and leaves
+/// no sliver at one it's over, nor where what closes it is as narrow as the wall; and none takes
+/// all of the edge its wall starts at.
 fn is_clear(made: &Made) -> bool {
     let levels = made.levels();
     let foot = *levels.last().unwrap();
@@ -785,7 +817,8 @@ fn is_clear(made: &Made) -> bool {
         let off_faces = port.top() < -0.5 && port.foot() > -THICK + 0.5;
         let edges = levels.iter().all(|&at| {
             let off = (port.level - at).abs() - port.radius;
-            off.abs() > 0.05
+            // Nor is where its own edges start, at its middle, a hair from one.
+            off.abs() > 0.05 && (port.level - at).abs() > 0.001
         });
         let sides = made.lengths.iter().enumerate().all(|(n, length)| {
             [length.from, length.to].into_iter().all(|radius| {
@@ -833,7 +866,11 @@ fn is_clear(made: &Made) -> bool {
         off_faces && edges && sides && !slivers && ledge && closes && feet && ball && starts
     };
     let apart = match made.ports[..] {
-        [a, b] => (a.level - b.level).abs() > a.radius + b.radius + 0.1,
+        [a, b] => {
+            let off = (a.level - b.level).abs();
+            let ends = [a.radius + b.radius, (a.radius - b.radius).abs()];
+            ends.into_iter().all(|end| (off - end).abs() > 0.1)
+        }
         _ => true,
     };
     apart && made.ports.iter().all(is_clear)
