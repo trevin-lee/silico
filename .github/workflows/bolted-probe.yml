@@ -38,6 +38,7 @@ jobs:
         env:
           PROPTEST_RNG_SEED: "20261021"
         run: |
+          pixi run occt | tail -1
           pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
             -E 'test(/bolted|nearest|joined|lines|frames|refusal|settled|barrel|^determinism/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed/)' \
             --no-fail-fast --status-level fail --final-status-level slow
@@ -74,6 +75,7 @@ jobs:
         env:
           PROPTEST_RNG_SEED: "20261021"
         run: |
+          pixi run occt | tail -1
           T=crates/silico-kernel/tests
           CODE=crates/silico-core/src/bolted
           missing=0
@@ -105,4 +107,12 @@ jobs:
           sed -i 's/past <= ledge.root + 1e-6/past <= ledge.root/' $T/adversarial_bolted_holes.rs
           test "$(git diff --numstat -- $T | cut -f1)" = 1
           prove exact-level a_reading_that_no_hole_has_is_caught
+
+          sed -i 's/if is_inside(its, \*radius) =>/if false \&\& is_inside(its, *radius) =>/' $CODE/hole.rs
+          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
+          prove short-way a_round_plates_outline_puts_no_face_across_a_hole_beside_it
+
+          sed -i 's/is_some_and(|at| nm(at - start) > MARGIN)/is_some_and(|at| at.is_finite() || start > 0.0)/' $CODE/hole.rs
+          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
+          prove under-the-bottom a_bottom_that_comes_out_through_a_slope_is_still_the_bottom
           exit $missing
