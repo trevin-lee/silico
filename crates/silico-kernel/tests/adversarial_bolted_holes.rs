@@ -1242,6 +1242,51 @@ fn a_port_level_with_a_reliefs_end_or_all_but_lets_a_nut_in_to_its_floor() {
 }
 
 #[test]
+fn two_ports_that_meet_may_take_all_of_a_holes_wall() {
+    // Found at random: neither takes all of it, and between them they do.
+    let port = |level: f64, radius: f64, aside: f64, way: f64| Port {
+        level,
+        radius,
+        aside,
+        way,
+        through: true,
+    };
+    let length = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    for (lengths, ports) in [
+        (
+            vec![length(5.1, 4.5, 4.5), length(3.9, R, R)],
+            [
+                port(-6.115_768, 4.095_875, 1.774_981, 1.271_602),
+                port(-6.043_433, 4.616_008, 1.671_1, 3.657_987),
+            ],
+        ),
+        (
+            vec![length(5.1, 4.0, 5.0), length(4.3, R, R)],
+            [
+                port(-6.556_56, 4.828_776, 1.258_5, 3.546_59),
+                port(-9.513_999, 5.067_552, 1.842_293, 6.111_549),
+            ],
+        ),
+    ] {
+        let made = |ports: &[Port]| Made {
+            lengths: lengths.clone(),
+            bottom: Bottom::Step,
+            ports: ports.to_vec(),
+            ledge: None,
+        };
+        let both = made(&ports);
+        let part = both.build().unwrap();
+        assert!(!both.is_walled() && highest(&part).is_none(), "{both:?}");
+        judge(&both, &part, 16.0).unwrap();
+        for port in ports {
+            let one = made(&[port]);
+            let part = one.build().unwrap();
+            assert!(one.is_walled() && highest(&part).is_some(), "{one:?}");
+        }
+    }
+}
+
+#[test]
 fn a_body_whose_wall_still_stands_in_a_port_is_turned_away() {
     // Found at random: its wall ends 10.1 down, a port 1 across over that end, and another 9.7
     // across takes the foot of its ball, 16.6 lower. With the lower one cut first, OCCT misses
