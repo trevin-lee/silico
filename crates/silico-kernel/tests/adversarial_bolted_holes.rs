@@ -2,10 +2,14 @@
 //! axis at random, straight or tapered, with a bottom of some kind or none; then ports are
 //! drilled across it anywhere, over its edges most of all, one of them big enough to part it, and
 //! a ledge may stand in any straight length, its roots rounded or not. How a tapped one ends,
-//! closed or open and into what, how far its thread is whole, what closes a clamped one, and
-//! where a nut sits in it are known from what it's made of, and are never taken from a reading.
-//! Where a port breaks an edge that a plate or a nut needs whole, it may be refused; it's never
-//! read as anything else.
+//! closed or open and into what, how far its thread is whole, what ends a clamped one, and where
+//! a nut sits in it are known from what it's made of, and are never taken from a reading. Where a
+//! port breaks an edge that a plate or a nut needs whole, it may be refused; it's never read as
+//! anything else.
+//!
+//! Whether anything stands in a screw's way isn't judged by a reading, so it's held one way:
+//! what's said to close a hole does, by columns of the shape. A ledge that isn't seen is no
+//! failure, and its hole is held to all the rest as if it weren't there.
 //!
 //! Two ports may meet, and then a tapped one is held to less: its thread is no longer than its
 //! wall is whole; it's closed only where the hole comes to body past its wall; and it opens
@@ -241,38 +245,33 @@ impl Made {
         !broken && !parted
     }
 
-    /// The level of what closes it: the ledge's or the bottom's, whether or not a port takes it.
-    fn closed(&self) -> Option<f64> {
-        let bottom = (self.bottom != Bottom::Through).then(|| *self.levels().last().unwrap());
-        self.ledge.map(|ledge| ledge.top).or(bottom)
-    }
-
-    /// Whether what closes it isn't joined to it, or isn't in a screw's way: a port has taken
-    /// all of the edge that starts at, or, of a flat, all that's as near the axis as the wall.
-    /// How near the rest of a cone or a ball comes isn't worked out, so either closes it.
+    /// Whether a port has taken all of the edge its bottom starts at, or, of a flat one, all
+    /// that's as near the axis as the wall.
     fn is_opened(&self) -> bool {
         let foot = *self.levels().last().unwrap();
         let radius = match self.bottom {
             Bottom::Flat | Bottom::Step => R,
             _ => self.lengths.last().unwrap().to,
         };
-        let is_closed = self.ledge.is_none() && self.bottom != Bottom::Through;
-        is_closed && self.ports.iter().any(|port| port.takes(radius, foot))
+        self.bottom != Bottom::Through && self.ports.iter().any(|port| port.takes(radius, foot))
     }
 
-    /// Whether a port has taken all of the narrow end of a taper: how near the axis the rest of
-    /// it comes isn't worked out, so it closes the hole.
-    fn is_coned(&self) -> bool {
-        let levels = self.levels();
-        let mut tapers = self.lengths.iter().enumerate();
-        tapers.any(|(n, length)| {
-            let (radius, level) = if length.from < length.to {
-                (length.from, levels[n])
-            } else {
-                (length.to, levels[n + 1])
-            };
-            length.from != length.to && self.ports.iter().any(|port| port.takes(radius, level))
-        })
+    /// Whether a port comes into a bottom that starts wider than the wall and narrows: it may
+    /// have taken all that's in a screw's way, and how near the axis the rest is seen to come
+    /// turns on where its edges end.
+    fn is_hollowed(&self) -> bool {
+        let foot = *self.levels().last().unwrap();
+        let narrows = matches!(self.bottom, Bottom::Point | Bottom::Ball | Bottom::Neck);
+        let is_wide = self.lengths.last().unwrap().to > R;
+        narrows && is_wide && self.ports.iter().any(|port| port.foot() < foot)
+    }
+
+    /// The hole as it is with no ledge in it.
+    fn bare(&self) -> Made {
+        Made {
+            ledge: None,
+            ..self.clone()
+        }
     }
 
     /// Whether two ports meet.
@@ -394,12 +393,32 @@ impl Made {
         }
     }
 
-    /// Whether the ledge is in the first length of the hole's wall, or over it.
-    fn is_stopped_at_once(&self) -> bool {
-        let levels = self.levels();
-        self.ledge.is_some_and(|ledge| {
-            let parted = |port: &Port| port.level > ledge.top && self.parts(port, self.first());
-            ledge.top > levels[self.first() + 1] && !self.ports.iter().any(parted)
+    /// Whether something stands in the hole on `surface`, going out from its wall by `side`: by
+    /// columns of it no farther off the axis than the wall, or, at the ledge, than the length
+    /// that's in, there's body right past that surface and none right before it.
+    fn stands(&self, surface: &Surface, side: Side) -> bool {
+        let (levels, first) = (self.levels(), self.first());
+        let is_at = |off: f64, level: f64| {
+            let wide = self.ledge.map_or(R, |ledge| {
+                let past = (level - ledge.top).max(ledge.top - LEDGE - level);
+                if past <= ledge.root { ledge.wide } else { R }
+            });
+            let (is_out, by) = match side {
+                Side::Nut => (level < levels[first], -1e-5),
+                Side::Head => (level > levels[first + 1], 1e-5),
+            };
+            let is_met = |half: u32| {
+                let turn = f64::from(half) / 360.0 * PI;
+                !self.is_body(off, turn, level - by) && self.is_body(off, turn, level + by)
+            };
+            off < wide && is_out && (0..720).any(is_met)
+        };
+        let widest = self.ledge.map_or(R, |ledge| ledge.wide.max(R));
+        let spaced = (1..=100).map(|part| widest * f64::from(part) / 100.0);
+        let mut offs = spaced.chain([R, widest]).map(|off| off - 1e-6);
+        offs.any(|off| {
+            let mut met = levels_on(surface, off).into_iter();
+            met.any(|level| is_at(off, level))
         })
     }
 
@@ -525,6 +544,37 @@ fn bowl(at: [f64; 3], radius: f64) -> Shape {
     ball.less(&above.shape).shape
 }
 
+/// The levels of `surface`, one that's flat across the hole or about its axis, `off` that.
+fn levels_on(surface: &Surface, off: f64) -> Vec<f64> {
+    let both_ways = |middle: f64, square: f64| {
+        if square < 0.0 {
+            return vec![];
+        }
+        vec![middle - square.sqrt(), middle + square.sqrt()]
+    };
+    match surface {
+        Surface::Plane { location, .. } => vec![location[2]],
+        Surface::Cone {
+            axis,
+            radius,
+            half_angle,
+        } => {
+            let along = (off - radius) / libm::tan(*half_angle);
+            vec![axis.origin[2] + along * axis.direction[2]]
+        }
+        Surface::Sphere { axis, radius } => both_ways(axis.origin[2], radius * radius - off * off),
+        Surface::Torus {
+            axis,
+            major_radius,
+            minor_radius,
+        } => {
+            let out = off - major_radius;
+            both_ways(axis.origin[2], minor_radius * minor_radius - out * out)
+        }
+        _ => vec![],
+    }
+}
+
 /// The highest of `part`'s faces of the hole's wall: the one whose edges go highest. None where
 /// ports have taken all of it.
 fn highest(part: &Part) -> Option<u32> {
@@ -541,26 +591,34 @@ fn highest(part: &Part) -> Option<u32> {
     walls.rev().max_by(|a, b| top(a).total_cmp(&top(b)))
 }
 
-/// A nut or a head that's too wide, or a plate that doesn't fit, or an edge that isn't whole, or
-/// a taper whose narrow end is gone: what a broken hole may be refused as, at `side` of the
-/// plate.
-fn is_refused(made: &Made, part: &Part, reading: &Reading, side: Side) -> bool {
-    let is_cone = |face: u32| {
-        let surface = &part.description.faces[face as usize - 1].surface;
-        made.is_coned() && matches!(surface, Surface::Cone { .. })
-    };
+/// A nut or a head that's too wide, or a plate that doesn't fit, or an edge that isn't whole: what
+/// a broken hole may be refused as, at `side` of the plate.
+fn is_refused(reading: &Reading, side: Side) -> bool {
     let is = |fault: &Fault| match *fault {
         Fault::NotFlat { wall, side: at, .. }
         | Fault::TooWide { wall, side: at, .. }
         | Fault::Broken { wall, side: at, .. } => wall.body == 1 && at == side,
-        Fault::Closed {
-            wall,
-            side: at,
-            face,
-        } => wall.body == 1 && at == side && is_cone(face),
         _ => false,
     };
     matches!(&reading.faults[..], [fault] if is(fault))
+}
+
+/// Whether `got` is that the hole's closed, and it's no reading at all if what's said to close it
+/// doesn't stand in it.
+fn is_shut(made: &Made, part: &Part, got: &Result<Vec<Stack>, Reading>) -> Result<bool, String> {
+    let faults = got.as_ref().err().map(|reading| &reading.faults[..]);
+    let mut is_said = false;
+    for fault in faults.unwrap_or_default() {
+        let Fault::Closed { wall, side, face } = *fault else {
+            continue;
+        };
+        let surface = &part.description.faces[face as usize - 1].surface;
+        if wall.body != 1 || !made.stands(surface, side) {
+            return Err(format!("nothing's there: {fault:?}, {surface:?}"));
+        }
+        is_said = true;
+    }
+    Ok(is_said)
 }
 
 /// What's read is what's known, `what` said if it isn't.
@@ -594,18 +652,21 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
         };
     };
     let got = read(Entry::Walls(vec![wall(1, highest)]));
-    if made.is_stopped_at_once() {
-        return is_closed(made, part, got, Side::Head);
+    if is_shut(made, part, &got)? && made.ledge.is_some() {
+        return Ok(());
     }
     let stacks = match got {
-        Err(reading) if !is_open && is_refused(made, part, &reading, Side::Head) => return Ok(()),
+        Err(reading) if !is_open && is_refused(&reading, Side::Head) => return Ok(()),
         got => got.map_err(|reading| format!("tapped: {:?}", reading.faults))?,
     };
     let (parts, foot) = ([lid, part], tapped(&stacks[0]));
     let ((whole, _), end) = (whole_to(&parts, foot), end_of(&parts, foot));
-    // How far each port is that comes into the first length.
+    // How far each port is that comes into the first length, and a ledge's root there: its edge
+    // is one in the wall, whether or not the ledge is seen.
     let ports = made.ports.iter().filter(|port| port.foot() < starts);
-    let nearest = ports.map(Port::top).fold(ends, f64::max);
+    let ledge = made.ledge.map(|ledge| ledge.top + ledge.root);
+    let ledge = ledge.filter(|&top| top < starts);
+    let nearest = ports.map(Port::top).chain(ledge).fold(ends, f64::max);
     if (whole.mm() + nearest).abs() > 1e-5 {
         return Err(format!("whole to {whole:?}, and it's {}", -nearest));
     }
@@ -655,7 +716,7 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
             Ok(stacks) => same(&format!("by {listed:?}"), &of(&stacks[0]), &known)?,
             Err(reading) => {
                 let by_all = matches!(listed, Entry::Feature(_));
-                let is_let = is_refused(made, part, &reading, Side::Head);
+                let is_let = is_refused(&reading, Side::Head);
                 if by_all || made.ports.is_empty() || !is_let {
                     return Err(format!("by {listed:?}: {:?}", reading.faults));
                 }
@@ -665,8 +726,8 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
     Ok(())
 }
 
-/// `got` is that the hole is closed at `side`, by what closes it; or that it's refused at the
-/// head's side, where an edge above its wall is broken.
+/// `got` is that the hole is closed at `side`, by its bottom; or that it's refused at the head's
+/// side, where an edge above its wall is broken.
 fn is_closed(
     made: &Made,
     part: &Part,
@@ -675,31 +736,24 @@ fn is_closed(
 ) -> Result<(), String> {
     let is_open = made.is_whole(0.0, made.levels()[made.first()]);
     let faults = match got {
-        Err(reading) if !is_open && is_refused(made, part, &reading, Side::Head) => return Ok(()),
+        Err(reading) if !is_open && is_refused(&reading, Side::Head) => return Ok(()),
         got => got.err().map(|reading| reading.faults).unwrap_or_default(),
     };
     let [Fault::Closed { side: at, face, .. }] = faults[..] else {
         return Err(format!("closed at {side:?}: {faults:?}"));
     };
-    let level = made.closed().unwrap();
-    // A ledge is met at its underside from the head's side.
-    let flat = if side == Side::Head {
-        level - LEDGE
-    } else {
-        level
-    };
+    let foot = *made.levels().last().unwrap();
     let surface = &part.description.faces[face as usize - 1].surface;
-    let is_it = match (made.ledge, made.bottom) {
-        (Some(ledge), _) if ledge.root > 0.0 => matches!(surface, Surface::Torus { .. }),
-        (Some(_), _) | (None, Bottom::Flat | Bottom::Step) => part.flats(2, flat).contains(&face),
-        (None, Bottom::Ball) => matches!(surface, Surface::Sphere { .. }),
+    let is_it = match made.bottom {
+        Bottom::Flat | Bottom::Step => part.flats(2, foot).contains(&face),
+        Bottom::Ball => matches!(surface, Surface::Sphere { .. }),
         _ => matches!(surface, Surface::Cone { .. }),
     };
     if at == side && is_it {
         Ok(())
     } else {
         Err(format!(
-            "closed at {side:?} by a face at {flat}: {faults:?}, {surface:?}"
+            "closed at {side:?} by a face at {foot}: {faults:?}, {surface:?}"
         ))
     }
 }
@@ -713,15 +767,16 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
     let walls = [(lid.round(AT, 4.5), 0), (highest, 1)];
     let entries = walls.map(|(face, body)| Entry::Walls(vec![wall(body, face)]));
     let got = read_across(&[lid, part], &entries, 6.0, 12.0, Some(across));
-    let refused = |reading: &Reading, side| is_refused(made, part, reading, side);
-    if made.is_stopped_at_once() {
-        return is_closed(made, part, got, Side::Head);
+    if is_shut(made, part, &got)? && made.ledge.is_some() {
+        return Ok(());
     }
+    let made = &made.bare();
     let starts = made.levels()[first];
     if made.is_opened() {
+        let is_open = made.is_whole(0.0, starts);
         return match got {
-            Err(reading) if refused(&reading, Side::Nut) => Ok(()),
-            Err(reading) if !made.is_whole(0.0, starts) && refused(&reading, Side::Head) => Ok(()),
+            Err(reading) if is_refused(&reading, Side::Nut) => Ok(()),
+            Err(reading) if !is_open && is_refused(&reading, Side::Head) => Ok(()),
             // On a floor of it past its wall.
             Ok(_)
                 if made.lengths[first..]
@@ -733,22 +788,25 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
             got => Err(format!("its bottom's gone: {got:?}")),
         };
     }
-    if let Some(closed) = made.closed() {
-        // Short of what closes it, by less than any length.
-        if made.is_whole(starts - 0.01, closed + 0.01) {
+    if made.bottom != Bottom::Through {
+        let foot = *made.levels().last().unwrap();
+        // Short of that, by less than any length.
+        if made.is_whole(starts - 0.01, foot + 0.01) && !made.is_hollowed() {
             return is_closed(made, part, got, Side::Nut);
         }
         return match got {
-            Err(reading) if refused(&reading, Side::Nut) => Ok(()),
+            Err(reading) if is_refused(&reading, Side::Nut) => Ok(()),
             // Or as it is.
             got => is_closed(made, part, got, Side::Nut),
         };
     }
     let stacks = match got {
-        Err(reading) if !made.is_whole(0.0, starts) && refused(&reading, Side::Head) => {
+        Err(reading) if !made.is_whole(0.0, starts) && is_refused(&reading, Side::Head) => {
             return Ok(());
         }
-        Err(reading) if !made.is_whole(starts - 0.01, -THICK) && refused(&reading, Side::Nut) => {
+        Err(reading)
+            if !made.is_whole(starts - 0.01, -THICK) && is_refused(&reading, Side::Nut) =>
+        {
             return Ok(());
         }
         got => got.map_err(|reading| format!("clamped: {:?}", reading.faults))?,
@@ -1113,6 +1171,47 @@ fn a_hole_whose_end_a_port_is_level_with_or_all_but_is_closed() {
 }
 
 #[test]
+fn a_port_level_with_a_reliefs_end_or_all_but_lets_a_nut_in_to_its_floor() {
+    // The same port at the end of a relief 14 across, 10 to 20.5 down, that narrows from there to
+    // 9 by 24 and goes on so. It breaks the edge the cone starts at, so the relief ends unevenly;
+    // but the cone doesn't stand partway in the relief, though what's left of that edge ends off
+    // its circle, and a nut 8.6 across goes in past it to the relief's floor.
+    let lid = bar(0.0, 10.0, 4.5);
+    let length = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    for off in [-0.01, -0.000_133, 0.0, 0.000_133, 0.01] {
+        let made = Made {
+            lengths: vec![
+                length(10.0, R, R),
+                length(10.5, 7.0, 7.0),
+                length(3.5, 7.0, 4.5),
+                length(16.0, 4.5, 4.5),
+            ],
+            bottom: Bottom::Through,
+            ports: vec![Port {
+                level: -20.5 + off,
+                radius: 0.770_853,
+                aside: -1.073_044,
+                way: FRAC_PI_2,
+                through: true,
+            }],
+            ledge: None,
+        };
+        let part = made.build().unwrap();
+        let walls = [
+            wall(0, lid.round(AT, 4.5)),
+            wall(1, highest(&part).unwrap()),
+        ];
+        let entries = walls.map(|wall| Entry::Walls(vec![wall]));
+        let stacks = read_across(&[&lid, &part], &entries, 6.0, 12.0, Some(8.6)).unwrap();
+        let Foot::Nut(nut) = &stacks[0].foot else {
+            panic!("{:?}", stacks[0].foot)
+        };
+        let known = (part.flat(2, -10.0), mm(2.0 * R));
+        assert_eq!((nut.face, nut.inner), known, "{off}");
+    }
+}
+
+#[test]
 fn a_reading_that_no_hole_has_is_caught() {
     // One 20.5 deep to a flat bottom, whole all the way: said to be closed anywhere else, in the
     // hole or in the body under it, or to open past that.
@@ -1143,6 +1242,60 @@ fn a_reading_that_no_hole_has_is_caught() {
     ] {
         assert!(holds(whole, end).is_err(), "{whole}, {end:?}");
     }
+    // It's closed by that flat on the nut's side, and by nothing else.
+    let stands = |made: &Made, level: f64, side: Side| {
+        let flat = Surface::Plane {
+            normal: [0.0, 0.0, 1.0],
+            location: [AT[0], AT[1], level],
+        };
+        made.stands(&flat, side)
+    };
+    assert!(stands(&made, -20.5, Side::Nut));
+    for (level, side) in [
+        (-20.0, Side::Nut),
+        (-21.0, Side::Nut),
+        (0.0, Side::Nut),
+        (-20.5, Side::Head),
+    ] {
+        assert!(!stands(&made, level, side), "{level}, {side:?}");
+    }
+    // Relieved 14 across from 10 down, a port 9 across takes all of that flat that's nearer the
+    // axis than 4.5, and what's left is in no screw's way. A ledge that comes no nearer than 5
+    // does stand in the relief, and one in the wall in that, from either side.
+    let ledge = |off: f64, wide: f64| {
+        Some(Ledge {
+            top: -12.0,
+            off,
+            side: 0,
+            root: 0.0,
+            wide,
+        })
+    };
+    let straight = |long: f64, wide: f64| Turned {
+        long,
+        from: wide,
+        to: wide,
+    };
+    let relieved = Made {
+        lengths: vec![straight(10.0, R), straight(10.5, 7.0)],
+        ports: vec![Port {
+            level: -20.5,
+            radius: 4.5,
+            aside: 0.0,
+            way: 0.0,
+            through: true,
+        }],
+        ledge: ledge(-5.0, 7.0),
+        ..made.clone()
+    };
+    assert!(!stands(&relieved, -20.5, Side::Nut));
+    assert!(stands(&relieved, -12.0, Side::Nut));
+    let ledged = Made {
+        ledge: ledge(1.0, R),
+        ..made
+    };
+    assert!(stands(&ledged, -12.0, Side::Nut));
+    assert!(stands(&ledged, -13.0, Side::Head));
 }
 
 proptest! {
