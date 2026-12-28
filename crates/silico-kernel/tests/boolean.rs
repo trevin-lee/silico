@@ -2,6 +2,7 @@
 //! calculations, FreeCAD's own tests, FreeCAD's element names, and through a worker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::advice::advice;
 use super::close;
 use super::imports;
 use super::numbers;
@@ -36,6 +37,11 @@ fn cube(size: f64) -> Primitive {
 /// `primitive` moved by `offset`.
 fn at(primitive: Primitive, offset: [f64; 3]) -> Shape {
     translate(&make(&primitive).unwrap(), offset).unwrap().shape
+}
+
+/// What an empty common is told to try.
+fn no_common() -> String {
+    advice("if its tool misses its base, move it so they overlap")
 }
 
 fn apply(op: BooleanOp, base: &Shape, tool: &Shape) -> ShapeSummary {
@@ -202,10 +208,7 @@ fn freecads_part_boolean_tests() {
                 let err = boolean(BooleanOp::Common, &first, &second).err().unwrap();
                 assert_eq!(err.kind(), KernelErrorKind::Failed, "{y}: {err}");
                 assert_eq!(err.message(), "the common's result is empty");
-                assert!(
-                    err.suggestion().unwrap().contains("OCCT found no overlap"),
-                    "{err}"
-                );
+                assert_eq!(err.suggestion(), Some(&*no_common()));
             }
         }
     }
@@ -399,11 +402,11 @@ fn an_empty_result_is_refused_with_what_to_do() {
     let err = boolean(BooleanOp::Cut, &small, &big).err().unwrap();
     assert_eq!(err.kind(), KernelErrorKind::Failed);
     assert_eq!(err.message(), "the cut's result is empty");
-    assert!(
-        err.suggestion()
-            .unwrap()
-            .contains("removes all of the base"),
-        "{err}"
+    assert_eq!(
+        err.suggestion(),
+        Some(&*advice(
+            "if its tool covers all of its base, move or shrink it"
+        ))
     );
 
     let apart = at(cube(1.0), [5.0, 0.0, 0.0]);
@@ -914,10 +917,7 @@ fn booleans_and_moves_through_the_worker_match_in_process() {
     let apart = k.translate(&a, [20.0, 0.0, 0.0]).unwrap().shape;
     let err = k.boolean(BooleanOp::Common, &a, &apart).unwrap_err();
     assert_eq!(err.code(), ErrorCode::KernelFailed, "{err}");
-    assert!(
-        err.suggestion().unwrap().contains("OCCT found no overlap"),
-        "{err}"
-    );
+    assert_eq!(err.suggestion(), Some(&*no_common()));
     let err = k.translate(&a, [f64::NAN, 0.0, 0.0]).unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidInput, "{err}");
 }
@@ -1102,7 +1102,8 @@ fn a_result_that_fills_little_of_its_box_is_kept() {
 fn an_empty_result_doesnt_claim_more_than_occt_found() {
     // OCCT returns nothing for the common of two tori that overlap (moved 1 along y,
     // across the seam: docs/ports/booleans.md, Known wrong results). The refusal says
-    // what OCCT found, and what to do if the shapes do overlap.
+    // what came out, never that they don't overlap: what to do if they don't is under an
+    // "if", and what else can do it is a possibility.
     let t = Primitive::Torus {
         major_radius: 2.0,
         minor_radius: 1.0,
@@ -1116,15 +1117,7 @@ fn an_empty_result_doesnt_claim_more_than_occt_found() {
     .unwrap();
     assert_eq!(e.kind(), KernelErrorKind::Failed, "{e}");
     assert_eq!(e.message(), "the common's result is empty");
-    let suggestion = e.suggestion().unwrap();
-    assert!(
-        suggestion.starts_with("OCCT found no overlap"),
-        "{suggestion}"
-    );
-    assert!(
-        suggestion.contains("if they already do, move one slightly"),
-        "{suggestion}"
-    );
+    assert_eq!(e.suggestion(), Some(&*no_common()));
 }
 
 /// The volume two tori share, both about z through the origin's xy plane, the second

@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 use command_fds::{CommandFdExt, FdMapping};
 use silico_protocol::{
     ElementRef, Failure, FailureKind, FrameError, FrameReader, Generation, MAX_LOG_LINE, Op,
-    Refusal, Reply, Request, RequestId, Response, TraceId, WORKER_FD, WORKER_FD_ENV, decode,
-    write_message,
+    Operation, Refusal, Reply, Request, RequestId, Response, TraceId, WORKER_FD, WORKER_FD_ENV,
+    decode, write_message,
 };
 
 use crate::references::ListedNames;
@@ -1677,6 +1677,23 @@ fn edges_fit(named: &[u32], listed: Option<&[u32]>) -> Result<(), String> {
 /// `Op::Describe`'s names).
 const MEASURES: [&str; 2] = ["Summarize", "Describe"];
 
+/// Whether `refusal` is a boolean's, empty, not valid, or not built: one the feature that
+/// asked for it words as its own (`sketch_feature::boolean_refused`).
+pub(crate) fn of_a_boolean(refusal: &Refusal) -> bool {
+    matches!(
+        refusal,
+        Refusal::BooleanResultEmpty { .. }
+            | Refusal::ResultInvalid {
+                operation: Operation::Boolean { .. },
+                ..
+            }
+            | Refusal::Occt {
+                operation: Operation::Boolean { .. },
+                ..
+            }
+    )
+}
+
 /// A worker's refusal or failure, as a structured error. The core names the elements at
 /// fault (as FreeCAD does, `Edge3`, where no document names them: `references::ListedNames`)
 /// and has the refusal described with those names (`Refusal::describe`). A kernel failure
@@ -1713,29 +1730,40 @@ fn failure_error_with_edge_names(
     // keeps it as data, for the core that reads it to word (no other error is cached); and
     // its refusal of a thick solid, for a shell's step to word as the shell's, its faces
     // named as the document names them (`shell::Shell::refused`), and of a draft, for a
-    // draft's alike (`draft::Draft::refused`).
+    // draft's alike (`draft::Draft::refused`); and of a boolean, for each feature that asked
+    // for it to word as its own (`sketch_feature::boolean_refused`).
     let words = (kind == WorkerKind::Kernel
-        && (MEASURES.contains(&op) && names.is_none() || op == "ThickSolid" || op == "Draft"))
-        .then(|| failure.clone());
+        && (MEASURES.contains(&op) && names.is_none()
+            || op == "ThickSolid"
+            || op == "Draft"
+            || of_a_boolean(&failure.refusal)))
+    .then(|| failure.clone());
     let described = failure.refusal.describe(failure.cause.as_deref(), &name);
     // Why it failed: OCCT's words where it threw; otherwise the refusal's.
     let why = failure
         .cause
         .clone()
         .unwrap_or_else(|| described.message.clone());
-    let (error, fallback) = match failure.kind() {
-        FailureKind::InvalidInput => {
-            let error = Error::new(ErrorCode::InvalidInput, described.message);
-            (
-                match failure.cause {
-                    Some(cause) => error.with_cause(cause),
-                    None => error,
-                },
-                "change the value the message names",
-            )
+    let in_its_words = |code, message: String, cause: Option<String>| {
+        let error = Error::new(code, message);
+        match cause {
+            Some(cause) => error.with_cause(cause),
+            None => error,
         }
+    };
+    let (error, fallback) = match failure.kind() {
+        FailureKind::InvalidInput => (
+            in_its_words(ErrorCode::InvalidInput, described.message, failure.cause),
+            "change the value the message names",
+        ),
         FailureKind::KernelFailed => (
-            Error::new(ErrorCode::KernelFailed, format!("{op} failed")).with_cause(why),
+            // A boolean's in the refusal's words, not by its operation's name, which means
+            // nothing outside Silico ("CutCopies failed").
+            if of_a_boolean(&failure.refusal) {
+                in_its_words(ErrorCode::KernelFailed, described.message, failure.cause)
+            } else {
+                Error::new(ErrorCode::KernelFailed, format!("{op} failed")).with_cause(why)
+            },
             "change the operation's values: the kernel can't build it from these",
         ),
         FailureKind::InvalidResult => (
@@ -2328,6 +2356,68 @@ mod tests {
         }
         assert!(built.worker_failure().is_none());
         assert_eq!(built, measure);
+    }
+
+    #[test]
+    fn a_booleans_refusal_is_in_its_own_words_and_kept_for_its_feature_to_word() {
+        // A step's request is the kernel's `CutCopies` or `Fuse`, words that mean nothing to
+        // a person: a boolean that came out empty, or that OCCT threw at, is said as the
+        // boolean it is, and keeps the worker's failure, so the feature that asked for it
+        // says it as its own (`sketch_feature::boolean_refused`).
+        use silico_protocol::{BooleanOp, Operation, Refusal};
+        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        let cut = Operation::Boolean { op: BooleanOp::Cut };
+        let threw = Failure {
+            refusal: Refusal::Occt {
+                operation: cut.clone(),
+                edges: Vec::new(),
+            },
+            cause: Some("StdFail_NotDone".to_owned()),
+        };
+        let invalid = Failure::new(Refusal::ResultInvalid {
+            operation: cut,
+            edges: Vec::new(),
+        });
+        let empty = Failure::new(Refusal::BooleanResultEmpty { op: BooleanOp::Cut });
+        for (failure, code, message, cause, suggestion) in [
+            (
+                empty,
+                ErrorCode::KernelFailed,
+                "the cut's result is empty",
+                None,
+                format!(
+                    "if its tool covers all of its base, move or shrink it. This can also {level}"
+                ),
+            ),
+            (
+                threw,
+                ErrorCode::KernelFailed,
+                "OCCT couldn't build the cut",
+                Some("StdFail_NotDone"),
+                format!("this can {level}"),
+            ),
+            (
+                invalid,
+                ErrorCode::InvalidResult,
+                "CutCopies gave an invalid result, which was refused",
+                Some("the cut's result isn't a valid solid"),
+                format!(
+                    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                ),
+            ),
+        ] {
+            let e = failure_error("CutCopies", failure.clone());
+            assert_eq!(
+                (e.code(), e.message(), e.cause(), e.suggestion()),
+                (code, message, cause, Some(&*suggestion))
+            );
+            assert!(e.elements().is_empty() && e.parameter().is_none(), "{e:?}");
+            assert_eq!(e.worker_failure(), Some(("CutCopies", &failure)));
+            // The sketch worker makes no boolean, so its words are never a feature's.
+            let sketch =
+                failure_error_with_edge_names(WorkerKind::Sketch, "CutCopies", failure, None);
+            assert!(sketch.worker_failure().is_none());
+        }
     }
 
     #[test]

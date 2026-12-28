@@ -12,7 +12,9 @@
 //! start and vector, and where each of its lengths ends, so the rebuild's step and the app's
 //! arrows on the canvas read one rule.
 
-use silico_protocol::{EndAtStart, MEASURE_PRECISION, format_number, no_distance};
+use silico_protocol::{
+    EndAtStart, MEASURE_PRECISION, Refusal, boolean_advice, format_number, no_distance,
+};
 
 use crate::document::{
     Axis, Checked, Extent, FeatureId, Length, Operation, PROBLEMS_LISTED, SketchFeature,
@@ -809,25 +811,28 @@ pub fn check_boolean_solids(
         return Ok(());
     }
     let (message, suggestion) = match op {
+        // Whether the two touch isn't measured: only how many solids came out.
         BooleanOp::Fuse => (
             format!(
-                "fuse {feature} makes {solids} solids: its base {base} and tool {tool} don't touch, or meet only along an edge or at a point"
+                "fuse {feature} makes {solids} solids of its base {base} and tool {tool}, not one"
             ),
-            "move them to overlap or share a face; a solid nothing can address can't be made until bodies exist",
+            boolean_advice(Some(
+                "if they don't touch, or meet only along an edge or at a point, move them so they overlap or share a face",
+            )),
         ),
         BooleanOp::Cut => (
             format!(
                 "cut {feature} cuts its base {base} in {}: the result is {solids} solids",
                 pieces(solids)
             ),
-            "shorten or move the tool so the base stays one piece",
+            "shorten or move the tool so the base stays one piece".to_owned(),
         ),
         BooleanOp::Common => (
             format!(
                 "common {feature} makes {solids} solids of base {base} and tool {tool}: they overlap in {} places",
                 pieces(solids)
             ),
-            "move them so they overlap in one place",
+            "move them so they overlap in one place".to_owned(),
         ),
     };
     Err(Error::new(ErrorCode::KernelFailed, message)
@@ -902,12 +907,12 @@ impl Changes for Sketched {
         }
     }
 
-    fn when_lost(self) -> &'static str {
+    fn when_lost(self) -> Option<&'static str> {
         match self {
             Sketched::SketchFeature(kind) => kind.when_lost(),
-            Sketched::Loft { adds: true } => "OCCT lost both shapes: move a section slightly",
+            Sketched::Loft { adds: true } => None,
             Sketched::Loft { adds: false } => {
-                "move the sections, so the loft cut leaves some of its base"
+                Some("if the loft cut takes all of its base, move its sections")
             }
         }
     }
@@ -1036,7 +1041,7 @@ pub fn hole_result_holds(before: &Measured, after: &Measured) -> bool {
 
 /// A hole, as S5 and S7 judge its cut.
 #[derive(Debug, Clone, Copy)]
-struct HoleChange;
+pub(crate) struct HoleChange;
 
 impl Changes for HoleChange {
     fn word(self) -> &'static str {
@@ -1047,8 +1052,10 @@ impl Changes for HoleChange {
         false
     }
 
-    fn when_lost(self) -> &'static str {
-        "move the sketch's points or make the holes smaller, so the base keeps some of itself"
+    fn when_lost(self) -> Option<&'static str> {
+        Some(
+            "if the holes take all of the base, move the sketch's points or make the holes smaller",
+        )
     }
 
     fn when_parted(self) -> String {
@@ -1067,9 +1074,9 @@ impl Changes for HoleChange {
 
 /// A pattern's step, as S7 judges its change.
 #[derive(Debug, Clone, Copy)]
-struct PatternChange {
-    kind: crate::document::PatternFeature,
-    op: silico_protocol::CopiesOp,
+pub(crate) struct PatternChange {
+    pub kind: crate::document::PatternFeature,
+    pub op: silico_protocol::CopiesOp,
 }
 
 impl Changes for PatternChange {
@@ -1081,8 +1088,8 @@ impl Changes for PatternChange {
         self.op == silico_protocol::CopiesOp::Fuse
     }
 
-    fn when_lost(self) -> &'static str {
-        "move or shrink the copies, so the result keeps some of its base"
+    fn when_lost(self) -> Option<&'static str> {
+        (!self.adds()).then_some("if the copies take all of the base, move or shrink them")
     }
 
     fn when_parted(self) -> String {
@@ -1104,13 +1111,14 @@ impl Changes for PatternChange {
 
 /// What changes a base's volume and is judged for it (S7): a sketch feature, or an M2
 /// boolean. Its word, whether it adds, and what to try when it changes nothing.
-trait Changes: Copy {
+pub(crate) trait Changes: Copy {
     /// The `type` the file writes for it.
     fn word(self) -> &'static str;
     /// Whether it adds to its base (a fuse), rather than taking from it (a cut).
     fn adds(self) -> bool;
-    /// What to try when the result is no solid.
-    fn when_lost(self) -> &'static str;
+    /// What to try first when the result is no solid ([`boolean_advice`]): nothing for what
+    /// adds, whose result holds its base unless OCCT loses it.
+    fn when_lost(self) -> Option<&'static str>;
     /// What to try when the result is several solids.
     fn when_parted(self) -> String;
     /// What to try when the change is above 0 but within the measure's precision.
@@ -1128,12 +1136,9 @@ impl Changes for SketchFeature {
         SketchFeature::adds(self)
     }
 
-    fn when_lost(self) -> &'static str {
-        if self.adds() {
-            "OCCT lost both shapes: move the sketch slightly"
-        } else {
-            "move the sketch or shorten the cut, so it leaves some of its base"
-        }
+    fn when_lost(self) -> Option<&'static str> {
+        (!self.adds())
+            .then_some("if the cut takes all of its base, move the sketch or shorten the cut")
     }
 
     fn when_parted(self) -> String {
@@ -1147,7 +1152,7 @@ impl Changes for SketchFeature {
 
     fn when_too_small(self) -> String {
         format!(
-            "make the {} larger, or make it on a smaller part; if it has a thin wall flush with a face of the base, OCCT can lose it (docs/ports/sketch-features.md): thicken it",
+            "make the {} larger, or make it on a smaller part",
             self.word()
         )
     }
@@ -1156,18 +1161,15 @@ impl Changes for SketchFeature {
         let word = self.word();
         if self.adds() {
             format!(
-                "if the {word} points into its base, reverse it; if it lies inside it, move its sketch; if neither, OCCT lost it: a thin wall of its profile flush with a face of the base can do this (docs/ports/sketch-features.md), so thicken it"
+                "if the {word} points into its base, reverse it; if it lies inside it, move its sketch"
             )
         } else {
             format!(
-                "if the {word} points away from its base, reverse it; if it misses it, move its sketch; if neither, OCCT lost it: a thin wall of its profile flush with a face of the base can do this (docs/ports/sketch-features.md), so thicken it"
+                "if the {word} points away from its base, reverse it; if it misses it, move its sketch"
             )
         }
     }
 }
-
-/// What every boolean's change refusal says beside its own advice: the fuzzy value.
-const MILLIONTH: &str = "a boolean is built to a millionth of its size, so a tool that reaches less than that past or into its base is lost";
 
 impl Changes for silico_protocol::BooleanOp {
     fn word(self) -> &'static str {
@@ -1178,8 +1180,8 @@ impl Changes for silico_protocol::BooleanOp {
         self == silico_protocol::BooleanOp::Fuse
     }
 
-    fn when_lost(self) -> &'static str {
-        "move or shrink the tool, so the result keeps some of its base"
+    fn when_lost(self) -> Option<&'static str> {
+        self.when_empty()
     }
 
     fn when_parted(self) -> String {
@@ -1187,8 +1189,13 @@ impl Changes for silico_protocol::BooleanOp {
     }
 
     fn when_too_small(self) -> String {
+        // A larger tool takes more in a cut, and less in a common.
+        let size = match self {
+            silico_protocol::BooleanOp::Common => "smaller",
+            _ => "larger",
+        };
         format!(
-            "make the tool larger, or the {} on a smaller part",
+            "make the tool {size}, or the {} on a smaller part",
             self.word()
         )
     }
@@ -1196,16 +1203,67 @@ impl Changes for silico_protocol::BooleanOp {
     fn when_unchanged(self) -> String {
         use silico_protocol::BooleanOp;
         match self {
-            BooleanOp::Fuse => format!(
-                "if its tool lies inside its base, move it so it reaches out of it, or remove or suppress the fuse; {MILLIONTH}"
-            ),
-            BooleanOp::Cut => format!(
-                "if its tool misses its base, move it so they overlap, or remove or suppress the cut; {MILLIONTH}"
-            ),
-            BooleanOp::Common => format!(
-                "if its tool holds all of its base, the common is its base: move or shrink the tool, or remove or suppress the common; {MILLIONTH}"
-            ),
+            BooleanOp::Fuse => {
+                "if its tool lies inside its base, move it so it reaches out of it, or remove or suppress the fuse"
+            }
+            BooleanOp::Cut => {
+                "if its tool misses its base, move it so they overlap, or remove or suppress the cut"
+            }
+            BooleanOp::Common => {
+                "if its tool holds all of its base, the common is its base: move or shrink the tool, or remove or suppress the common"
+            }
         }
+        .to_owned()
+    }
+}
+
+/// A boolean of `id`, a `kind` built on `base_id`, whose result has no solid in it.
+fn lost(id: &str, kind: impl Changes, base_id: &str) -> Error {
+    let word = kind.word();
+    Error::new(
+        ErrorCode::KernelFailed,
+        format!("{word} {id} leaves nothing of its base {base_id}: the result is no solid"),
+    )
+    .with_feature(id)
+    .with_suggestion(boolean_advice(kind.when_lost()))
+}
+
+/// `error`, why the kernel didn't make the boolean of `feature`, a `kind` built on `base`, in
+/// that feature's words: one with nothing in it as [`check_result`] words a result of no
+/// solid, and one that isn't valid, or that OCCT couldn't build, saying so. Its code, its
+/// cause (OCCT's words, where it threw), and its advice are the kernel's, and it names no
+/// elements, as the kernel's names none. Any other error, as it is.
+pub(crate) fn boolean_refused(
+    error: &Error,
+    feature: &FeatureId,
+    kind: impl Changes,
+    base: &FeatureId,
+) -> Error {
+    let Some(failure) = error
+        .worker_failure()
+        .map(|(_, failure)| failure)
+        .filter(|failure| crate::worker::of_a_boolean(&failure.refusal))
+    else {
+        return error.clone();
+    };
+    let came_out = match failure.refusal {
+        Refusal::BooleanResultEmpty { .. } => {
+            return lost(feature.as_str(), kind, base.as_str());
+        }
+        Refusal::ResultInvalid { .. } => "makes no valid solid",
+        _ => "couldn't be built",
+    };
+    let mut worded = Error::new(
+        error.code(),
+        format!("{} {feature} {came_out} with its base {base}", kind.word()),
+    )
+    .with_feature(feature.as_str());
+    if let Some(cause) = &failure.cause {
+        worded = worded.with_cause(cause.clone());
+    }
+    match error.suggestion() {
+        Some(advice) => worded.with_suggestion(advice),
+        None => worded,
     }
 }
 
@@ -1224,20 +1282,17 @@ fn judged(
             .with_suggestion(suggestion))
     };
     match after.solids {
-        0 => {
-            return failed(
-                format!("{word} {id} leaves nothing of its base {base_id}: the result is no solid"),
-                kind.when_lost(),
-            );
-        }
+        0 => return Err(lost(id, kind, base_id)),
         1 => {}
         n => {
             return if kind.adds() {
+                // Whether it touches its base isn't measured: only how many solids came out.
                 failed(
-                    format!(
-                        "{word} {id} doesn't reach its base {base_id}: the result is {n} solids"
-                    ),
-                    &kind.when_parted(),
+                    format!("{word} {id} makes {n} solids with its base {base_id}, not one"),
+                    &boolean_advice(Some(&format!(
+                        "if it doesn't touch its base, or meets it only along an edge or at a point, {}",
+                        kind.when_parted()
+                    ))),
                 )
             } else {
                 failed(
@@ -1260,7 +1315,7 @@ fn judged(
                     "{word} {id} can't be told to change its base {base_id}: {whose} volume measured {}, which no solid has",
                     format_number(volume)
                 ),
-                "OCCT measured a broken shape: rebuild the base, or change the feature slightly",
+                &format!("a shape that measures so is broken: change the base, or the {word}"),
             );
         }
     }
@@ -1289,10 +1344,12 @@ fn judged(
                     format_number(significant(change)),
                     format_number(significant(limit))
                 ),
-                &kind.when_too_small(),
+                &boolean_advice(Some(&format!(
+                    "if it really {verb} so little, {}",
+                    kind.when_too_small()
+                ))),
             );
         }
-        let suggestion = kind.when_unchanged();
         // No change, or one the wrong way: a result that measures less than its base for
         // what adds, or more for what takes away, says both volumes.
         let said = if change < 0.0 {
@@ -1312,11 +1369,12 @@ fn judged(
                 format_number(after.volume)
             )
         };
+        // Of the base's size and no more: a result of its volume can still have other faces
+        // (a pad reversed into its base splits its top).
+        let changed = if kind.adds() { "larger" } else { "smaller" };
         return failed(
-            format!(
-                "{word} {id} {verb} nothing {preposition} its base {base_id}: {said} ({counts})"
-            ),
-            &suggestion,
+            format!("{word} {id} leaves its base {base_id} no {changed}: {said} ({counts})"),
+            &boolean_advice(Some(&kind.when_unchanged())),
         );
     }
     Ok(())
@@ -1847,6 +1905,98 @@ mod tests {
         );
     }
 
+    /// How every refused boolean's advice ends (`silico_protocol::boolean_advice`): a
+    /// possibility, and what to do either way.
+    const LEVEL: &str = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+
+    /// A refused boolean's whole advice, `first` what fits what came out.
+    fn advice(first: &str) -> String {
+        format!("{first}. This can also {LEVEL}")
+    }
+
+    #[test]
+    fn a_boolean_the_kernel_refused_is_said_as_the_feature_that_asked_for_it() {
+        use crate::worker::failure_error;
+        use silico_protocol::{BooleanOp, Failure, Role};
+        let (p, b) = (
+            FeatureId::new("p0000001").unwrap(),
+            FeatureId::new("b0000001").unwrap(),
+        );
+        let (pad, pocket) = (SketchFeature::Pad, SketchFeature::Pocket);
+        let of = |op| silico_protocol::Operation::Boolean { op };
+        let empty = |op| Failure::new(Refusal::BooleanResultEmpty { op });
+        let invalid = Failure::new(Refusal::ResultInvalid {
+            operation: of(BooleanOp::Fuse),
+            edges: Vec::new(),
+        });
+        let threw = Failure {
+            refusal: Refusal::Occt {
+                operation: of(BooleanOp::Cut),
+                edges: Vec::new(),
+            },
+            cause: Some("StdFail_NotDone".to_owned()),
+        };
+        for (failure, kind, code, message, cause, suggestion) in [
+            (
+                empty(BooleanOp::Fuse),
+                pad,
+                ErrorCode::KernelFailed,
+                "pad p0000001 leaves nothing of its base b0000001: the result is no solid",
+                None,
+                format!("this can {LEVEL}"),
+            ),
+            (
+                empty(BooleanOp::Cut),
+                pocket,
+                ErrorCode::KernelFailed,
+                "pocket p0000001 leaves nothing of its base b0000001: the result is no solid",
+                None,
+                advice("if the cut takes all of its base, move the sketch or shorten the cut"),
+            ),
+            (
+                invalid,
+                pad,
+                ErrorCode::InvalidResult,
+                "pad p0000001 makes no valid solid with its base b0000001",
+                None,
+                advice(
+                    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart",
+                ),
+            ),
+            (
+                threw,
+                pocket,
+                ErrorCode::KernelFailed,
+                "pocket p0000001 couldn't be built with its base b0000001",
+                Some("StdFail_NotDone"),
+                format!("this can {LEVEL}"),
+            ),
+        ] {
+            // The step's own operation, `FuseCopies`, is nothing a person knows: never said.
+            let e = boolean_refused(&failure_error("FuseCopies", failure), &p, kind, &b);
+            assert_eq!(
+                (e.code(), e.message(), e.cause(), e.suggestion()),
+                (code, message, cause, Some(&*suggestion))
+            );
+            assert_eq!(e.feature(), Some("p0000001"), "{e:?}");
+            assert!(e.elements().is_empty() && e.parameter().is_none(), "{e:?}");
+        }
+        // What isn't what a boolean came to says what it said: an operand with nothing in
+        // it, and a worker that died.
+        for error in [
+            failure_error(
+                "Fuse",
+                Failure::new(Refusal::BooleanInputEmpty {
+                    op: BooleanOp::Fuse,
+                    role: Role::Tool,
+                }),
+            ),
+            Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"),
+        ] {
+            assert_eq!(boolean_refused(&error, &p, pad, &b), error);
+        }
+    }
+
     #[test]
     fn a_patterns_step_is_judged_by_s7s_rule_with_its_own_advice() {
         // Section 4.2: a pattern's step changes its base's volume, by S7's rule, each
@@ -1876,7 +2026,14 @@ mod tests {
         );
         assert_eq!(
             lost.suggestion(),
-            Some("move or shrink the copies, so the result keeps some of its base")
+            Some(&*advice(
+                "if the copies take all of the base, move or shrink them"
+            ))
+        );
+        // A fuse's holds its base, unless OCCT loses it: nothing of the pattern's to try.
+        assert_eq!(
+            refused(CopiesOp::Fuse, measured(0.0, 0)).suggestion(),
+            Some(&*format!("this can {LEVEL}"))
         );
         let parted = refused(CopiesOp::Cut, measured(900.0, 2));
         assert_eq!(
@@ -1886,14 +2043,14 @@ mod tests {
         let small = refused(CopiesOp::Fuse, measured(1000.0 + 5e-7, 1));
         assert_eq!(
             small.suggestion(),
-            Some(
-                "make what the linear_pattern copies larger, or the linear_pattern on a smaller part"
-            )
+            Some(&*advice(
+                "if it really adds so little, make what the linear_pattern copies larger, or the linear_pattern on a smaller part"
+            ))
         );
         let none = refused(CopiesOp::Fuse, measured(1000.0, 1));
         assert!(
             none.message()
-                .starts_with("linear_pattern t0000001 adds nothing to its base q0000001")
+                .starts_with("linear_pattern t0000001 leaves its base q0000001 no larger: ")
         );
         // Held as it's checked: a change past the limit passes, one within it doesn't.
         assert!(pattern_change_holds(

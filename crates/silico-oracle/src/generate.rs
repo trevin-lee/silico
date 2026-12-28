@@ -49,9 +49,12 @@ fn thousandths(x: f64) -> f64 {
 pub const KNOWN: &[crate::corpus::Known] = &[crate::corpus::Known {
     case: "generated_15_96",
     difference: "FreeCAD built it; Silico failed: invalid_result: Cut gave an invalid result, \
-                 which was refused: the cut's result isn't a valid solid. Suggestion: faces or \
-                 edges of the two shapes nearly meet: move one so they clearly overlap or stay \
-                 clearly apart.",
+                 which was refused: the cut's result isn't a valid solid. Suggestion: if the \
+                 two shapes only just touch, move one so they clearly overlap or stay clearly \
+                 apart. This can also happen where two faces are nearly level with each other, \
+                 here or earlier in the part. If they're meant to be level, give both the same \
+                 value: one parameter, expression, or dimension, or numbers typed to 6 decimals. \
+                 If they're meant to be apart, set them further apart.",
     why: "a torus (R 12.531, r 9.057) less a torus (R 23.399, r 12.985) moved (-3.965, 0.164, \
           1.576): OCCT finds no intersection and takes the tool as inside the base, so \
           FreeCAD 1.1.3's cut is one solid turned inside out, volume -57587.21 (the base less \

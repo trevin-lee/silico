@@ -123,7 +123,7 @@ fn check(model: &Model, fresh: &Model) {
     assert!(
         error
             .message()
-            .starts_with("pocket qqqqqqqq removes nothing from its base bbbbbbbb"),
+            .starts_with("pocket qqqqqqqq leaves its base bbbbbbbb no smaller"),
         "{}",
         error.message()
     );

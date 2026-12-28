@@ -109,7 +109,7 @@ fn a_thin_wall_flush_with_the_base_under_the_fuzzy_value_is_dropped_and_the_pad_
     assert!(
         refused
             .message()
-            .starts_with("pad p0000001 adds nothing to its base b0000001")
+            .starts_with("pad p0000001 leaves its base b0000001 no larger")
     );
     // g = 5e-5, above it: right, 1000 + 5 × (100 − (5 − g) × 6), and accepted.
     let g = 5e-5;

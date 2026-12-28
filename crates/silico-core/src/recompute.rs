@@ -10505,7 +10505,7 @@ fn pattern_checked(
             let bounds = built.summary().and_then(|summary| summary.bounds);
             if let Some(error) = crate::pattern::solids_refused(
                 id,
-                check.kind.word(),
+                check.kind,
                 &check.base,
                 &verdict,
                 several,
@@ -10567,7 +10567,9 @@ fn feature_outcome(
                 };
             }
             Some(Err(error)) => {
-                return FeatureOutcome::Failed(error.clone().with_feature(planned.id.as_str()));
+                return FeatureOutcome::Failed(
+                    boolean_refused(planned, key, error).with_feature(planned.id.as_str()),
+                );
             }
             None => return unbuilt(),
         }
@@ -10578,6 +10580,38 @@ fn feature_outcome(
     }) {
         Some((key, built)) => FeatureOutcome::Built { key, built },
         None => unbuilt(),
+    }
+}
+
+/// `error`, why `planned`'s step `key` failed, in the feature's own words where it's the
+/// kernel's refusal of the boolean that joins it to its base or takes it from it, or of a
+/// pattern's copies: the step is shared by every feature alike, so its own words name none.
+/// Any other error, as it is.
+fn boolean_refused(planned: &Planned, key: &Key, error: &Error) -> Error {
+    use crate::sketch_feature::{HoleChange, PatternChange, boolean_refused as refused};
+    let id = &planned.id;
+    match &planned.check {
+        Some(Check::Boolean { op, base, .. }) => refused(error, id, *op, base),
+        Some(Check::SketchFeature(check)) => refused(error, id, check.kind, &check.base),
+        Some(Check::Hole(hole)) => refused(error, id, HoleChange, &hole.base),
+        Some(Check::Pattern(check)) => {
+            let step = planned
+                .steps
+                .iter()
+                .zip(&check.steps)
+                .find(|(k, _)| *k == key);
+            match step {
+                Some((_, step)) => {
+                    let kind = PatternChange {
+                        kind: check.kind,
+                        op: step.op,
+                    };
+                    refused(error, id, kind, &check.base)
+                }
+                None => error.clone(),
+            }
+        }
+        None => error.clone(),
     }
 }
 
@@ -14693,7 +14727,7 @@ mod checked_tests {
         assert!(
             error
                 .message()
-                .starts_with("cut kkkkkkkk removes nothing from its base bbbbbbbb"),
+                .starts_with("cut kkkkkkkk leaves its base bbbbbbbb no smaller"),
             "{error:?}"
         );
     }

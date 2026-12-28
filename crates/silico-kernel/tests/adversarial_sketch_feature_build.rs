@@ -7,6 +7,7 @@
 //! stored, by the fake sketch solver.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::advice::{LEVEL, advice};
 use super::sweeps;
 
 use std::collections::BTreeSet;
@@ -124,7 +125,7 @@ fn a_pad_onto_one_of_a_bases_two_separate_solids_isnt_said_to_miss_its_base() {
     assert_eq!(error.code(), silico_core::ErrorCode::KernelFailed);
     assert_eq!(
         error.message(),
-        "fuse f0000001 makes 2 solids: its base bbbbbbbb and tool b0000002 don't touch, or meet only along an edge or at a point"
+        "fuse f0000001 makes 2 solids of its base bbbbbbbb and tool b0000002, not one"
     );
     assert_eq!(
         model.outcome(&id("pppppppp")),
@@ -359,6 +360,17 @@ fn a_pad_thinner_than_the_fuzzy_value_onto_a_cube_is_refused_and_a_thicker_one_b
             let e = failed(&model, "pppppppp");
             assert_eq!(e.code(), ErrorCode::KernelFailed, "{length}: {e:?}");
             assert_eq!(e.feature(), Some("pppppppp"), "{e:?}");
+            // Its two faces are nearly level with each other: "set them further apart".
+            assert_eq!(
+                e.message(),
+                "pad pppppppp couldn't be built with its base bbbbbbbb"
+            );
+            assert_eq!(
+                e.suggestion(),
+                Some(&*format!("this can {LEVEL}")),
+                "{length}"
+            );
+            assert!(e.cause().is_some(), "OCCT's words: {e:?}");
         }
     }
 }
@@ -489,7 +501,7 @@ fn a_revolve_onto_a_pad_of_its_own_sketch_meeting_it_face_to_face_names_every_el
     assert!(
         error
             .message()
-            .starts_with("revolve rrrrrrrr adds nothing to its base pppppppp"),
+            .starts_with("revolve rrrrrrrr leaves its base pppppppp no larger"),
         "{}",
         error.message()
     );
@@ -837,24 +849,23 @@ fn an_m2_boolean_that_changes_nothing_is_refused_naming_it_and_one_that_does_is_
     // S7's rule, for M2's fuse, cut, and common too (SolidWorks refuses a feature that
     // changes nothing): each refused as kernel_failed, naming the feature, in S7's words,
     // with its own advice, word for word.
-    let millionth = "a boolean is built to a millionth of its size, so a tool that reaches less than that past or into its base is lost";
-    let cut_advice = format!(
-        "if its tool misses its base, move it so they overlap, or remove or suppress the cut; {millionth}"
+    let cut_advice = advice(
+        "if its tool misses its base, move it so they overlap, or remove or suppress the cut",
     );
-    let fuse_advice = format!(
-        "if its tool lies inside its base, move it so it reaches out of it, or remove or suppress the fuse; {millionth}"
+    let fuse_advice = advice(
+        "if its tool lies inside its base, move it so it reaches out of it, or remove or suppress the fuse",
     );
-    let common_advice = format!(
-        "if its tool holds all of its base, the common is its base: move or shrink the tool, or remove or suppress the common; {millionth}"
+    let common_advice = advice(
+        "if its tool holds all of its base, the common is its base: move or shrink the tool, or remove or suppress the common",
     );
     let engine = engine();
-    let refused = |features: &[&str], said: &str, advice: &str| {
+    let refused = |features: &[&str], said: &str, tried: &str| {
         let model = publish(&engine, features);
         let e = failed(&model, "kkkkkkkk");
         assert_eq!(e.code(), ErrorCode::KernelFailed, "{e:?}");
         assert_eq!(e.feature(), Some("kkkkkkkk"), "{e:?}");
         assert!(e.message().starts_with(said), "{e:?}");
-        assert_eq!(e.suggestion(), Some(advice), "{e:?}");
+        assert_eq!(e.suggestion(), Some(tried), "{e:?}");
     };
     let unchanged = ": the result's volume is the base's";
     // A 1e-5 cube centred on a 1e5 cube's corner: under the fuzzy value (0.173 mm), OCCT
@@ -865,7 +876,7 @@ fn an_m2_boolean_that_changes_nothing_is_refused_naming_it_and_one_that_does_is_
             &box_at("tttttttt", [-5e-6; 3], 1e-5, 1e-5, 1e-5),
             &m2("kkkkkkkk", "cut", "bbbbbbbb", "tttttttt"),
         ],
-        &format!("cut kkkkkkkk removes nothing from its base bbbbbbbb{unchanged}"),
+        &format!("cut kkkkkkkk leaves its base bbbbbbbb no smaller{unchanged}"),
         &cut_advice,
     );
     // A cut whose tool misses its base.
@@ -875,7 +886,7 @@ fn an_m2_boolean_that_changes_nothing_is_refused_naming_it_and_one_that_does_is_
             &box_at("tttttttt", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
             &m2("kkkkkkkk", "cut", "bbbbbbbb", "tttttttt"),
         ],
-        &format!("cut kkkkkkkk removes nothing from its base bbbbbbbb{unchanged}"),
+        &format!("cut kkkkkkkk leaves its base bbbbbbbb no smaller{unchanged}"),
         &cut_advice,
     );
     // A fuse whose tool lies inside its base.
@@ -885,7 +896,7 @@ fn an_m2_boolean_that_changes_nothing_is_refused_naming_it_and_one_that_does_is_
             &box_at("tttttttt", [2.0, 2.0, 2.0], 5.0, 5.0, 5.0),
             &m2("kkkkkkkk", "fuse", "bbbbbbbb", "tttttttt"),
         ],
-        &format!("fuse kkkkkkkk adds nothing to its base bbbbbbbb{unchanged}"),
+        &format!("fuse kkkkkkkk leaves its base bbbbbbbb no larger{unchanged}"),
         &fuse_advice,
     );
     // A common whose tool holds all of its base.
@@ -895,7 +906,7 @@ fn an_m2_boolean_that_changes_nothing_is_refused_naming_it_and_one_that_does_is_
             &box_at("tttttttt", [0.0; 3], 10.0, 10.0, 10.0),
             &m2("kkkkkkkk", "common", "bbbbbbbb", "tttttttt"),
         ],
-        &format!("common kkkkkkkk removes nothing from its base bbbbbbbb{unchanged}"),
+        &format!("common kkkkkkkk leaves its base bbbbbbbb no smaller{unchanged}"),
         &common_advice,
     );
     // A real cut, fuse, and common still build: 1000 less, plus, and in common with the
@@ -958,7 +969,9 @@ fn an_m2_cut_on_a_metre_cube_is_refused_under_its_limit_and_built_over_it() {
     );
     assert_eq!(
         e.suggestion(),
-        Some("make the tool larger, or the cut on a smaller part"),
+        Some(&*advice(
+            "if it really removes so little, make the tool larger, or the cut on a smaller part"
+        )),
         "{e:?}"
     );
     let model = corner(1.1);

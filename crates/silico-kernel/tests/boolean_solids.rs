@@ -70,7 +70,7 @@ fn two_boxes_apart_fused_are_refused_naming_the_fuse_fresh_warm_and_from_the_cac
         assert_eq!(error.feature(), Some("f0000001"));
         assert_eq!(
             error.message(),
-            "fuse f0000001 makes 2 solids: its base b0000001 and tool b0000002 don't touch, or meet only along an edge or at a point"
+            "fuse f0000001 makes 2 solids of its base b0000001 and tool b0000002, not one"
         );
         assert_eq!(
             model.outcome(&id("ffffffff")),
@@ -195,7 +195,7 @@ fn a_sweep_feature_leaving_more_than_one_solid_is_refused_fresh_and_from_the_cac
         (
             rectangle("ssssssss", "xy", [20.0, 0.0], 4.0, 2.0),
             pad("qqqqqqqq", Some("bbbbbbbb"), "ssssssss", TEN),
-            "pad qqqqqqqq doesn't reach its base bbbbbbbb: the result is 2 solids",
+            "pad qqqqqqqq makes 2 solids with its base bbbbbbbb, not one",
         ),
     ];
     for (n, (sketch, feature, said)) in cases.into_iter().enumerate() {
@@ -266,7 +266,7 @@ fn nothing_more_is_asked_for_a_fillet_on_a_fuse_once_the_fuse_is_refused() {
         );
         let engine = engine();
         let alone = publish(&engine, &[&a, &b, &fuse]);
-        let said = "fuse f0000001 makes 2 solids: its base b0000001 and tool b0000002 don't touch, or meet only along an edge or at a point";
+        let said = "fuse f0000001 makes 2 solids of its base b0000001 and tool b0000002, not one";
         assert_eq!(refused(&alone, "f0000001").message(), said, "case {n}");
         let asked = engine.kernel().asked();
         assert_eq!(

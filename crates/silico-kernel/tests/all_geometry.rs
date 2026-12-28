@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "../../silico-core/tests/common/advice.rs"]
+mod advice;
 #[path = "common/box_edges.rs"]
 mod box_edges;
 #[path = "common/brep_fixture.rs"]

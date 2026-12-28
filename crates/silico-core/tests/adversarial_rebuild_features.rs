@@ -566,7 +566,7 @@ fn a_cut_of_one_box_by_another_apart_from_it_removes_nothing_and_fails() {
     assert!(
         error
             .message()
-            .contains("removes nothing from its base f0000000"),
+            .contains("leaves its base f0000000 no smaller"),
         "{error:?}"
     );
 }

@@ -390,8 +390,9 @@ const FACES_IN_WORDS: usize = 8;
 const UNUSABLE_GEOMETRY: &str = "the shape's geometry is broken (a value too large, or not a number): rebuild it from its inputs";
 /// What to try for a B-rep OCCT can't work on.
 const REBUILD: &str = "rebuild the shape from its inputs";
-/// What to try when a boolean's result was refused as invalid.
-const NEARLY_MEET: &str = "faces or edges of the two shapes nearly meet: move one so they clearly overlap or stay clearly apart";
+/// What to try first when a boolean's result was refused as invalid ([`boolean_advice`]).
+const ONLY_TOUCH: &str =
+    "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart";
 /// What to try when OCCT couldn't make a profile's faces.
 const FACES_FAILED: &str = "OCCT couldn't build the profile's curves as edges: move each arc's ends onto its circle, and its curves' ends further apart";
 /// What to try when a profile's faces were refused as invalid.
@@ -675,20 +676,7 @@ impl Refusal {
             }
             Refusal::BooleanResultEmpty { op } => (
                 format!("the {}'s result is empty", op.name().to_lowercase()),
-                // OCCT can find nothing for shapes that do overlap (where faces or edges
-                // nearly meet, or across a torus's seam), so this doesn't claim more.
-                Some(
-                    match op {
-                        BooleanOp::Fuse => "OCCT lost both shapes: rebuild them, or move one slightly",
-                        BooleanOp::Cut => {
-                            "OCCT found the tool removes all of the base: move or shrink the tool (if it doesn't, move it slightly); a boolean is built to a millionth of its size, so what the tool leaves of the base must be thicker than that"
-                        }
-                        BooleanOp::Common => {
-                            "OCCT found no overlap: move the shapes so they overlap (if they already do, move one slightly); a boolean is built to a millionth of its size, so the overlap must be thicker than that"
-                        }
-                    }
-                    .to_owned(),
-                ),
+                Some(boolean_advice(op.when_empty())),
             ),
             Refusal::NoEdges { dressing } => (
                 format!("a {} needs at least one edge", dressing.name()),
@@ -1198,8 +1186,21 @@ impl DressingKind {
     }
 }
 
-/// What to try when OCCT couldn't build a boolean.
-const BOOLEAN_ADVICE: &str = "check that the shapes are solids that overlap: a boolean is built to a millionth of its size, so a part thinner than that can't be";
+/// What to try when a boolean is refused, or its result is: `first`, what fits what came
+/// out, under an "if", then what can go wrong whatever the feature. OCCT can lose a shape,
+/// or miss an overlap, where two faces are level but for about its fuzzy value
+/// (docs/ports/booleans.md, *Known wrong results*), and the result is the same as an honest
+/// one's: so it's said as a possibility, never as the cause, with what to do either way.
+/// Nothing measured the faces, so none is named, and no distance given.
+pub fn boolean_advice(first: Option<&str>) -> String {
+    let start = first.map_or_else(
+        || "this can".to_owned(),
+        |first| format!("{first}. This can also"),
+    );
+    format!(
+        "{start} happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart."
+    )
+}
 
 /// What to try when OCCT threw doing `operation`.
 fn occt_advice(
@@ -1210,8 +1211,7 @@ fn occt_advice(
 ) -> Option<String> {
     match operation {
         Operation::Extrusion | Operation::Revolve => sweep_advice(operation),
-        // The fuzzy value every boolean runs with (docs/ports/booleans.md).
-        Operation::Boolean { .. } => Some(BOOLEAN_ADVICE.to_owned()),
+        Operation::Boolean { .. } => Some(boolean_advice(None)),
         Operation::Dressing { dressing } => {
             // OCCT's "ChFi3d_Builder:only 2 faces", thrown only while taking an edge that
             // ends, or whose chain ends, on one joining more than two faces (where solids
@@ -1241,7 +1241,7 @@ fn invalid_result_advice(
             Some(format!("give the {name} sizes nearer the model's scale"))
         }
         Operation::Extrusion | Operation::Revolve => sweep_advice(operation),
-        Operation::Boolean { .. } => Some(NEARLY_MEET.to_owned()),
+        Operation::Boolean { .. } => Some(boolean_advice(Some(ONLY_TOUCH))),
         Operation::Dressing { dressing } => Some(blame(*dressing, edges, false, edge)),
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
@@ -2078,28 +2078,25 @@ mod tests {
 
     #[test]
     fn an_empty_booleans_advice_fits_its_operation() {
-        // The real kernel's tests reach a cut's and a common's (silico-kernel's
-        // tests/boolean.rs); a fuse of two solids OCCT loses isn't reproduced, so its
-        // words are held here.
+        // As features word them, each on a document that meets it: silico-kernel's
+        // tests/refusal_words.rs.
         let said = |op| {
             Refusal::BooleanResultEmpty { op }
                 .describe(None, &|e| e.to_string())
                 .suggestion
+                .unwrap()
         };
-        let fuse = said(BooleanOp::Fuse).unwrap();
-        assert!(fuse.starts_with("OCCT lost both shapes"), "{fuse}");
-        let cut = said(BooleanOp::Cut).unwrap();
-        assert!(cut.contains("removes all of the base"), "{cut}");
-        let common = said(BooleanOp::Common).unwrap();
-        assert!(common.starts_with("OCCT found no overlap"), "{common}");
-        // The fuzzy value every boolean runs with: what's thinner than a millionth of the
-        // boolean's size is lost (docs/ports/booleans.md).
-        for words in [&cut, &common] {
-            assert!(
-                words.contains("built to a millionth of its size"),
-                "{words}"
-            );
-        }
+        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        // No fuse of two solids is honestly empty, so it has no advice of its own.
+        assert_eq!(said(BooleanOp::Fuse), format!("this can {level}"));
+        assert_eq!(
+            said(BooleanOp::Cut),
+            format!("if its tool covers all of its base, move or shrink it. This can also {level}")
+        );
+        assert_eq!(
+            said(BooleanOp::Common),
+            format!("if its tool misses its base, move it so they overlap. This can also {level}")
+        );
     }
 
     #[test]
@@ -2351,13 +2348,16 @@ mod tests {
         assert_eq!(said(occt(Operation::Revolve)), revolve);
         assert_eq!(said(invalid(Operation::Revolve)), revolve);
         assert_eq!(said(occt(Operation::Tessellate)), UNUSABLE_GEOMETRY);
+        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
         assert_eq!(
             said(occt(Operation::Boolean { op: BooleanOp::Cut })),
-            "check that the shapes are solids that overlap: a boolean is built to a millionth of its size, so a part thinner than that can't be"
+            format!("this can {level}")
         );
         assert_eq!(
             said(invalid(Operation::Boolean { op: BooleanOp::Cut })),
-            NEARLY_MEET
+            format!(
+                "if the two shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+            )
         );
         assert_eq!(
             said(invalid(Operation::Primitive {

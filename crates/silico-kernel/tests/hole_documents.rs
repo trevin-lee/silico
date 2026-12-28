@@ -660,9 +660,9 @@ fn a_hole_that_cuts_its_base_in_two_or_removes_nothing_is_refused_in_a_holes_wor
     let error = super::pattern_docs::failure(&model, "h0000001");
     assert_eq!(error.code(), ErrorCode::KernelFailed);
     assert!(
-        error
-            .message()
-            .starts_with("hole h0000001 removes nothing from its base p0000001: the result's volume is the base's"),
+        error.message().starts_with(
+            "hole h0000001 leaves its base p0000001 no smaller: the result's volume is the base's"
+        ),
         "{}",
         error.message()
     );

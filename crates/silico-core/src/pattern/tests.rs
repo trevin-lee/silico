@@ -585,7 +585,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
     // Refused naming exactly 3 and 4, in the design's words (section 4.2's example's).
     let error = solids_refused(
         &id("t0000005"),
-        "linear_pattern",
+        PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
         false,
@@ -638,7 +638,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     let cut = verdict(&h, &instances, &no_points(), None, CopiesOp::Cut);
     let error = solids_refused(
         &id("t0000006"),
-        "polar_pattern",
+        PatternFeature::Polar,
         &id("q0000006"),
         &cut,
         false,
@@ -647,7 +647,8 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     .unwrap();
     assert_eq!(wire(&error), rebuild_examples()[6]);
     // A fuse that leaves its base in pieces: the base's faces in 2 of 3 solids; the cause
-    // says the box and its fuzzy value, a millionth of it.
+    // says how far the two reach together, and how near faces are joined at that size, a
+    // millionth of it.
     let h = history(
         6,
         &[all.clone(), all],
@@ -656,7 +657,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     let fused = verdict(&h, &instances, &no_points(), None, CopiesOp::Fuse);
     let error = solids_refused(
         &id("t0000007"),
-        "linear_pattern",
+        PatternFeature::Linear,
         &id("p0000012"),
         &fused,
         false,
@@ -665,12 +666,12 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     .unwrap();
     assert_eq!(
         error.message(),
-        "linear_pattern t0000007 leaves its base p0000012 in pieces: the base's faces lie in 2 of the result's 3 solids, so no instance is named"
+        "linear_pattern t0000007 makes 3 solids of its base p0000012 and its copies, not one: the base's faces lie in 2 of them"
     );
     assert_eq!(
         error.cause(),
         Some(
-            "the copies make the boolean's box about 1000000 mm across, so its fuzzy value is about 1 mm, a millionth of it: OCCT takes what's closer than that as touching"
+            "the base and the copies are about 1000000 mm across together, and on a part this size faces within about 1 mm are joined"
         )
     );
     assert!(error.elements().is_empty());
@@ -685,7 +686,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     assert!(
         solids_refused(
             &id("t0000005"),
-            "linear_pattern",
+            PatternFeature::Linear,
             &id("b0000001"),
             &one,
             false,
@@ -888,7 +889,7 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
     );
     let several = solids_refused(
         &id("t0000005"),
-        "linear_pattern",
+        PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
         true,
@@ -897,13 +898,13 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
     .unwrap();
     assert_eq!(
         several.message(),
-        "linear_pattern t0000005 makes 2 solids: the copy of z0000001's instance 2 doesn't touch the base, or meets it only along an edge or at a point"
+        "linear_pattern t0000005 makes 2 solids: the copy of z0000001's instance 2 isn't in one solid with the base"
     );
     assert_eq!(several.elements(), ["2"]);
     // One original: whose isn't said.
     let one = solids_refused(
         &id("t0000005"),
-        "linear_pattern",
+        PatternFeature::Linear,
         &id("p0000005"),
         &verdict,
         false,
@@ -912,7 +913,7 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
     .unwrap();
     assert!(
         one.message()
-            .contains(": the copy of instance 2 doesn't touch"),
+            .contains(": the copy of instance 2 isn't in one solid"),
         "{}",
         one.message()
     );
@@ -1004,7 +1005,7 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
     };
     let error = solids_refused(
         &id("t0000007"),
-        "linear_pattern",
+        PatternFeature::Linear,
         &id("p0000012"),
         &verdict,
         false,
@@ -1013,7 +1014,7 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
     .unwrap();
     assert_eq!(
         error.message(),
-        "linear_pattern t0000007 leaves its base p0000012 in pieces: the base's faces lie in 1 of the result's 2 solids, so no instance is named"
+        "linear_pattern t0000007 makes 2 solids of its base p0000012 and its copies, not one: the base's faces lie in 1 of them"
     );
     assert!(error.elements().is_empty());
 }

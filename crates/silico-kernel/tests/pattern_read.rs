@@ -310,7 +310,7 @@ fn a_base_left_in_pieces_names_no_instance_so_none_has_a_state() {
     assert!(
         read.problems[0]
             .message()
-            .contains("leaves its base p0000012 in pieces"),
+            .contains("makes 3 solids of its base p0000012 and its copies, not one"),
         "{:?}",
         read.problems[0]
     );

@@ -238,7 +238,7 @@ fn a_block_too_short_for_the_pin_formats_and_its_cut_is_refused() {
         assert!(
             cut[0]
                 .message()
-                .starts_with("cut m3tq8v0z removes nothing from its base k7f2qx3m"),
+                .starts_with("cut m3tq8v0z leaves its base k7f2qx3m no smaller"),
             "{cut:?}"
         );
     }
