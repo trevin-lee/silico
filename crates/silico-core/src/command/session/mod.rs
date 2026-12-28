@@ -241,6 +241,10 @@ struct Session<C: Kernel + 'static> {
     /// this crate's tests only.
     #[cfg(test)]
     watching: Gate,
+    /// Where a published read waits once it has the rebuilds' lock, before it lets the held
+    /// state's go, both held meanwhile, in this crate's tests only.
+    #[cfg(test)]
+    taking: Gate,
     /// Where `drag_begin` waits once its drag has begun and the begin has settled, before
     /// the session holds the drag, in this crate's tests only.
     #[cfg(test)]
@@ -255,8 +259,8 @@ pub(crate) struct WriteRules {
 
 /// In this crate's tests only: where a session's commands, queued and published reads,
 /// wait as each starts (its stop recorded, its work not begun), once a test has shut it:
-/// each says it started, then waits until the test lets it through. Its lock is taken
-/// alone.
+/// each says it started, then waits until the test lets it through. Its own lock is taken
+/// alone, or under those of what waits at it (a published read's, at [`Session::taking`]).
 #[cfg(test)]
 #[derive(Default)]
 struct Gate(Mutex<Option<Shut>>);

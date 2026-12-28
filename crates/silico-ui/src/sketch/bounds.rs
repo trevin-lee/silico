@@ -1,14 +1,14 @@
-//! The open sketch's geometry as a box in model space: what Fit, the named views, and Look
-//! At take into their bounds in sketch mode, with the bodies', as SolidWorks' Zoom to Fit
-//! takes every sketch entity in, so a sketch drawn beyond the bodies (or in a part with none)
-//! fits (the M5.12 slice's finding, docs/walkthrough/m5.md). Its curves are the ones sketch
-//! mode draws ([`Geometry`]), so the box and the drawing hold the same geometry.
+//! A sketch's geometry as a box in model space: what Fit, the named views, and Look At take into
+//! their bounds of each shown sketch, and of the open one in sketch mode, with the bodies', as
+//! SolidWorks' Zoom to Fit takes every sketch entity in, so a sketch drawn beyond the bodies (or
+//! in a part with none) fits (the M5.12 slice's finding, docs/walkthrough/m5.md). Its curves are
+//! the ones sketch mode draws ([`Geometry`]), so the box and the drawing hold the same geometry.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use silico_core::command::sketch::SketchRead;
 
-use super::draw::{Curve, Geometry, bounds};
+use super::geometry::{Curve, Geometry, bounds};
 
 /// The rectangle on its plane, in its own millimetres, that holds every point and every
 /// circle and arc of `read`'s sketch (each line's ends are its points): none for a sketch
@@ -56,23 +56,58 @@ pub fn model_box(read: &SketchRead) -> Option<[[f64; 3]; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use silico_core::document::{
-        Coordinate, OriginPlane, Sketch, SketchArc, SketchCircle, SketchLine, SketchPoint,
+        Coordinate, ElementId, FeatureId, OriginPlane, Sketch, SketchArc, SketchCircle, SketchLine,
+        SketchPoint,
     };
+    use silico_core::sketch_states::{SketchState, SketchStates};
     use silico_protocol::{FaceFrame, SketchPlane};
 
     use super::*;
-    use crate::sketch::tests::{id, point, under};
 
+    fn id(text: &str) -> ElementId {
+        ElementId::new(text).unwrap()
+    }
+
+    fn point(name: &str, x: f64, y: f64) -> SketchPoint {
+        SketchPoint {
+            id: id(name),
+            x: Coordinate::new(x).unwrap(),
+            y: Coordinate::new(y).unwrap(),
+            construction: false,
+        }
+    }
+
+    /// A sketch of `points` alone on XY, as its read gives it, under-defined.
     fn read(points: Vec<SketchPoint>) -> SketchRead {
-        under(Sketch {
-            plane: OriginPlane::Xy.into(),
-            points,
-            lines: Vec::new(),
-            circles: Vec::new(),
-            arcs: Vec::new(),
-            constraints: Vec::new(),
-        })
+        SketchRead {
+            sketch: FeatureId::new("s0000001").unwrap(),
+            plane: Ok(OriginPlane::Xy.into()),
+            members: Sketch {
+                plane: OriginPlane::Xy.into(),
+                points,
+                lines: Vec::new(),
+                circles: Vec::new(),
+                arcs: Vec::new(),
+                constraints: Vec::new(),
+            },
+            states: SketchStates {
+                state: SketchState::UnderDefined,
+                dofs: 0,
+                points: BTreeMap::new(),
+                lines: BTreeMap::new(),
+                circles: BTreeMap::new(),
+                arcs: BTreeMap::new(),
+                constraints: BTreeMap::new(),
+                solve_problem: None,
+            },
+            regions: Vec::new(),
+            profile_problems: Vec::new(),
+            profile_problems_total: 0,
+            expressions: Default::default(),
+        }
     }
 
     fn arc(centre: &str, start: &str, end: &str) -> SketchArc {

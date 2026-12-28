@@ -3,7 +3,9 @@
 //! straight into the window's view on macOS; a click or a hover picked from the frame's ID
 //! buffer on that device and resolved at once to the element's name, from the mesh read that
 //! drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their state's
-//! colour. The camera is the pane's own once it's moved ([`Viewport::navigate`]).
+//! colour. The camera is the one both apps share ([`ViewCamera`]): placed by the document's first
+//! read, then moved by the person's drags and wheel ([`Viewport::navigate`], [`Viewport::zoom`])
+//! and by the views they ask for ([`Viewport::ask`]), which it eases to.
 //!
 //! A frame is drawn only when something it shows has changed (the camera, the size, the
 //! bodies, a selection or hover, the lines) or a picking is to be asked, and another is asked
@@ -21,12 +23,16 @@ use std::time::{Duration, Instant};
 
 use silico_core::command::meshes::{MeshElement, Meshes, MeshesRead};
 use silico_core::command::sketch::SketchRead;
-use silico_core::command::{ModelChoice, Running, SessionId, Sessions};
+use silico_core::command::{ModelChoice, Revision, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
-use silico_core::views::NamedView;
+use silico_core::naming::Name;
+use silico_core::views::{NamedView, joined};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
 use silico_render::render::{Lines, Look, Strips};
+use silico_ui::sketch::bounds::model_box;
+use silico_ui::transition::Motion;
+use silico_ui::view_camera::{ViewAsk, ViewCamera, extent, nothing_to_fit};
 
 use crate::gpu::{
     self, Adapter, Drawn, Element, Fault, Frame, Gpu, Outlines, Picking, PixelRect, Tint, Tinted,
@@ -57,17 +63,31 @@ pub struct Selected {
     pub name: String,
 }
 
-/// A body as the last mesh read gave it: its elements' names in the mesh's order, which the
-/// ID buffer numbers from 1.
+/// The face selected, as the core is asked of it: its body and its name there, in the model of
+/// `revision`, which the meshes were read from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Face {
+    pub revision: Revision,
+    pub body: FeatureId,
+    pub name: Arc<Name>,
+}
+
+/// A body as the last mesh read gave it: the feature it is; its tight box, if it was measured,
+/// which a fit takes, and the box it's drawn in (its mesh's own extent, if it wasn't), which a
+/// view's least is by; and its elements' names in the mesh's order, which the ID buffer numbers
+/// from 1.
 struct Body {
-    faces: Vec<String>,
-    edges: Vec<String>,
-    vertices: Vec<String>,
+    feature: FeatureId,
+    bounds: Option<[[f64; 3]; 2]>,
+    drawn_box: Option<[[f64; 3]; 2]>,
+    faces: Vec<Arc<Name>>,
+    edges: Vec<Arc<Name>>,
+    vertices: Vec<Arc<Name>>,
 }
 
 impl Body {
     /// The names of `element`'s kind, and its number in them.
-    fn names(&self, element: Element) -> (&[String], u32) {
+    fn names(&self, element: Element) -> (&[Arc<Name>], u32) {
         match element {
             Element::Face(n) => (&self.faces, n),
             Element::Edge(n) => (&self.edges, n),
@@ -76,7 +96,7 @@ impl Body {
     }
 
     /// The name of `element`, if the body has it.
-    fn name(&self, element: Element) -> Option<&String> {
+    fn name(&self, element: Element) -> Option<&Arc<Name>> {
         let (names, n) = self.names(element);
         names.get(usize::try_from(n).ok()?.checked_sub(1)?)
     }
@@ -84,7 +104,7 @@ impl Body {
     /// The element of `kind`'s kind named `name`, if the body has one.
     fn find(&self, kind: Element, name: &str) -> Option<Element> {
         let (names, _) = self.names(kind);
-        let n = u32::try_from(names.iter().position(|x| x == name)? + 1).ok()?;
+        let n = u32::try_from(names.iter().position(|x| x.to_string() == name)? + 1).ok()?;
         Some(match kind {
             Element::Face(_) => Element::Face(n),
             Element::Edge(_) => Element::Edge(n),
@@ -126,20 +146,19 @@ pub struct ShownLines {
     pub colour: [u8; 4],
 }
 
-/// A shown sketch's lines: their points, kept to be read back, and the strips drawn.
+/// A shown sketch's lines: their points, kept to be read back, the strips drawn, and the box a
+/// fit takes the sketch by, its read's whole ([`model_box`]).
 struct SketchLines {
     points: Vec<Vec<[f64; 3]>>,
     strips: Strips,
     colour: [u8; 4],
+    fit: Option<[[f64; 3]; 2]>,
 }
 
-/// A document's view while another is shown ([`Viewport::switch`]).
+/// A document's view while another is shown ([`Viewport::switch`]): its camera, whatever is
+/// under way of it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct KeptView {
-    camera: Camera,
-    home: Camera,
-    navigated: bool,
-}
+pub struct KeptView(ViewCamera);
 
 /// The device, as it stands.
 enum Device {
@@ -161,11 +180,15 @@ pub struct Viewport {
     retry_delay: Duration,
     /// Whether the shown sketches are to be read again (the timeline listed them anew).
     sketches_stale: bool,
-    camera: Option<Camera>,
-    /// The camera the last read gave for the pane's named view: Home's.
-    home: Option<Camera>,
-    /// Whether the camera has been moved from the read's since Home.
-    navigated: bool,
+    /// The camera of the document shown, placed once its first read has answered.
+    looking: ViewCamera,
+    /// The camera the empty pane is drawn with till then: the document's shown before.
+    before: Option<Camera>,
+    /// Whether the read asked next is of the camera, not of the pane's named view: the model has
+    /// nothing for a named view to fit.
+    by_camera: bool,
+    /// The revision of the model the bodies were read from.
+    model: Option<Revision>,
     bodies: BTreeMap<u32, Body>,
     /// Each body's newest mesh read but not yet uploaded (the device still starting).
     waiting: BTreeMap<u32, Arc<Mesh>>,
@@ -277,9 +300,10 @@ impl Viewport {
             retry_at: None,
             retry_delay: RETRY_FIRST,
             sketches_stale: false,
-            camera: None,
-            home: None,
-            navigated: false,
+            looking: ViewCamera::default(),
+            before: None,
+            by_camera: false,
+            model: None,
             bodies: BTreeMap::new(),
             waiting: BTreeMap::new(),
             sketches: Vec::new(),
@@ -306,6 +330,7 @@ impl Viewport {
     pub fn model_changed(&mut self) {
         self.stale = true;
         self.retry_at = None;
+        self.by_camera = false;
     }
 
     /// The reads running cancelled and let go of (a session's close waits for every command
@@ -327,18 +352,11 @@ impl Viewport {
     /// for when it's shown again; none if it was never read.
     pub fn switch(&mut self, kept: Option<KeptView>) -> Option<KeptView> {
         self.stop();
-        let before = self.home.take().zip(self.camera.clone());
-        let before = before.map(|(home, camera)| KeptView {
-            camera,
-            home,
-            navigated: self.navigated,
-        });
-        self.navigated = false;
-        if let Some(kept) = kept {
-            self.camera = Some(kept.camera);
-            self.home = Some(kept.home);
-            self.navigated = kept.navigated;
-        }
+        self.before = self.camera().cloned();
+        let shown = kept.map_or_else(ViewCamera::default, |kept| kept.0);
+        let before = std::mem::replace(&mut self.looking, shown);
+        let before = before.placed().then_some(KeptView(before));
+        self.model = None;
         if let Device::Ready(gpu) = &mut self.device {
             for &body in self.bodies.keys() {
                 gpu.forget(body);
@@ -398,38 +416,152 @@ impl Viewport {
         matches!(self.device, Device::Ready(_))
     }
 
-    /// The camera the pane draws with: the one the meshes were read for, once one has
-    /// been, or where the pane has moved it since.
+    /// The camera the pane draws with: the document's, once its first read has placed it, and
+    /// till then the one the empty pane was left with, if any document has been read.
     pub fn camera(&self) -> Option<&Camera> {
-        self.camera.as_ref()
+        if self.looking.placed() {
+            Some(self.looking.camera())
+        } else {
+            self.before.as_ref()
+        }
     }
 
-    /// The camera `step` makes of the pane's, taken if it makes a view of the frame's size
-    /// ([`Camera::check`]); otherwise the view stays as it was. Whether it was taken.
+    /// The camera `step` makes of the document's, taken if it makes a view of the frame's size
+    /// ([`Camera::check`]), at once, ending any transition under way where it had reached;
+    /// otherwise the view stays as it was. Whether it was taken: never before the document's
+    /// first read, which places the view.
     pub fn navigate(&mut self, step: impl FnOnce(&Camera) -> Option<Camera>) -> bool {
-        let Some(moved) = self.camera.as_ref().and_then(step) else {
-            return false;
-        };
-        let [width, height] = self.size;
-        if moved.check(width.max(1), height.max(1)).is_err() {
+        if !self.looking.placed() {
             return false;
         }
-        self.camera = Some(moved);
-        self.navigated = true;
-        self.dirty = true;
-        // What's under the pointer has moved under it.
-        self.hover_moved = self.hover_at.is_some();
-        true
+        let [width, height] = self.size;
+        let moved = step(self.looking.camera())
+            .filter(|moved| moved.check(width.max(1), height.max(1)).is_ok());
+        let drawn = self.drawn_boxes();
+        let taken = self.looking.moved(moved, &drawn);
+        if taken {
+            self.view_moved();
+        }
+        taken
     }
 
-    /// The pane's named view again, as the last read gave it (the ViewCube's Home).
-    pub fn home(&mut self) {
-        if let Some(home) = &self.home {
-            self.camera = Some(home.clone());
-            self.navigated = false;
-            self.dirty = true;
-            self.hover_moved = self.hover_at.is_some();
+    /// Zooms by `scroll` points toward `cursor`, from the pane's centre, in a pane `height`
+    /// points high, stopping at the least view the bodies allow ([`ViewCamera::zoom`]). Whether
+    /// the view moved.
+    pub fn zoom(&mut self, scroll: f64, cursor: [f64; 2], height: f64) -> bool {
+        if !self.looking.placed() {
+            return false;
         }
+        let drawn = self.drawn_boxes();
+        let zoomed = self.looking.zoom(scroll, cursor, height, &drawn);
+        if zoomed {
+            self.view_moved();
+        }
+        zoomed
+    }
+
+    /// `ask`ed of the view: given at the next [`turn`](Self::turn) once the document's first
+    /// read has placed it, in place of any asked before it that hasn't been.
+    pub fn ask(&mut self, ask: ViewAsk) {
+        self.looking.ask(ask);
+    }
+
+    /// The pane's named view, which a document's first read is of: Home's.
+    pub fn view(&self) -> NamedView {
+        self.view
+    }
+
+    /// A press on the pane at `now`: a transition still moving ends where it was last drawn,
+    /// what was pressed on ([`ViewCamera::advance`]).
+    pub fn pressed(&mut self, now: f64) {
+        self.advance(now, true);
+    }
+
+    /// The view brought up to a paint of the pane at `size` pixels, before it's drawn: a
+    /// transition under way moved on to `motion`'s now, the view raised to the least the pane's
+    /// rows allow, and a view asked for given, moved to as `motion` says. Nothing before the
+    /// document's first read, or in a pane with no pixels, which there's no view to fit to.
+    pub fn turn(&mut self, size: [u32; 2], motion: Motion) {
+        if !self.looking.placed() || size.contains(&0) {
+            return;
+        }
+        self.advance(motion.now, false);
+        let was = self.looking.camera().clone();
+        let (fitted, drawn) = (self.fit_box(), self.drawn_boxes());
+        self.looking.give_asked(fitted, &drawn, size, motion);
+        if *self.looking.camera() != was {
+            self.view_moved();
+        }
+    }
+
+    /// Whether the view has somewhere to go at the next paint: a transition under way, or a view
+    /// asked for since the last [`turn`](Self::turn) that can now be given.
+    pub fn turning(&self) -> bool {
+        self.looking.placed() && (self.looking.transition().is_some() || self.looking.asked())
+    }
+
+    /// The transition under way moved on to `now` ([`ViewCamera::advance`]).
+    fn advance(&mut self, now: f64, pressed: bool) {
+        if self.looking.transition().is_some() {
+            let was = self.looking.camera().clone();
+            let drawn = self.drawn_boxes();
+            self.looking.advance(now, pressed, &drawn);
+            if *self.looking.camera() != was {
+                self.view_moved();
+            }
+        }
+    }
+
+    /// The view moved: drawn again, and what's under the pointer picked again, having moved
+    /// under it.
+    fn view_moved(&mut self) {
+        self.dirty = true;
+        self.hover_moved = self.hover_at.is_some();
+    }
+
+    /// The box a fit takes, Home, a named view, and Look At with it: the bodies' boxes and the
+    /// shown sketches', as Fusion's Fit takes every object shown (the egui app's `fit_bounds`).
+    fn fit_box(&self) -> Option<[[f64; 3]; 2]> {
+        joined(
+            self.bodies
+                .values()
+                .filter_map(|body| body.bounds)
+                .chain(self.lines.values().filter_map(|lines| lines.fit)),
+        )
+    }
+
+    /// The boxes of what the frame draws, which the renderer takes a view's least by: each
+    /// body's, and each shown sketch's lines'.
+    fn drawn_boxes(&self) -> Vec<[[f64; 3]; 2]> {
+        let lines = self.lines.values().filter_map(|lines| {
+            let (low, high) = lines.strips.bounds()?;
+            Some([low, high])
+        });
+        self.bodies
+            .values()
+            .filter_map(|body| body.drawn_box)
+            .chain(lines)
+            .collect()
+    }
+
+    /// The view raised to the least that what's drawn now allows, if it's under it.
+    fn clamp(&mut self) {
+        let drawn = self.drawn_boxes();
+        self.looking.clamp(&drawn);
+    }
+
+    /// The face selected, if one is.
+    pub fn selected_face(&self) -> Option<Face> {
+        let selected = self.selected.as_ref()?;
+        if !matches!(selected.element, Element::Face(_)) {
+            return None;
+        }
+        let body = self.bodies.get(&selected.body)?;
+        Some(Face {
+            revision: self.model?,
+            body: body.feature.clone(),
+            name: Arc::clone(body.name(selected.element)?),
+        })
     }
 
     /// How many bodies it holds.
@@ -503,8 +635,8 @@ impl Viewport {
     }
 
     /// The name the last mesh read gives `element` of `body`, if it has one.
-    pub fn name_of(&self, body: u32, element: Element) -> Option<&str> {
-        self.bodies.get(&body)?.name(element).map(String::as_str)
+    pub fn name_of(&self, body: u32, element: Element) -> Option<String> {
+        Some(self.bodies.get(&body)?.name(element)?.to_string())
     }
 
     /// For the tests: while `dropping`, each picking's answer is thrown away, as if it never
@@ -604,6 +736,7 @@ impl Viewport {
         if let Some(session) = session {
             self.read(sessions, session, sketch_ids);
         }
+        let camera = self.camera().cloned();
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
@@ -614,7 +747,7 @@ impl Viewport {
                 Err(e) => self.draw_fault = Some(e),
             }
         }
-        let Some(camera) = self.camera.clone() else {
+        let Some(camera) = camera else {
             return again;
         };
         let busy = gpu.in_flight();
@@ -804,20 +937,7 @@ impl Viewport {
             self.stale = true;
         }
         if self.stale && self.reading.is_none() && !self.size.contains(&0) {
-            self.stale = false;
-            let [width, height] = read_size(self.size);
-            self.reading = Some(sessions.meshes(
-                session,
-                ModelChoice::Current,
-                Meshes {
-                    view: Some(self.view),
-                    camera: None,
-                    width,
-                    height,
-                    features: None,
-                    held: Vec::new(),
-                },
-            ));
+            self.read_meshes(sessions, session);
         }
         if self.sketches_stale {
             self.sketches_stale = false;
@@ -840,7 +960,16 @@ impl Viewport {
                 Ok(response) => match response.result {
                     Ok(read) => {
                         self.retry_delay = RETRY_FIRST;
-                        self.took(read);
+                        self.took(read, response.model.map(|model| model.revision));
+                    }
+                    // A named view fits the bodies by their boxes: with none to fit (no body,
+                    // or one that couldn't be measured), the view stays as it is, and the
+                    // model is read for it. Never said: the view was the app's own ask.
+                    Err(problems) if !self.by_camera && nothing_to_fit(&problems) => {
+                        self.by_camera = true;
+                        self.looking.place(None);
+                        self.view_moved();
+                        self.read_meshes(sessions, session);
                     }
                     Err(problems) => {
                         self.read_problem = Some(problems.errors().first().map_or_else(
@@ -862,6 +991,7 @@ impl Viewport {
                     match lines {
                         Some(lines) => {
                             self.lines.insert(id, lines);
+                            self.clamp();
                         }
                         None => {
                             self.lines.remove(&id);
@@ -875,17 +1005,40 @@ impl Viewport {
         self.sketches = still;
     }
 
-    /// A mesh read taken: its camera, Home's, and the pane's unless it has been moved; each
-    /// body's mesh to upload and its names; and the selection found again by its name.
-    fn took(&mut self, read: MeshesRead) {
+    /// The model's meshes asked for, at the pane's size: for its named view, or, where the model
+    /// has nothing for one to fit, for the camera.
+    ///
+    /// SEAM: these and the shown sketches' are read of the published model before the first edits
+    /// are ported (the port's step 4): of the current one, they wait for its rebuild.
+    fn read_meshes<P: Clients + 'static>(
+        &mut self,
+        sessions: &Arc<Sessions<P>>,
+        session: &SessionId,
+    ) {
+        self.stale = false;
+        let [width, height] = read_size(self.size);
+        self.reading = Some(sessions.meshes(
+            session,
+            ModelChoice::Current,
+            Meshes {
+                view: (!self.by_camera).then_some(self.view),
+                camera: self.by_camera.then(|| self.looking.camera().clone()),
+                width,
+                height,
+                features: None,
+                held: Vec::new(),
+            },
+        ));
+    }
+
+    /// A mesh read of the model at revision `model` taken: each body's mesh to upload and its
+    /// names; the view placed, if it's the document's first ([`first_view`](Self::first_view));
+    /// and the selection found again by its name.
+    fn took(&mut self, read: MeshesRead, model: Option<Revision>) {
         self.reads += 1;
-        let camera = read.camera.camera();
-        if !self.navigated || self.home.is_none() {
-            // (Moved before the document's first read, it was another's that was moved.)
-            self.navigated = false;
-            self.camera = Some(camera.clone());
-        }
-        self.home = Some(camera);
+        self.model = model;
+        let first = !self.looking.placed();
+        self.looking.place(Some(read.camera.camera()));
         let mut bodies = BTreeMap::new();
         for meshed in read.bodies {
             let Some(body) = meshed.body else {
@@ -895,10 +1048,15 @@ impl Viewport {
                 self.waiting.insert(body, Arc::clone(mesh));
             }
             let names =
-                |elements: &[MeshElement]| elements.iter().map(|e| e.name.to_string()).collect();
+                |elements: &[MeshElement]| elements.iter().map(|e| Arc::clone(&e.name)).collect();
             bodies.insert(
                 body,
                 Body {
+                    bounds: meshed.bounds,
+                    drawn_box: meshed
+                        .bounds
+                        .or_else(|| meshed.mesh.as_deref().and_then(extent)),
+                    feature: meshed.feature,
                     faces: names(&meshed.faces),
                     edges: names(&meshed.edges),
                     vertices: names(&meshed.vertices),
@@ -912,6 +1070,10 @@ impl Viewport {
         }
         self.waiting.retain(|body, _| bodies.contains_key(body));
         self.bodies = bodies;
+        if first {
+            self.first_view();
+        }
+        self.clamp();
         self.read_problem = None;
         // The selection by its name, never its number, which the new meshes may give
         // another element: found again in the new read, or dropped if it's gone.
@@ -929,6 +1091,22 @@ impl Viewport {
         self.hovered = None;
         self.hover_moved = self.hover_at.is_some();
         self.dirty = true;
+    }
+
+    /// The document's first view: the pane's named view of the bodies just read, fitted to the
+    /// pane as it is. The read's own camera is of the pane as it was when it was asked (a window
+    /// resized since, or its side panes laid out at their kept widths, would show it cut off or
+    /// small), and to the nanometre; it's left only in a pane with no pixels to fit to. The
+    /// shown sketches, whose reads may or may not have come by now, aren't in it.
+    fn first_view(&mut self) {
+        if self.size.contains(&0) {
+            return;
+        }
+        let fitted = joined(self.bodies.values().filter_map(|body| body.bounds));
+        let drawn = self.drawn_boxes();
+        let named = ViewAsk::Named(self.view);
+        self.looking
+            .give(named, fitted, &drawn, self.size, Motion::JUMP);
     }
 
     /// A picking answered: what it found (an edge within the reach before the face under
@@ -951,7 +1129,7 @@ impl Viewport {
         }
         let hit = picking.edge.or(picking.hit);
         let found = hit.and_then(|pick| {
-            let name = self.bodies.get(&pick.body)?.name(pick.hit)?.clone();
+            let name = self.bodies.get(&pick.body)?.name(pick.hit)?.to_string();
             Some(Selected {
                 body: pick.body,
                 element: pick.hit,
@@ -1103,6 +1281,7 @@ fn sketch_lines(read: &SketchRead) -> Option<SketchLines> {
         points: strips,
         strips: drawn,
         colour: theme::sketch_state_colour(read.states.state),
+        fit: model_box(read),
     })
 }
 
@@ -1138,8 +1317,38 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::gpu::Pick;
-    use crate::testing::opened;
+    use crate::testing::{BLOCK, edit, opened, sessions, sessions_on};
+    use silico_core::fake::FakeKernel;
+    use silico_core::kernel::Op;
+    use silico_core::naming::{Maker, PrimitiveKind};
+    use silico_protocol::{Projection, Reply, ShapeSummary};
     use silico_ui::navigate;
+
+    const FACE: &str = "k7f2qx3m.box.Face1";
+    const EDGE: &str = "k7f2qx3m.box.Edge1";
+    const VERTEX: &str = "k7f2qx3m.box.Vertex1";
+
+    /// The names `texts` write, of a box's elements.
+    fn names(texts: &[&str]) -> Vec<Arc<Name>> {
+        let makers = |_: &FeatureId| Some(Maker::Itself(PrimitiveKind::Box));
+        texts
+            .iter()
+            .map(|text| Arc::new(Name::parse(text, &makers).unwrap()))
+            .collect()
+    }
+
+    /// The block's body, 40 × 20 × 10 mm, of one face, one edge, and one vertex.
+    fn block() -> Body {
+        let whole = Some([[0.0; 3], [40.0, 20.0, 10.0]]);
+        Body {
+            feature: FeatureId::new("k7f2qx3m").unwrap(),
+            bounds: whole,
+            drawn_box: whole,
+            faces: names(&[FACE]),
+            edges: names(&[EDGE]),
+            vertices: names(&[VERTEX]),
+        }
+    }
 
     /// A viewport on a device that never starts, holding one body of one face, one edge,
     /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
@@ -1150,14 +1359,7 @@ mod tests {
     ) -> (mpsc::Sender<Result<gpu::Started, Fault>>, Viewport) {
         let (starting, never) = mpsc::channel();
         let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
-        viewport.bodies.insert(
-            1,
-            Body {
-                faces: vec!["F".to_owned()],
-                edges: vec!["E".to_owned()],
-                vertices: vec!["V".to_owned()],
-            },
-        );
+        viewport.bodies.insert(1, block());
         viewport.asked = Some(Asked {
             frame,
             rect,
@@ -1213,7 +1415,7 @@ mod tests {
             Some(Selected {
                 body: 1,
                 element: Element::Edge(1),
-                name: "E".to_owned(),
+                name: EDGE.to_owned(),
             })
         );
         assert!(viewport.asked.is_none());
@@ -1425,39 +1627,360 @@ mod tests {
         assert!(viewport.reading.is_some() || viewport.reads == 1);
     }
 
+    /// `viewport` painted at `size` pixels till its next mesh read is taken.
+    fn read_once<P: Clients + 'static>(
+        viewport: &mut Viewport,
+        sessions: &Arc<Sessions<P>>,
+        session: &SessionId,
+        size: [u32; 2],
+    ) {
+        let reads = viewport.reads;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewport.reads == reads {
+            viewport.paint(sessions, Some(session), size, &[], 1.0);
+            assert!(Instant::now() < deadline, "the read was never answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `camera` onto the block's centre from its top, x across, `height` mm high.
+    #[track_caller]
+    fn top_of_the_block(camera: Option<&Camera>, height: f64) {
+        let camera = camera.unwrap();
+        // The block's diagonal, √(40² + 20² + 10²), above its centre.
+        let eye = [20.0, 10.0, 5.0 + 2100f64.sqrt()];
+        for (a, b) in [(camera.target, [20.0, 10.0, 5.0]), (camera.eye, eye)] {
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-9), "{camera:?}");
+        }
+        assert_eq!(camera.up, [0.0, 1.0, 0.0]);
+        let Projection::Orthographic { view_height } = camera.projection else {
+            panic!("{camera:?} isn't orthographic")
+        };
+        assert!((view_height - height).abs() < 1e-9, "{view_height}");
+    }
+
+    /// How high `camera`'s view is, in mm.
+    fn height(camera: &Camera) -> f64 {
+        let Projection::Orthographic { view_height } = camera.projection else {
+            panic!("{camera:?} isn't orthographic")
+        };
+        view_height
+    }
+
+    /// The least height of a view in a pane `rows` pixels high of what reaches `reach` mm from
+    /// its target: the renderer's, rows · reach / 2¹⁹, and a hundredth more.
+    fn least(rows: f64, reach: f64) -> f64 {
+        rows * reach / 524_288.0 * 1.01
+    }
+
+    /// `viewport` given a shown sketch, s0000001: a line between `ends`, fitted by `fit`.
+    fn shown(viewport: &mut Viewport, ends: [[f64; 3]; 2], fit: Option<[[f64; 3]; 2]>) {
+        let strip = ends.to_vec();
+        viewport.lines.insert(
+            FeatureId::new("s0000001").unwrap(),
+            SketchLines {
+                strips: Strips::new(vec![strip.clone()]).unwrap(),
+                points: vec![strip],
+                colour: [0; 4],
+                fit,
+            },
+        );
+    }
+
+    fn orbited(viewport: &mut Viewport) -> bool {
+        viewport.navigate(|camera| navigate::orbit(camera, 30.0, 10.0))
+    }
+
     #[test]
-    fn a_new_read_moves_a_view_never_navigated_and_keeps_one_that_was() {
+    fn a_documents_first_read_places_its_view_and_no_read_after_it_moves_it() {
         let refusing = Arc::new(AtomicBool::new(false));
         let (_dir, sessions, session) = opened(&refusing);
         let (_starting, mut viewport) = starting();
-        let read = |viewport: &mut Viewport, size: [u32; 2]| {
-            let reads = viewport.reads;
-            viewport.model_changed();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while viewport.reads == reads {
-                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
-                assert!(Instant::now() < deadline, "the read was never answered");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
         assert_eq!(viewport.bodies(), 0);
-        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.camera(), None);
+        // Nothing to turn, to zoom, or to press on yet.
+        assert!(!orbited(&mut viewport));
+        assert!(!viewport.zoom(100.0, [0.0, 0.0], 100.0));
+        viewport.pressed(0.0);
+        assert_eq!(viewport.camera(), None);
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
         assert_eq!(viewport.bodies(), 1);
-        let first = viewport.camera().cloned().unwrap();
-        // Read again for a pane of another shape: the view never navigated follows the read.
-        read(&mut viewport, [100, 200]);
-        let second = viewport.camera().cloned().unwrap();
-        assert_ne!(
-            second, first,
-            "the two reads gave one camera: the test proves nothing"
+        // The top of the block, 40 by 20, in a pane twice as wide as high: 1.1 · 20.
+        top_of_the_block(viewport.camera(), 22.0);
+        // Read again for a pane of another shape, twice as high as wide: the view stays, though
+        // the read's own is 1.1 · 80 mm high, as Home is there.
+        viewport.model_changed();
+        read_once(&mut viewport, &sessions, &session, [100, 200]);
+        top_of_the_block(viewport.camera(), 22.0);
+        viewport.ask(ViewAsk::Named(NamedView::Top));
+        assert!(viewport.turning());
+        viewport.turn([100, 200], Motion::JUMP);
+        assert!(!viewport.turning());
+        top_of_the_block(viewport.camera(), 88.0);
+        // Moved, it stays where it was moved to.
+        assert!(orbited(&mut viewport));
+        let moved = viewport.camera().cloned();
+        viewport.model_changed();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert_eq!(viewport.camera().cloned(), moved);
+    }
+
+    #[test]
+    fn a_documents_first_view_fits_the_pane_as_it_is_when_its_read_answers() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        // Asked in a pane twice as wide as high, where the top of the block, 40 by 20, is 1.1 ·
+        // 20 mm high, and answered in one twice as high as wide: 40 across is 80 up, 1.1 · 80.
+        let (_starting, mut viewport) = starting();
+        viewport.size = [200, 100];
+        viewport.read_meshes(&sessions, &session);
+        read_once(&mut viewport, &sessions, &session, [100, 200]);
+        top_of_the_block(viewport.camera(), 88.0);
+        // Answered in one with no pixels: the core's camera for the size it was asked at, its
+        // eye √(40² + 20² + 10²) = 45.82575694... above the block's centre, to the nanometre.
+        let (_starting, mut viewport) = starting();
+        viewport.size = [200, 100];
+        viewport.read_meshes(&sessions, &session);
+        read_once(&mut viewport, &sessions, &session, [0, 100]);
+        let camera = viewport.camera().unwrap();
+        assert_eq!(camera.eye, [20.0, 10.0, 50.825757]);
+        assert_eq!(
+            camera.projection,
+            Projection::Orthographic { view_height: 22.0 }
         );
-        assert_eq!(Some(&second), viewport.home.as_ref());
-        // Navigated, it stays where it was moved to, Home the read's.
-        assert!(viewport.navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) }));
-        let moved = viewport.camera().cloned().unwrap();
-        read(&mut viewport, [200, 100]);
-        assert_eq!(viewport.camera(), Some(&moved));
-        assert_eq!(viewport.home.as_ref(), Some(&first));
+    }
+
+    #[test]
+    fn a_documents_first_view_is_one_the_renderer_draws_with_a_sketch_far_off() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        // A line from the block's centre to 20,000 mm off: fitted to the block alone the view
+        // would be 22 mm high, and 1,000 rows need 38.5.
+        let centre = [20.0, 10.0, 5.0];
+        shown(&mut viewport, [centre, [20_020.0, 10.0, 5.0]], None);
+        read_once(&mut viewport, &sessions, &session, [2000, 1000]);
+        top_of_the_block(viewport.camera(), least(1000.0, 20_000.0));
+    }
+
+    #[test]
+    fn a_sketch_read_before_the_bodies_is_left_out_of_the_first_view_and_taken_by_fit() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        let fit = [[0.0, -60.0, 0.0], [0.0; 3]];
+        shown(&mut viewport, [[0.0; 3], [0.0, -30.0, 0.0]], Some(fit));
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        top_of_the_block(viewport.camera(), 22.0);
+        // With the sketch, 40 by 80 from the top, y from −60 to 20: 1.1 · 80 high, about −20.
+        viewport.ask(ViewAsk::Fit);
+        viewport.turn([200, 100], Motion::JUMP);
+        let camera = viewport.camera().unwrap();
+        assert!((camera.target[1] + 20.0).abs() < 1e-9, "{camera:?}");
+        assert!((height(camera) - 88.0).abs() < 1e-9, "{camera:?}");
+    }
+
+    #[test]
+    fn a_zoom_in_stops_at_the_least_the_block_allows_and_a_taller_pane_or_a_longer_block_raises_it()
+    {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        // Twenty octaves in, where twelve or so reach the least: from its centre the block
+        // reaches half its diagonal.
+        let half = 2100f64.sqrt() / 2.0;
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        top_of_the_block(viewport.camera(), least(100.0, half));
+        // Nor does a drag's step take it under.
+        let closer = Camera {
+            projection: Projection::Orthographic { view_height: 1e-4 },
+            ..viewport.camera().cloned().unwrap()
+        };
+        assert!(viewport.navigate(|_| Some(closer)));
+        top_of_the_block(viewport.camera(), least(100.0, half));
+        viewport.turn([200, 400], Motion::JUMP);
+        top_of_the_block(viewport.camera(), least(400.0, half));
+        // Made 400 long, its far corner is (380, 10, 5) from where the view looks.
+        edit(&sessions, &session, 400);
+        viewport.model_changed();
+        read_once(&mut viewport, &sessions, &session, [200, 400]);
+        top_of_the_block(viewport.camera(), least(400.0, 144_525f64.sqrt()));
+    }
+
+    #[test]
+    fn a_body_that_wasnt_measured_stops_a_zoom_in_by_its_meshs_extent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("block.silico");
+        std::fs::write(&path, BLOCK).unwrap();
+        let kernel = Arc::new(FakeKernel::new(1).unwrap());
+        kernel.answer_instead(|op| {
+            matches!(op, Op::Summarize { .. }).then(|| {
+                Reply::Summary(ShapeSummary {
+                    volume: 8000.0,
+                    area: 2800.0,
+                    center: [20.0, 10.0, 5.0],
+                    faces: 6,
+                    edges: 12,
+                    vertices: 8,
+                    bounds: None,
+                    valid: true,
+                })
+            })
+        });
+        let sessions = sessions_on(dir.path(), kernel);
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        viewport.turn([200, 100], Motion::JUMP);
+        // Nothing to fit, so it looks at the origin, which the block's far corner is its
+        // diagonal from.
+        assert_eq!(viewport.camera().unwrap().target, [0.0; 3]);
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        let high = height(viewport.camera().unwrap());
+        assert!((high - least(100.0, 2100f64.sqrt())).abs() < 1e-9, "{high}");
+    }
+
+    #[test]
+    fn a_shown_sketch_is_fitted_by_its_reads_whole_box_and_its_lines_raise_a_view_too_close() {
+        // A line from the origin 1,000 mm along x, and an arc over its far end, from (1010, 0)
+        // round by (1000, 10) to (990, 0), which isn't drawn yet.
+        let point = |id: &str, x: u32| {
+            format!(r#"{{"id": "{id}", "x": {x}, "y": 0, "construction": false}}"#)
+        };
+        let points = [
+            point("pa000001", 0),
+            point("pa000002", 1000),
+            point("pa000003", 1010),
+            point("pa000004", 990),
+        ]
+        .join(", ");
+        let sketch = format!(
+            r#",
+    {{"id": "s0000001", "type": "sketch", "v": 1, "name": "Far", "plane": "xy", "points": [{points}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [], "arcs": [{{"id": "aa000001", "center": "pa000002", "start": "pa000003", "end": "pa000004", "construction": false}}], "constraints": []}}
+  ]"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sketched.silico");
+        std::fs::write(&path, BLOCK.replace("\n  ]", &sketch)).unwrap();
+        let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert!(viewport.zoom(4000.0, [0.0, 0.0], 100.0));
+        top_of_the_block(viewport.camera(), least(100.0, 2100f64.sqrt() / 2.0));
+        let id = FeatureId::new("s0000001").unwrap();
+        viewport.sketches_changed();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewport.lines.is_empty() {
+            assert!(Instant::now() < deadline, "the sketch was never read");
+            std::thread::sleep(Duration::from_millis(5));
+            let listed = std::slice::from_ref(&id);
+            viewport.paint(&sessions, Some(&session), [200, 100], listed, 1.0);
+        }
+        // The line's far end is (980, −10, −5) from where the view looks.
+        top_of_the_block(viewport.camera(), least(100.0, 960_525f64.sqrt()));
+        let [low, high] = viewport.lines[&id].fit.unwrap();
+        for (corner, at) in [(low, [0.0; 3]), (high, [1010.0, 10.0, 0.0])] {
+            assert!(
+                (0..3).all(|k| (corner[k] - at[k]).abs() < 1e-9),
+                "{corner:?} against {at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_view_asked_for_before_the_first_read_is_given_once_that_read_has_placed_the_view() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        viewport.turn([200, 100], Motion::JUMP);
+        assert_eq!(viewport.camera(), None);
+        assert!(!viewport.turning());
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        // The pane's own first, the top; then the right, asked for, once the pane has pixels to
+        // fit it to.
+        top_of_the_block(viewport.camera(), 22.0);
+        assert!(viewport.turning());
+        viewport.turn([200, 0], Motion::JUMP);
+        assert!(viewport.turning());
+        viewport.dirty = false;
+        viewport.hover_at = Some([3, 3]);
+        viewport.hover_moved = false;
+        viewport.turn([200, 100], Motion::JUMP);
+        assert!(!viewport.turning());
+        let right = viewport.camera().cloned().unwrap();
+        assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
+        // Drawn, and what's under the pointer picked, again.
+        assert!(viewport.dirty && viewport.hover_moved);
+        // Asked where it is: nothing moves, and nothing is drawn for it.
+        viewport.dirty = false;
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        viewport.turn([200, 100], Motion::JUMP);
+        assert!(!viewport.dirty && !viewport.turning());
+    }
+
+    #[test]
+    fn a_view_easing_there_is_drawn_again_at_each_paint_that_has_moved_it_and_at_no_other() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        viewport.hover_at = Some([3, 3]);
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        // Begun at 10 s where it was, halfway at 10.1, and there once its 0.2 s are up: at each
+        // paint that finds it moved, what's under the pointer is picked again too.
+        let paints = [
+            (10.0, false),
+            (10.1, true),
+            (10.1, false),
+            (10.3, true),
+            (10.3, false),
+        ];
+        for (at, (now, moved)) in paints.into_iter().enumerate() {
+            viewport.dirty = false;
+            viewport.hover_moved = false;
+            viewport.turn([200, 100], Motion { now, seconds: 0.2 });
+            let drawn = (viewport.dirty, viewport.hover_moved);
+            assert_eq!(drawn, (moved, moved), "paint {at}, at {now} s");
+        }
+        assert!(!viewport.turning());
+        let right = viewport.camera().cloned().unwrap();
+        assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_part_with_nothing_to_fit_is_read_for_its_camera_and_nothing_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.silico");
+        let start = BLOCK.find("\"features\"").unwrap();
+        std::fs::write(&path, format!("{}\"features\": []}}\n", &BLOCK[..start])).unwrap();
+        let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert_eq!(viewport.bodies(), 0);
+        assert_eq!(viewport.fault(), None);
+        assert_eq!(viewport.retry_at(), None);
+        // The isometric view of a 100 mm cube about the origin, as the egui app's.
+        let stand_in = viewport.camera().cloned().unwrap();
+        assert_eq!(&stand_in, ViewCamera::default().camera());
+        assert_eq!(stand_in.target, [0.0; 3]);
+        // Home fits that cube: 1.1 · 100 mm high from the top, in a pane wider than high.
+        viewport.ask(ViewAsk::Named(NamedView::Top));
+        viewport.turn([200, 100], Motion::JUMP);
+        let home = viewport.camera().cloned().unwrap();
+        let Projection::Orthographic { view_height } = home.projection else {
+            panic!("{home:?} isn't orthographic")
+        };
+        assert!((view_height - 110.0).abs() < 1e-9 && home.up == [0.0, 1.0, 0.0]);
+        // A block made in it is read, and the view stays; Fit fits it.
+        edit(&sessions, &session, 40);
+        viewport.model_changed();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert_eq!(viewport.bodies(), 1);
+        assert_eq!(viewport.camera(), Some(&home));
+        viewport.ask(ViewAsk::Fit);
+        viewport.turn([200, 100], Motion::JUMP);
+        top_of_the_block(viewport.camera(), 22.0);
     }
 
     #[test]
@@ -1465,28 +1988,16 @@ mod tests {
         let refusing = Arc::new(AtomicBool::new(false));
         let (_dir, sessions, session) = opened(&refusing);
         let (_starting, mut viewport) = starting();
-        let read = |viewport: &mut Viewport, size: [u32; 2]| {
-            let reads = viewport.reads;
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while viewport.reads == reads {
-                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
-                assert!(Instant::now() < deadline, "the read was never answered");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
-        let orbit = |viewport: &mut Viewport| {
-            assert!(viewport.navigate(|camera| navigate::orbit(camera, 30.0, 10.0)));
-        };
         // Never read, it has no view to keep.
         assert_eq!(viewport.switch(None), None);
-        read(&mut viewport, [200, 100]);
-        let home = viewport.home.clone();
-        orbit(&mut viewport);
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        let home = viewport.camera().cloned();
+        assert!(orbited(&mut viewport));
         let left_at = viewport.camera().cloned();
         viewport.selected = Some(Selected {
             body: 1,
             element: Element::Face(1),
-            name: "F".to_owned(),
+            name: FACE.to_owned(),
         });
         viewport.retry_delay = RETRY_MOST;
         let kept = viewport.switch(None);
@@ -1495,18 +2006,105 @@ mod tests {
         assert_eq!(viewport.selected(), None);
         assert_eq!(viewport.retry_delay, RETRY_FIRST);
         assert!(viewport.stale && viewport.dirty && viewport.waiting.is_empty());
-        // Moved before the other's first read, the view is still the read's.
+        // Till the other's first read its empty pane is drawn from where the first was left,
+        // which nothing turns; and then its view is the read's.
         assert_eq!(viewport.camera().cloned(), left_at);
-        orbit(&mut viewport);
-        read(&mut viewport, [200, 100]);
+        assert!(!orbited(&mut viewport));
+        assert!(!viewport.zoom(100.0, [0.0, 0.0], 100.0));
+        assert_eq!(viewport.camera().cloned(), left_at);
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
         assert_eq!(viewport.camera().cloned(), home);
         // The first again: as it was left, kept through its next read, and Home its own.
         assert!(viewport.switch(kept).is_some());
         assert_eq!(viewport.camera().cloned(), left_at);
-        read(&mut viewport, [200, 100]);
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
         assert_eq!(viewport.camera().cloned(), left_at);
-        viewport.home();
+        viewport.ask(ViewAsk::Named(NamedView::Top));
+        viewport.turn([200, 100], Motion::JUMP);
         assert_eq!(viewport.camera().cloned(), home);
+    }
+
+    #[test]
+    fn a_document_left_mid_transition_is_on_the_view_asked_for_when_its_shown_again() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        let top = viewport.camera().cloned();
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        let at = |now: f64| Motion { now, seconds: 0.2 };
+        viewport.turn([200, 100], at(1.0));
+        viewport.turn([200, 100], at(1.1));
+        assert_ne!(viewport.camera().cloned(), top);
+        let kept = viewport.switch(None);
+        assert!(!viewport.turning());
+        viewport.switch(kept);
+        viewport.turn([200, 100], at(9.0));
+        assert!(!viewport.turning());
+        let right = viewport.camera().unwrap();
+        assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
+        assert_eq!(right.target, [20.0, 10.0, 5.0]);
+    }
+
+    #[test]
+    fn a_fit_takes_the_shown_sketches_with_the_bodies_and_a_views_least_what_is_drawn() {
+        let (_starting, mut viewport) = starting();
+        let strip = vec![[0.0, 0.0, 0.0], [0.0, -30.0, 0.0]];
+        let id = FeatureId::new("s0000001").unwrap();
+        viewport.lines.insert(
+            id.clone(),
+            SketchLines {
+                strips: Strips::new(vec![strip.clone()]).unwrap(),
+                points: vec![strip],
+                colour: [0; 4],
+                fit: Some([[0.0, -60.0, 0.0], [0.0; 3]]),
+            },
+        );
+        assert_eq!(viewport.fit_box(), Some([[0.0, -60.0, 0.0], [0.0; 3]]));
+        assert_eq!(viewport.drawn_boxes(), [[[0.0, -30.0, 0.0], [0.0; 3]]]);
+        viewport.bodies.insert(1, block());
+        assert_eq!(
+            viewport.fit_box(),
+            Some([[0.0, -60.0, 0.0], [40.0, 20.0, 10.0]])
+        );
+        // A body that wasn't measured is drawn in its mesh's extent, and fitted by none.
+        viewport.lines.remove(&id);
+        let unmeasured = Body {
+            bounds: None,
+            ..block()
+        };
+        viewport.bodies.insert(1, unmeasured);
+        assert_eq!(viewport.fit_box(), None);
+        assert_eq!(viewport.drawn_boxes(), [[[0.0; 3], [40.0, 20.0, 10.0]]]);
+    }
+
+    #[test]
+    fn the_face_selected_is_asked_of_by_its_bodys_feature_its_name_and_its_models_revision() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        assert_eq!(viewport.selected_face(), None);
+        let select = |viewport: &mut Viewport, element: Element| {
+            let name = viewport.name_of(1, element).unwrap();
+            viewport.selected = Some(Selected {
+                body: 1,
+                element,
+                name,
+            });
+        };
+        select(&mut viewport, Element::Face(2));
+        let face = viewport.selected_face().unwrap();
+        assert_eq!(face.body.as_str(), "k7f2qx3m");
+        assert_eq!(face.name.to_string(), "k7f2qx3m.box.Face2");
+        assert_eq!(
+            Some(face.revision),
+            sessions.status(&session).session.map(|s| s.revision)
+        );
+        for other in [Element::Edge(1), Element::Vertex(1)] {
+            select(&mut viewport, other);
+            assert_eq!(viewport.selected_face(), None);
+        }
     }
 
     #[test]
@@ -1529,7 +2127,7 @@ mod tests {
             paints: 0,
         });
         viewport.picked(&answer(6, rect, Element::Face(1)));
-        assert_eq!(viewport.hovered.map(|h| h.name), Some("F".to_owned()));
+        assert_eq!(viewport.hovered.map(|h| h.name), Some(FACE.to_owned()));
     }
 
     #[test]
@@ -1720,7 +2318,7 @@ mod tests {
         viewport.hovered = Some(Selected {
             body: 1,
             element: Element::Face(1),
-            name: "F".to_owned(),
+            name: FACE.to_owned(),
         });
         let meshes = |viewport: &mut Viewport| {
             let id = FeatureId::new("s0000001").unwrap();

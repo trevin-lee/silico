@@ -145,6 +145,53 @@ fn a_rebuild_a_published_read_started_stops_by_name_and_no_frame_starts_it_again
 }
 
 #[test]
+fn a_published_read_that_meets_a_newer_revisions_stop_leaves_it_stopped() {
+    // A read of revision 2, which nothing has built, meets revision 3's rebuild started by a
+    // check and stopped by its cancel. With the stop between the read's look at the session
+    // and its look at the rebuilds, it started revision 2's rebuild, and the stop was lost
+    // with it: the app's next frame then started revision 3's again (#857).
+    let f = opened(BOX);
+    assert_eq!(check_current(&f), Revision::OPENED);
+    f.begin();
+    assert_eq!(f.edit(SPHERE), Revision(2));
+    let _hold = f.kernel.hold(is_longer_box);
+    let answer = read_as_the_session_moves_on(&f, || {
+        // Revision 2's rebuild, if the read has started it, over and recorded: the box below
+        // is the only request running.
+        let watchers = std::mem::replace(&mut lock(&f.session().rebuilds).watchers, Threads::new());
+        watchers.join();
+        assert_eq!(
+            f.edit(&BOX.replace("\"length\": 40", "\"length\": 41")),
+            Revision(3)
+        );
+        let check = f
+            .sessions
+            .check(&f.id, CheckModel::Current { fresh: false });
+        assert!(f.kernel.wait_running(1, WAIT));
+        assert_eq!(
+            f.sessions
+                .cancel(&f.id, Cancellable::Rebuild)
+                .result
+                .unwrap(),
+            STOPPED
+        );
+        assert_eq!(
+            check.wait().result.unwrap_err().errors(),
+            [cancelled("check")]
+        );
+    });
+    assert_eq!(
+        read_of(answer),
+        (Revision(2), Revision::OPENED, "k7f2qx3m".to_owned())
+    );
+    assert_eq!(status(&f).rebuild.state, RebuildState::Stopped);
+    // A frame since doesn't start it again.
+    f.sessions.published(&f.id).result.unwrap();
+    assert_eq!(status(&f).rebuild.state, RebuildState::Stopped);
+    assert_eq!(f.made(is_longer_box), 1);
+}
+
+#[test]
 fn a_check_waiting_on_the_rebuild_cancel_names_answers_cancelled() {
     let f = opened(BOX);
     let _hold = f.kernel.hold(is_box);

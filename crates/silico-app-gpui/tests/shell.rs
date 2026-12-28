@@ -6,13 +6,14 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    Action as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, OwnedMenuItem, ParentElement as _, Render,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
     px, size,
 };
 use silico_app_gpui::gpu::{Element, frame_size};
@@ -21,9 +22,12 @@ use silico_app_gpui::{Adapter, Shell, Start, actions};
 use silico_core::command::{SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::fake::FakeKernel;
-use silico_core::kernel::Clients;
+use silico_core::kernel::{Clients, Op};
 use silico_core::views::NamedView;
+use silico_core::{Error, ErrorCode};
+use silico_protocol::{Camera, Projection, Reply, Surface};
 use silico_ui::pane_widths::{KeptLayout, Widths};
+use tracing_subscriber::layer::{Layer, SubscriberExt as _};
 
 mod common;
 use common::fake::{BLOCK, edit, sessions, sessions_on};
@@ -103,7 +107,8 @@ fn window_of<'a, P: Clients + 'static>(
     let made: Rc<RefCell<Option<Entity<Shell<P>>>>> = Rc::default();
     let keep = Rc::clone(&made);
     let sessions = Arc::clone(sessions);
-    let (_, vcx) = cx.add_window_view(move |window, cx| {
+    // Opened at its size, as the app's window is, not resized once its first reads are out.
+    let opened = cx.open_window(size(px(1344.0), px(634.0)), move |window, cx| {
         let shell = cx.new(|cx| Shell::new(sessions, start, cx));
         actions::install(&shell, window, cx);
         *keep.borrow_mut() = Some(shell.clone());
@@ -114,8 +119,9 @@ fn window_of<'a, P: Clients + 'static>(
             gpui_core::Root::new(shell, window, cx)
         }
     });
+    let vcx = VisualTestContext::from_window(opened.into(), cx).into_mut();
+    vcx.run_until_parked();
     let shell = made.borrow().clone().unwrap();
-    vcx.simulate_resize(size(px(1344.0), px(634.0)));
     (vcx, shell)
 }
 
@@ -767,7 +773,12 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
                 ["part.silico", "two.silico"].map(|name| selected(vcx, name))
             };
             assert_eq!(chosen(vcx), [Some(true), Some(false)]);
+            // What Look At says of the one isn't said of the other.
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At:"));
             press(vcx, &shell, "document-s2");
+            assert!(!says(vcx, "Look At:"));
             assert_eq!(chosen(vcx), [Some(false), Some(true)]);
             assert_eq!(read(vcx, &shell, |s, _| s.kept_views()), 1);
             assert_eq!(
@@ -1095,6 +1106,653 @@ fn the_documents_are_looked_after_with_no_window_drawn() {
                 std::thread::sleep(Duration::from_millis(10));
                 cx.run_until_parked();
             }
+            close(cx, shell);
+        },
+    );
+}
+
+// ---- The view: Fit, Home, the named views, and Look At ----
+//
+// Each by hand on the block, 40 × 20 × 10 mm at the origin, in the canvas, 800 × 540 points: onto
+// the block's centre, (20, 10, 5), from its diagonal, √2100 mm, away, and 1.1 times as high as the
+// larger of its extent up the image and its extent across it times 540 / 800. From the front, 1.1 ·
+// max(10, 27) = 29.7 mm; from the right, 1.1 · max(10, 13.5) = 14.85; from the top, 1.1 · max(20,
+// 27) = 29.7; and from the top, front, and right, its extent across (40 + 20) / √2 and up (40 + 20
+// + 2 · 10) / √6, 1.1 · 80 / √6.
+
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+const Y: [f64; 3] = [0.0, 1.0, 0.0];
+
+/// The shell's window on the block, read, its view placed at the top.
+fn viewing<'a, P: Clients + 'static>(
+    cx: &'a mut TestAppContext,
+    dir: &std::path::Path,
+    sessions: &Arc<Sessions<P>>,
+) -> (&'a mut VisualTestContext, Entity<Shell<P>>) {
+    let path = dir.join("block.silico");
+    std::fs::write(&path, BLOCK).unwrap();
+    let start = Start {
+        path: Some(path),
+        ..untitled()
+    };
+    let (vcx, shell) = window(cx, sessions, start);
+    vcx.simulate_accessibility_activation();
+    until(vcx, &shell, "the block is read", |s, _| {
+        s.viewport().ready() && s.viewport().bodies() == 1
+    });
+    looks(&camera(vcx, &shell), Z, Y, 29.7);
+    (vcx, shell)
+}
+
+/// Whether GPUI is told to reduce motion: a view asked for is then there at once.
+fn reduce_motion(vcx: &mut VisualTestContext, reduce: bool) {
+    vcx.update(|_, cx| cx.set_reduce_motion(reduce));
+    vcx.run_until_parked();
+}
+
+fn camera<P: Clients + 'static>(vcx: &mut VisualTestContext, shell: &Entity<Shell<P>>) -> Camera {
+    read(vcx, shell, |s, _| s.viewport().camera().cloned()).unwrap()
+}
+
+/// `camera` onto the block's centre from `toward`, a unit vector, its diagonal away, `up` up the
+/// image, `high` mm high.
+#[track_caller]
+fn looks(camera: &Camera, toward: [f64; 3], up: [f64; 3], high: f64) {
+    let target = [20.0, 10.0, 5.0];
+    let eye: [f64; 3] = std::array::from_fn(|k| target[k] + toward[k] * 2100f64.sqrt());
+    for (a, b) in [(camera.target, target), (camera.eye, eye), (camera.up, up)] {
+        assert!(
+            (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9),
+            "{camera:?} against {b:?}"
+        );
+    }
+    let Projection::Orthographic { view_height } = camera.projection else {
+        panic!("{camera:?} isn't orthographic")
+    };
+    assert!(
+        (view_height - high).abs() < 1e-9,
+        "{view_height} against {high}"
+    );
+}
+
+/// The canvas's centre, in the window's points: (248 + 400, 30 + 270).
+fn centre() -> gpui::Point<gpui::Pixels> {
+    point(px(648.0), px(300.0))
+}
+
+/// The wheel turned by `points` over the canvas's centre.
+fn scroll(vcx: &mut VisualTestContext, points: f32) {
+    vcx.simulate_event(ScrollEvent {
+        position: centre(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(points))),
+        ..Default::default()
+    });
+}
+
+/// `ms` later by GPUI's clock, the frame the window asked for drawn: it's to have asked for one.
+#[track_caller]
+fn later(vcx: &mut VisualTestContext, ms: u64) {
+    vcx.executor().advance_clock(Duration::from_millis(ms));
+    vcx.run_until_parked();
+    assert!(next_frames(vcx) > 0, "the window asked for no frame");
+    vcx.run_until_parked();
+}
+
+/// The frames the window asks for drawn, and no other, till it asks for none. Each waits for the
+/// one before to be off the GPU: a frame put off for it would ask for another, whatever the
+/// window asks.
+fn rest<P: Clients + 'static>(vcx: &mut VisualTestContext, shell: &Entity<Shell<P>>) {
+    let started = Instant::now();
+    vcx.run_until_parked();
+    loop {
+        let busy = vcx.update(|_, cx| {
+            shell.update(cx, |s, _| {
+                s.viewport_mut().gpu_mut().is_some_and(|gpu| {
+                    gpu.poll();
+                    gpu.in_flight()
+                })
+            })
+        });
+        if !busy && next_frames(vcx) == 0 {
+            return;
+        }
+        assert!(started.elapsed() < PATIENCE, "the window never rested");
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+}
+
+#[test]
+fn a_view_asked_for_is_drawn_with_nothing_else_asking_for_a_frame() {
+    on_lavapipe(
+        "a_view_asked_for_is_drawn_with_nothing_else_asking_for_a_frame",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            rest(vcx, &shell);
+            let frames = read(vcx, &shell, |s, _| s.viewport().frames());
+            // The key alone: a `step` would ask for a frame for it.
+            command(vcx, "1");
+            rest(vcx, &shell);
+            looks(&camera(vcx, &shell), [0.0, -1.0, 0.0], Z, 29.7);
+            assert!(read(vcx, &shell, |s, _| s.viewport().frames()) > frames);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn the_views_keys_and_menus_fit_the_block_from_each_side() {
+    on_lavapipe(
+        "the_views_keys_and_menus_fit_the_block_from_each_side",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let (d, e) = (1.0 / 3f64.sqrt(), 1.0 / 6f64.sqrt());
+            let isometric = ([d, -d, d], [-e, e, 2.0 * e], 1.1 * 80.0 * e);
+            let views = [
+                ("1", ([0.0, -1.0, 0.0], Z, 29.7)),
+                ("2", ([0.0, 1.0, 0.0], Z, 29.7)),
+                ("3", ([-1.0, 0.0, 0.0], Z, 14.85)),
+                ("4", ([1.0, 0.0, 0.0], Z, 14.85)),
+                ("5", (Z, Y, 29.7)),
+                ("6", ([0.0, 0.0, -1.0], Y, 29.7)),
+                ("7", isometric),
+            ];
+            for (key, (toward, up, high)) in views {
+                command(vcx, key);
+                step(vcx, &shell);
+                looks(&camera(vcx, &shell), toward, up, high);
+            }
+
+            // Moved off and zoomed out, then fitted as it looks: by F6, by a middle double-click,
+            // and by the right click's menu; and back to the top by Home and by the menu's.
+            let (toward, up, high) = isometric;
+            let middle = |vcx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>, clicks| {
+                vcx.simulate_event(MouseDownEvent {
+                    position: centre(),
+                    button: MouseButton::Middle,
+                    click_count: clicks,
+                    ..Default::default()
+                });
+                vcx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::none());
+                vcx.simulate_event(MouseUpEvent {
+                    position: to,
+                    button: MouseButton::Middle,
+                    click_count: clicks,
+                    ..Default::default()
+                });
+                step(vcx, &shell);
+            };
+            let aside = |vcx: &mut VisualTestContext| {
+                middle(vcx, centre() + point(px(90.0), px(-40.0)), 1);
+                scroll(vcx, -100.0);
+                step(vcx, &shell);
+                assert_ne!(camera(vcx, &shell).target, [20.0, 10.0, 5.0]);
+            };
+            aside(vcx);
+            vcx.simulate_keystrokes("f6");
+            step(vcx, &shell);
+            looks(&camera(vcx, &shell), toward, up, high);
+            // A double-click that was dragged is a pan, and one click is nothing.
+            middle(vcx, centre() + point(px(30.0), px(0.0)), 2);
+            let panned = camera(vcx, &shell);
+            assert_ne!(panned.target, [20.0, 10.0, 5.0]);
+            middle(vcx, centre(), 1);
+            assert_eq!(camera(vcx, &shell), panned);
+            middle(vcx, centre(), 2);
+            looks(&camera(vcx, &shell), toward, up, high);
+            let menu = |vcx: &mut VisualTestContext, item: &'static str| {
+                vcx.simulate_mouse_down(centre(), MouseButton::Right, Modifiers::none());
+                vcx.simulate_mouse_up(centre(), MouseButton::Right, Modifiers::none());
+                step(vcx, &shell);
+                assert!(says(vcx, "Fit") && says(vcx, "Home view"));
+                press(vcx, &shell, item);
+                assert!(!read(vcx, &shell, |s, _| s.menu_open()));
+                step(vcx, &shell);
+            };
+            aside(vcx);
+            menu(vcx, "viewport-menu-fit");
+            looks(&camera(vcx, &shell), toward, up, high);
+            menu(vcx, "viewport-menu-home");
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+            command(vcx, "1");
+            vcx.simulate_keystrokes("home");
+            step(vcx, &shell);
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+
+            // The menu bar's, each by its name and the action it asks for, the keys' own above.
+            let menus = vcx.update(|_, cx| cx.get_menus()).unwrap();
+            let view = menus.iter().find(|menu| menu.name == "View").unwrap();
+            let listed: Vec<(&str, &str)> = view
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    OwnedMenuItem::Action { name, action, .. } => {
+                        Some((name.as_ref(), action.name()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                listed,
+                [
+                    ("Fit", actions::Fit.name()),
+                    ("Home view", actions::HomeView.name()),
+                    ("Front", actions::Front.name()),
+                    ("Back", actions::Back.name()),
+                    ("Left", actions::Left.name()),
+                    ("Right", actions::Right.name()),
+                    ("Top", actions::Top.name()),
+                    ("Bottom", actions::Bottom.name()),
+                    ("Isometric", actions::Isometric.name()),
+                    ("Look At", actions::LookAt.name()),
+                ]
+            );
+            vcx.dispatch_action(actions::Left);
+            step(vcx, &shell);
+            looks(&camera(vcx, &shell), [-1.0, 0.0, 0.0], Z, 14.85);
+
+            // Not while the person is asked something, which comes first.
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            edit(&sessions, &id, 41);
+            step(vcx, &shell);
+            command(vcx, "w");
+            step(vcx, &shell);
+            assert!(drawn(vcx, "asking-cancel").is_some());
+            let before = camera(vcx, &shell);
+            command(vcx, "1");
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), before);
+            assert!(!says(vcx, "Look At:"));
+            press(vcx, &shell, "asking-cancel");
+            assert_eq!(camera(vcx, &shell), before);
+            command(vcx, "1");
+            step(vcx, &shell);
+            assert_ne!(camera(vcx, &shell), before);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_view_asked_for_eases_there_over_200_ms_and_a_press_or_the_wheel_ends_it_where_it_is() {
+    on_lavapipe(
+        "a_view_asked_for_eases_there_over_200_ms_and_a_press_or_the_wheel_ends_it_where_it_is",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            command(vcx, "1");
+            step(vcx, &shell);
+            let front = camera(vcx, &shell);
+            looks(&front, [0.0, -1.0, 0.0], Z, 29.7);
+            reduce_motion(vcx, false);
+
+            // From the front to the right, a quarter turn, its height from 29.7 to 14.85 mm. It
+            // starts where it is; 50 ms on, 2 · ¼² = ⅛ of the way; 100 ms on, half; and once its
+            // 200 ms are up it's there, and the window at rest.
+            let turned = |degrees: f64| {
+                let a = degrees.to_radians();
+                [libm::sin(a), -libm::cos(a), 0.0]
+            };
+            let frames = read(vcx, &shell, |s, _| s.viewport().frames());
+            command(vcx, "4");
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), front);
+            later(vcx, 50);
+            looks(&camera(vcx, &shell), turned(11.25), Z, 27.843_75);
+            later(vcx, 50);
+            looks(&camera(vcx, &shell), turned(45.0), Z, 22.275);
+            later(vcx, 101);
+            looks(&camera(vcx, &shell), [1.0, 0.0, 0.0], Z, 14.85);
+            let started = Instant::now();
+            while next_frames(vcx) > 0 {
+                assert!(started.elapsed() < PATIENCE, "the window never rested");
+                std::thread::sleep(Duration::from_millis(10));
+                vcx.run_until_parked();
+            }
+            assert!(read(vcx, &shell, |s, _| s.viewport().frames()) > frames);
+
+            // Pressed on halfway back to the front, it stays where it was drawn.
+            command(vcx, "1");
+            step(vcx, &shell);
+            later(vcx, 100);
+            let half = camera(vcx, &shell);
+            looks(&half, turned(45.0), Z, 22.275);
+            vcx.executor().advance_clock(Duration::from_millis(50));
+            vcx.simulate_mouse_down(centre(), MouseButton::Left, Modifiers::none());
+            for _ in 0..3 {
+                vcx.executor().advance_clock(Duration::from_millis(100));
+                step(vcx, &shell);
+                assert_eq!(camera(vcx, &shell), half);
+            }
+            vcx.simulate_mouse_up(centre(), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), half);
+
+            // Zoomed halfway on to the right, 67.5° round and 18.5625 mm high, it's twice as high
+            // from there, and goes no farther.
+            command(vcx, "4");
+            step(vcx, &shell);
+            later(vcx, 100);
+            looks(&camera(vcx, &shell), turned(67.5), Z, 18.5625);
+            scroll(vcx, -200.0);
+            for _ in 0..3 {
+                step(vcx, &shell);
+                looks(&camera(vcx, &shell), turned(67.5), Z, 37.125);
+                vcx.executor().advance_clock(Duration::from_millis(100));
+            }
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
+    on_lavapipe(
+        "look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none",
+        || {
+            // The fake kernel's faces, each described as a plane's with this normal: whichever is
+            // clicked (they lie on one triangle), the view turns to it.
+            const NORMAL: [f64; 3] = [0.6, -0.8, 0.0];
+            let dir = tempfile::tempdir().unwrap();
+            let kernel = Arc::new(FakeKernel::new(1).unwrap());
+            kernel.answer_instead(|op| {
+                let Op::DescribeAll { shape } = op else {
+                    return None;
+                };
+                let mut description = FakeKernel::described(shape)?;
+                for face in &mut description.faces {
+                    face.surface = Surface::Plane {
+                        normal: NORMAL,
+                        location: [0.0; 3],
+                    };
+                }
+                Some(Reply::DescribedAll(description))
+            });
+            let sessions = sessions_on(dir.path(), kernel);
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let top = camera(vcx, &shell);
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
+            assert_eq!(camera(vcx, &shell), top);
+            // Another view asked for lets that go.
+            command(vcx, "5");
+            step(vcx, &shell);
+            assert!(!says(vcx, "Look At:"));
+            assert_eq!(camera(vcx, &shell), top);
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
+
+            // A click on the faces' triangle, (0, 0), (40, 0), (0, 20) from the top, at (8, 10):
+            // 12 mm left of the centre at 29.7 / 540 = 0.055 mm a point.
+            let at = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(at, Modifiers::none());
+            rest(vcx, &shell);
+            let picked = read(vcx, &shell, |s, _| s.viewport().selected().cloned()).unwrap();
+            assert!(matches!(picked.element, Element::Face(_)), "{picked:?}");
+            // Its name said in place of what Look At did.
+            assert!(says(vcx, &picked.name));
+            assert!(!says(vcx, "Look At:"));
+            // Till the core has measured it, that's what's said, or nothing, where its measure
+            // came in the frame just drawn; then the view turns.
+            let started = Instant::now();
+            loop {
+                command(vcx, "8");
+                step(vcx, &shell);
+                if camera(vcx, &shell) != top {
+                    break;
+                }
+                assert!(
+                    says(vcx, "Look At: the face selected isn't measured yet.")
+                        || !says(vcx, "Look At:")
+                );
+                assert!(started.elapsed() < PATIENCE, "the face was never measured");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Across, along (0.8, 0.6): 40 · 0.8 + 20 · 0.6 = 44 mm, 29.7 of the pane's height,
+            // more than the 10 up.
+            looks(&camera(vcx, &shell), NORMAL, Z, 1.1 * 29.7);
+            assert!(!says(vcx, "Look At:"));
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                Some(picked)
+            );
+            // A click clear of the block, level with the nav bar but well to its left, selects
+            // nothing, which is said with nothing else asking for a frame, and there's nothing to
+            // look at again.
+            let [_, top_of_bar, _, high_of_bar] = drawn(vcx, "viewport-nav").unwrap();
+            let clear = point(px(268.0), px(top_of_bar + high_of_bar / 2.0));
+            vcx.simulate_click(clear, Modifiers::none());
+            rest(vcx, &shell);
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                None
+            );
+            assert!(says(vcx, "Nothing selected"));
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
+            looks(&camera(vcx, &shell), NORMAL, Z, 1.1 * 29.7);
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            step(vcx, &shell);
+            assert!(!says(vcx, "Look At:"));
+            close(cx, shell);
+        },
+    );
+}
+
+/// Each published read this thread asks for from here on, held before it begins till this is
+/// dropped: a read's own thread first enters the span it was asked in, and waits there.
+struct HeldReads {
+    gate: Gate,
+    _asked_in: tracing::span::EnteredSpan,
+    _subscriber: tracing::subscriber::DefaultGuard,
+}
+
+/// Whether the reads are held, and what tells their threads they no longer are.
+#[derive(Clone)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl HeldReads {
+    fn new() -> HeldReads {
+        let gate = Gate(Arc::new((Mutex::new(true), Condvar::new())));
+        let subscriber = tracing_subscriber::registry().with(gate.clone());
+        let subscriber = tracing::subscriber::set_default(subscriber);
+        HeldReads {
+            gate,
+            _asked_in: tracing::info_span!("held_reads").entered(),
+            _subscriber: subscriber,
+        }
+    }
+}
+
+impl Drop for HeldReads {
+    fn drop(&mut self) {
+        let (held, let_go) = &*self.gate.0;
+        *held.lock().unwrap() = false;
+        let_go.notify_all();
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for Gate {
+    fn on_enter(&self, _: &tracing::span::Id, _: tracing_subscriber::layer::Context<'_, S>) {
+        let thread = std::thread::current();
+        // The core's name for a published read's thread: `session-s1-read`.
+        if thread
+            .name()
+            .is_some_and(|name| name.starts_with("session-") && name.ends_with("-read"))
+        {
+            let (held, let_go) = &*self.0;
+            drop(let_go.wait_while(held.lock().unwrap(), |held| *held));
+        }
+    }
+}
+
+#[test]
+fn look_ats_words_of_a_face_not_measured_yet_go_with_its_answer_in_the_windows_own_frames() {
+    on_lavapipe(
+        "look_ats_words_of_a_face_not_measured_yet_go_with_its_answer_in_the_windows_own_frames",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            // A face selected (at the point `look_at_turns_square…` clicks), and its read held.
+            let held = HeldReads::new();
+            let at = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(at, Modifiers::none());
+            until(vcx, &shell, "a face is selected", |s, _| {
+                s.viewport().selected_face().is_some()
+            });
+            command(vcx, "8");
+            step(vcx, &shell);
+            rest(vcx, &shell);
+            assert!(says(vcx, "Look At: the face selected isn't measured yet."));
+
+            // Let go, it's answered, and the core's wake draws one frame. That frame's status bar
+            // is laid out before the answer is taken in it, so the words go only at a frame the
+            // window asks for itself: none is asked for here.
+            drop(held);
+            let started = Instant::now();
+            while says(vcx, "Look At:") {
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "still said, and no frame asked for"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                rest(vcx, &shell);
+            }
+            // The answer had come: the fake kernel's faces are measured as of no plane.
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn what_look_at_says_goes_once_the_face_is_read_again_and_what_a_save_says_stays() {
+    on_lavapipe(
+        "what_look_at_says_goes_once_the_face_is_read_again_and_what_a_save_says_stays",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let kernel = Arc::new(FakeKernel::new(1).unwrap());
+            // The block is built, and its faces not described: the core can't measure one.
+            kernel.refuse(|op| {
+                matches!(op, Op::DescribeAll { .. })
+                    .then(|| Error::new(ErrorCode::KernelFailed, "the block isn't described"))
+            });
+            let sessions = sessions_on(dir.path(), kernel);
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            // The point of the block's faces that `look_at_turns_square…` clicks.
+            let at = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(at, Modifiers::none());
+            until(vcx, &shell, "a face is selected", |s, _| {
+                s.viewport().selected().is_some()
+            });
+            let picked = read(vcx, &shell, |s, _| s.viewport().selected().cloned());
+            let started = Instant::now();
+            while !says(vcx, "Look At: the face selected couldn't be measured.") {
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "its measure was never refused"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                command(vcx, "8");
+                step(vcx, &shell);
+            }
+
+            // The block 41 long: the same face is still selected, and it's asked about again.
+            edit(&sessions, &id, 41);
+            let started = Instant::now();
+            while says(vcx, "Look At:") {
+                assert!(started.elapsed() < PATIENCE, "said of the model before");
+                std::thread::sleep(Duration::from_millis(10));
+                step(vcx, &shell);
+            }
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                picked
+            );
+
+            // What a save came to isn't Look At's: another view and a cleared selection leave it.
+            command(vcx, "s");
+            until_says(vcx, &shell, "Saved block.silico (revision ");
+            command(vcx, "1");
+            step(vcx, &shell);
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            step(vcx, &shell);
+            assert!(says(vcx, "Nothing selected"));
+            assert!(says(vcx, "Saved block.silico (revision "));
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_its_own() {
+    on_lavapipe(
+        "with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_its_own",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = window(&mut cx, &sessions, untitled());
+            vcx.simulate_accessibility_activation();
+            reduce_motion(vcx, true);
+            until(vcx, &shell, "the device is ready", |s, _| {
+                s.viewport().ready()
+            });
+            let keys = |vcx: &mut VisualTestContext| {
+                for key in ["1", "7"] {
+                    command(vcx, key);
+                }
+                vcx.simulate_keystrokes("f6 home");
+                command(vcx, "8");
+                step(vcx, &shell);
+            };
+            keys(vcx);
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
+                None
+            );
+            assert!(!says(vcx, "Look At:"));
+
+            // A new part, with nothing in it: nothing is said of the view it has none of its own
+            // to fit, and Home is the top of a 100 mm cube about the origin: 110 mm high.
+            command(vcx, "n");
+            until(vcx, &shell, "the empty part is read", |s, _| {
+                s.viewport().reads() > 0
+            });
+            assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
+            keys(vcx);
+            let home = camera(vcx, &shell);
+            assert_eq!((home.target, home.up), ([0.0; 3], Y));
+            let Projection::Orthographic { view_height } = home.projection else {
+                panic!("{home:?} isn't orthographic")
+            };
+            assert!((view_height - 110.0).abs() < 1e-9, "{view_height}");
+            assert!(says(vcx, "Look At: select a flat face first."));
             close(cx, shell);
         },
     );

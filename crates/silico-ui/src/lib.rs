@@ -4,16 +4,20 @@
 //! here links a toolkit: colours are plain sRGB bytes, which each app turns into its own
 //! colour type. Beside them, what an app keeps between runs (the side panes' widths,
 //! `pane_widths`, in the app-data folder, `app_data`) and what a document's path says
-//! (`files`), who to ask for a frame (`wake`), and the viewport's camera controls (`navigate`)
-//! and how a view eases to another (`transition`). The rest of `silico-app`'s shared logic moves
-//! here as each pane is ported.
+//! (`files`), who to ask for a frame (`wake`), the viewport's camera controls (`navigate`), how a
+//! view eases to another (`transition`), and the camera they move, with the views asked of it
+//! (`view_camera`), an element's own read (`element`), and a sketch's geometry and box
+//! (`sketch`). The rest of `silico-app`'s shared logic moves here as each pane is ported.
 
 pub mod app_data;
+pub mod element;
 pub mod files;
 pub mod navigate;
 pub mod pane_widths;
+pub mod sketch;
 pub mod theme;
 pub mod timeline;
 pub mod transition;
+pub mod view_camera;
 pub mod wake;
 pub mod words;
