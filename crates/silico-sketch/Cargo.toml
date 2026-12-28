@@ -72,3 +72,7 @@ path = "tests/adversarial_document.rs"
 [[test]]
 name = "stress"
 path = "tests/stress.rs"
+
+[[test]]
+name = "probe_sessions"
+path = "tests/probe_sessions.rs"
