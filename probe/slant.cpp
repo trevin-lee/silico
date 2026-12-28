@@ -10,6 +10,9 @@
 //   slant real FILE...           each part (an OCCT B-rep) cut by a rod along each axis: the
 //                                check of its pieces, and what it costs
 //   slant write FILE LINE DIR    that case's two solids, bit for bit, for FreeCAD
+//   slant judge N DIR...     each flagged boolean's inputs and result, as the kernel wrote
+//                            them: the volume the inputs share, and where the result isn't
+//                            what the operation says, by an N-sided grid of points
 //
 // A case is a tube along z from 0 to h (radii a < b), its seam `seam` degrees round from x,
 // and a rod of radius r and length L about the line through (0, off, at) leaning `lean`
@@ -755,6 +758,124 @@ int run_write(const char *file, int n, const std::string &dir) {
   return a && b ? 0 : 1;
 }
 
+// Every point of a grid asked of the inputs and of the result, by nothing of the boolean's
+// and nothing of the pieces' check: over the box the inputs share, what they share; and over
+// the box round the inputs, the volume of the cells where the result is wrong, and the box
+// round those.
+int run_judge(int n, int count_of, char **dirs) {
+  using In = std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>>;
+  for (int d = 0; d < count_of; ++d) {
+    const std::string dir = dirs[d];
+    const char op = dir.back();
+    std::vector<TopoDS_Shape> shapes[2];
+    TopoDS_Shape result;
+    BRep_Builder builder;
+    for (int i = 0; i < 2000; ++i) {
+      TopoDS_Shape s;
+      const std::string a = dir + "/a" + std::to_string(i) + ".brep";
+      const std::string t = dir + "/t" + std::to_string(i) + ".brep";
+      if (std::ifstream(a).good() && BRepTools::Read(s, a.c_str(), builder)) {
+        shapes[0].push_back(s);
+      } else if (std::ifstream(t).good() && BRepTools::Read(s, t.c_str(), builder)) {
+        shapes[1].push_back(s);
+      } else {
+        break;
+      }
+    }
+    if (!BRepTools::Read(result, (dir + "/r.brep").c_str(), builder)) {
+      std::printf("J {\"flag\":\"%s\",\"error\":\"unread\"}\n", dir.c_str());
+      continue;
+    }
+    std::ostringstream o;
+    o.precision(12);
+    o << "J {\"flag\":\"" << dir.substr(dir.rfind('/') + 1) << "\",\"op\":\"" << op << "\",\"n\":" << n;
+    try {
+      OCC_CATCH_SIGNALS
+      In in[2], in_result;
+      double low[2][3], high[2][3], volume[2] = {0, 0};
+      for (int k = 0; k < 2; ++k) {
+        Bnd_Box box;
+        for (const TopoDS_Shape &s : shapes[k]) {
+          BRepBndLib::Add(s, box, false);
+          in[k].push_back(std::make_unique<BRepClass3d_SolidClassifier>(s));
+          volume[k] += volume_of(s);
+        }
+        box.Get(low[k][0], low[k][1], low[k][2], high[k][0], high[k][1], high[k][2]);
+      }
+      for (TopExp_Explorer e(result, TopAbs_SOLID); e.More(); e.Next()) {
+        in_result.push_back(std::make_unique<BRepClass3d_SolidClassifier>(e.Current()));
+      }
+      const auto inside = [](In &solids, const gp_Pnt &at) {
+        for (auto &c : solids) {
+          c->Perform(at, 1e-7);
+          if (c->State() == TopAbs_IN) {
+            return true;
+          }
+        }
+        return false;
+      };
+      double shared = 0, off = 0, extra = 0;
+      double from[3] = {0, 0, 0}, to[3] = {0, 0, 0}, bad_low[3], bad_high[3];
+      for (int pass = 0; pass < 2; ++pass) {
+        double cell = 1, step[3];
+        bool none = false;
+        for (int k = 0; k < 3; ++k) {
+          from[k] = pass == 0 ? std::max(low[0][k], low[1][k])
+                    : op == 'k' ? low[0][k]
+                                : std::min(low[0][k], low[1][k]);
+          to[k] = pass == 0 ? std::min(high[0][k], high[1][k])
+                  : op == 'k' ? high[0][k]
+                              : std::max(high[0][k], high[1][k]);
+          none = none || to[k] <= from[k];
+          step[k] = (to[k] - from[k]) / n;
+          cell *= step[k];
+          if (pass == 1) {
+            bad_low[k] = to[k];
+            bad_high[k] = from[k];
+          }
+        }
+        for (int i = 0; i < n * n * n && !none; ++i) {
+          const int at[3] = {i / (n * n), i / n % n, i % n};
+          double p[3];
+          for (int k = 0; k < 3; ++k) {
+            p[k] = from[k] + (at[k] + 0.5) * step[k];
+          }
+          const gp_Pnt point(p[0], p[1], p[2]);
+          const bool a = inside(in[0], point);
+          if (pass == 0) {
+            shared += a && inside(in[1], point) ? cell : 0;
+            continue;
+          }
+          const bool t = inside(in[1], point);
+          const bool want = op == 'k' ? a && !t : op == 'c' ? a && t : a || t;
+          const bool got = inside(in_result, point);
+          if (want != got) {
+            off += cell;
+            extra += got ? cell : 0;
+            for (int k = 0; k < 3; ++k) {
+              bad_low[k] = std::min(bad_low[k], p[k]);
+              bad_high[k] = std::max(bad_high[k], p[k]);
+            }
+          }
+        }
+      }
+      const double v = volume_of(result);
+      const double want = op == 'k' ? volume[0] - shared : op == 'c' ? shared : volume[0] + volume[1] - shared;
+      o << ",\"a\":" << volume[0] << ",\"b\":" << volume[1] << ",\"v\":" << v << ",\"shared\":" << shared
+        << ",\"want\":" << want << ",\"off\":" << off << ",\"extra\":" << extra;
+      if (off > 0) {
+        o << ",\"where\":[" << bad_low[0] << "," << bad_low[1] << "," << bad_low[2] << "," << bad_high[0]
+          << "," << bad_high[1] << "," << bad_high[2] << "]";
+      }
+    } catch (const Standard_Failure &e) {
+      o << ",\"error\":\"" << e.DynamicType()->Name() << "\"";
+    }
+    std::printf("%s}\n", o.str().c_str());
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 int run_cases(const char *file, int k, int n, const std::string &modes) {
   std::ifstream in(file);
   std::string line;
@@ -811,6 +932,9 @@ int main(int argc, char **argv) {
   }
   if (mode == "real" && argc > 2) {
     return run_real(argc - 2, argv + 2);
+  }
+  if (mode == "judge" && argc > 3) {
+    return run_judge(std::atoi(argv[2]), argc - 3, argv + 3);
   }
   if (mode == "write" && argc == 5) {
     return run_write(argv[2], std::atoi(argv[3]), argv[4]);

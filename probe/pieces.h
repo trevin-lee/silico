@@ -4,10 +4,13 @@
 #pragma once
 
 #include <BOPAlgo_Builder.hxx>
+#include <Adaptor3d_Curve.hxx>
 #include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IntTools_Context.hxx>
 #include <NCollection_List.hxx>
@@ -17,12 +20,72 @@
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 
 #include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace probe {
+
+// The ruling's rule: why a boolean with this input isn't checked, each reason once, or
+// nothing. An input must be a solid, closed (or a compound of them, as a boolean's result
+// is), and each face a plane, cylinder, cone, sphere, torus, or a line or arc revolved or
+// extruded.
+inline std::string why_skipped(const TopoDS_Shape &shape) {
+  std::string why;
+  const auto add = [&why](const char *word) {
+    if (why.find(word) == std::string::npos) {
+      why += std::string(" ") + word;
+    }
+  };
+  std::vector<TopoDS_Shape> left{shape};
+  while (!left.empty()) {
+    const TopoDS_Shape s = left.back();
+    left.pop_back();
+    if (s.ShapeType() == TopAbs_COMPOUND || s.ShapeType() == TopAbs_COMPSOLID) {
+      for (TopoDS_Iterator it(s); it.More(); it.Next()) {
+        left.push_back(it.Value());
+      }
+      continue;
+    }
+    if (s.ShapeType() != TopAbs_SOLID) {
+      add("not-a-solid");
+      continue;
+    }
+    for (TopExp_Explorer e(s, TopAbs_SHELL); e.More(); e.Next()) {
+      if (!BRep_Tool::IsClosed(e.Current())) {
+        add("open-shell");
+      }
+    }
+  }
+  for (TopExp_Explorer e(shape, TopAbs_FACE); e.More(); e.Next()) {
+    const BRepAdaptor_Surface surface(TopoDS::Face(e.Current()), false);
+    switch (surface.GetType()) {
+    case GeomAbs_Plane:
+    case GeomAbs_Cylinder:
+    case GeomAbs_Cone:
+    case GeomAbs_Sphere:
+    case GeomAbs_Torus:
+      break;
+    case GeomAbs_SurfaceOfRevolution:
+    case GeomAbs_SurfaceOfExtrusion: {
+      const GeomAbs_CurveType basis = surface.BasisCurve()->GetType();
+      if (basis != GeomAbs_Line && basis != GeomAbs_Circle) {
+        add("swept-freeform");
+      }
+      break;
+    }
+    case GeomAbs_BSplineSurface:
+      add("bspline");
+      break;
+    default:
+      add("other-surface");
+    }
+  }
+  return why;
+}
 
 struct Pieces {
   int pieces = 0; // every piece of every face of every solid
