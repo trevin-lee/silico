@@ -4,7 +4,7 @@
 //! face, Look At says so in the egui app's words and the view stays. The read is of the published
 //! model, the one on screen, so it waits for no rebuild.
 //!
-//! SEAM: in sketch mode Look At turns to the sketch (the port's step 7), and the face's entry is
+//! SEAM: in sketch mode Look At turns to the sketch (the port's step 8), and the face's entry is
 //! read once for this and the selection's measures (step 6's).
 
 use std::sync::Arc;
@@ -17,6 +17,11 @@ use silico_ui::words::{LOOK_AT_NO_FACE, LOOK_AT_UNMEASURABLE, LOOK_AT_UNMEASURED
 
 use crate::viewport::Face;
 
+/// Whether `note` is one of the three things Look At says in place of turning the view.
+pub(crate) fn says(note: &str) -> bool {
+    [LOOK_AT_NO_FACE, LOOK_AT_UNMEASURED, LOOK_AT_UNMEASURABLE].contains(&note)
+}
+
 /// The face selected, and its entry once it's read.
 #[derive(Default)]
 pub(crate) struct LookAt {
@@ -27,14 +32,16 @@ pub(crate) struct LookAt {
 
 impl LookAt {
     /// Kept up with the `face` selected of `session`'s model: its entry read once it's another
-    /// (another face, or the same of a model read since), and taken once it's come.
+    /// (another face, or the same of a model read since), and taken once it's come. Whether
+    /// either was so: what Look At said before may no longer be.
     pub(crate) fn follow<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
         session: &SessionId,
         face: Option<Face>,
-    ) {
-        if self.face != face {
+    ) -> bool {
+        let another = self.face != face;
+        if another {
             self.stop();
             self.read = face.clone().map(|face| {
                 let sought = Sought {
@@ -46,6 +53,7 @@ impl LookAt {
             });
             self.face = face;
         }
+        let mut answered = false;
         if let Some(read) = self.read.take() {
             match read.poll(sessions, session) {
                 Polled::Reading(read) => self.read = Some(read),
@@ -57,10 +65,12 @@ impl LookAt {
                         tracing::warn!(error = %why, "the face selected couldn't be measured");
                     }
                     self.entry = Some(*entry);
+                    answered = true;
                 }
                 Polled::Dropped => {}
             }
         }
+        another || answered
     }
 
     /// The read cancelled and what's held let go: no other document's face is taken for this
@@ -141,7 +151,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn look_ats_words_are_told_from_what_anything_else_came_to() {
+        for words in [
+            "Look At: select a flat face first.",
+            "Look At: the face selected isn't measured yet.",
+            "Look At: the face selected couldn't be measured.",
+        ] {
+            assert!(says(words), "{words}");
+        }
+        for words in ["Saved block.silico (revision 4)", "Look At", ""] {
+            assert!(!says(words), "{words}");
+        }
+    }
+
     // The fake kernel describes each face as of no plane: one that's measured isn't flat.
+
+    #[test]
+    fn a_face_followed_tells_of_its_read_begun_and_of_its_answer_once_each() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        built(&sessions, &session);
+        let first = face(&sessions, &session, "k7f2qx3m", "k7f2qx3m.box.Face1");
+        let mut look_at = LookAt::default();
+        assert!(!look_at.follow(&sessions, &session, None));
+        assert!(look_at.follow(&sessions, &session, Some(first.clone())));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while look_at.entry.is_none() {
+            assert!(Instant::now() < deadline, "the face was never answered");
+            std::thread::sleep(Duration::from_millis(5));
+            let told = look_at.follow(&sessions, &session, Some(first.clone()));
+            assert_eq!(told, look_at.entry.is_some());
+        }
+        assert!(!look_at.follow(&sessions, &session, Some(first)));
+        assert!(look_at.follow(&sessions, &session, None));
+    }
 
     #[test]
     fn a_face_is_measured_once_its_selected_and_what_it_isnt_yet_is_said() {

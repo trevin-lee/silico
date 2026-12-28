@@ -24,6 +24,7 @@ use silico_core::document::FeatureId;
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::{Clients, Op};
 use silico_core::views::NamedView;
+use silico_core::{Error, ErrorCode};
 use silico_protocol::{Camera, Projection, Reply, Surface};
 use silico_ui::pane_widths::{KeptLayout, Widths};
 
@@ -1196,11 +1197,24 @@ fn later(vcx: &mut VisualTestContext, ms: u64) {
     vcx.run_until_parked();
 }
 
-/// The frames the window asks for drawn, and no other, till it asks for none.
-fn rest(vcx: &mut VisualTestContext) {
+/// The frames the window asks for drawn, and no other, till it asks for none. Each waits for the
+/// one before to be off the GPU: a frame put off for it would ask for another, whatever the
+/// window asks.
+fn rest<P: Clients + 'static>(vcx: &mut VisualTestContext, shell: &Entity<Shell<P>>) {
     let started = Instant::now();
     vcx.run_until_parked();
-    while next_frames(vcx) > 0 {
+    loop {
+        let busy = vcx.update(|_, cx| {
+            shell.update(cx, |s, _| {
+                s.viewport_mut().gpu_mut().is_some_and(|gpu| {
+                    gpu.poll();
+                    gpu.in_flight()
+                })
+            })
+        });
+        if !busy && next_frames(vcx) == 0 {
+            return;
+        }
         assert!(started.elapsed() < PATIENCE, "the window never rested");
         std::thread::sleep(Duration::from_millis(10));
         vcx.run_until_parked();
@@ -1217,11 +1231,11 @@ fn a_view_asked_for_is_drawn_with_nothing_else_asking_for_a_frame() {
             let mut cx = test_app();
             let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
             reduce_motion(vcx, true);
-            rest(vcx);
+            rest(vcx, &shell);
             let frames = read(vcx, &shell, |s, _| s.viewport().frames());
             // The key alone: a `step` would ask for a frame for it.
             command(vcx, "1");
-            rest(vcx);
+            rest(vcx, &shell);
             looks(&camera(vcx, &shell), [0.0, -1.0, 0.0], Z, 29.7);
             assert!(read(vcx, &shell, |s, _| s.viewport().frames()) > frames);
             close(cx, shell);
@@ -1487,10 +1501,10 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             // 12 mm left of the centre at 29.7 / 540 = 0.055 mm a point.
             let at = centre() - point(px(12.0 / 0.055), px(0.0));
             vcx.simulate_click(at, Modifiers::none());
-            rest(vcx);
+            rest(vcx, &shell);
             let picked = read(vcx, &shell, |s, _| s.viewport().selected().cloned()).unwrap();
             assert!(matches!(picked.element, Element::Face(_)), "{picked:?}");
-            // Its name said in place of what Look At did, with nothing else asking for a frame.
+            // Its name said in place of what Look At did.
             assert!(says(vcx, &picked.name));
             assert!(!says(vcx, "Look At:"));
             // Till the core has measured it, it's said not to be; then the view turns.
@@ -1519,7 +1533,7 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             let [_, top_of_bar, _, high_of_bar] = drawn(vcx, "viewport-nav").unwrap();
             let clear = point(px(268.0), px(top_of_bar + high_of_bar / 2.0));
             vcx.simulate_click(clear, Modifiers::none());
-            rest(vcx);
+            rest(vcx, &shell);
             assert_eq!(
                 read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
                 None
@@ -1532,6 +1546,68 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
             step(vcx, &shell);
             assert!(!says(vcx, "Look At:"));
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn what_look_at_says_goes_once_the_face_is_read_again_and_what_a_save_says_stays() {
+    on_lavapipe(
+        "what_look_at_says_goes_once_the_face_is_read_again_and_what_a_save_says_stays",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let kernel = Arc::new(FakeKernel::new(1).unwrap());
+            // The block is built, and its faces not described: the core can't measure one.
+            kernel.refuse(|op| {
+                matches!(op, Op::DescribeAll { .. })
+                    .then(|| Error::new(ErrorCode::KernelFailed, "the block isn't described"))
+            });
+            let sessions = sessions_on(dir.path(), kernel);
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            // The point of the block's faces that `look_at_turns_square…` clicks.
+            let at = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(at, Modifiers::none());
+            until(vcx, &shell, "a face is selected", |s, _| {
+                s.viewport().selected().is_some()
+            });
+            let picked = read(vcx, &shell, |s, _| s.viewport().selected().cloned());
+            let started = Instant::now();
+            while !says(vcx, "Look At: the face selected couldn't be measured.") {
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "its measure was never refused"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                command(vcx, "8");
+                step(vcx, &shell);
+            }
+
+            // The block 41 long: the same face is still selected, and it's asked about again.
+            edit(&sessions, &id, 41);
+            let started = Instant::now();
+            while says(vcx, "Look At:") {
+                assert!(started.elapsed() < PATIENCE, "said of the model before");
+                std::thread::sleep(Duration::from_millis(10));
+                step(vcx, &shell);
+            }
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                picked
+            );
+
+            // What a save came to isn't Look At's: another view and a cleared selection leave it.
+            command(vcx, "s");
+            until_says(vcx, &shell, "Saved block.silico (revision ");
+            command(vcx, "1");
+            step(vcx, &shell);
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            step(vcx, &shell);
+            assert!(says(vcx, "Nothing selected"));
+            assert!(says(vcx, "Saved block.silico (revision "));
             close(cx, shell);
         },
     );

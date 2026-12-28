@@ -495,6 +495,8 @@ impl<P: Clients + 'static> Shell<P> {
         };
         if revision.is_some() && revision != self.asked_revision {
             self.asked_revision = revision;
+            // SEAM: read of the published model, as the viewport's reads are to be, before the
+            // first edits are ported (the port's step 4): this one waits for the rebuild.
             self.timeline.reading(
                 self.sessions
                     .timeline(&session, silico_core::command::ModelChoice::Current),
@@ -702,18 +704,9 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// What Look At last said let go, if it's still what's said: it may no longer be so, of
-    /// another selection, another document, or a view since asked for.
+    /// another selection, a face measured since, another document, or a view since asked for.
     fn unsay_look_at(&mut self) {
-        let said = [
-            words::LOOK_AT_NO_FACE,
-            words::LOOK_AT_UNMEASURED,
-            words::LOOK_AT_UNMEASURABLE,
-        ];
-        if self
-            .documents
-            .note()
-            .is_some_and(|note| said.contains(&note))
-        {
+        if self.documents.note().is_some_and(look_at::says) {
             self.documents.say(None);
         }
     }
@@ -761,17 +754,17 @@ impl<P: Clients + 'static> Shell<P> {
         let again = self
             .viewport
             .paint(&self.sessions, read.as_ref(), size, &sketches, scale);
-        // Another thing selected, by a picking or a read just taken: the status bar, laid out
-        // before this paint, says it at the next frame.
-        let reselected = self.viewport.selected() != selected.as_ref();
-        if reselected {
-            self.unsay_look_at();
-        }
+        // Another thing selected, by a picking or a read just taken, or the face selected
+        // measured: the status bar, laid out before this paint, says so at the next frame.
+        let mut changed = self.viewport.selected() != selected.as_ref();
         if let Some(session) = &read {
             let face = self.viewport.selected_face();
-            self.facing.follow(&self.sessions, session, face);
+            changed |= self.facing.follow(&self.sessions, session, face);
         }
-        if again || reselected || self.viewport.turning() {
+        if changed {
+            self.unsay_look_at();
+        }
+        if again || changed || self.viewport.turning() {
             window.request_animation_frame();
         }
         let retry_at = self.viewport.retry_at();

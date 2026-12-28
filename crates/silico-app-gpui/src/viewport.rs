@@ -1007,6 +1007,9 @@ impl Viewport {
 
     /// The model's meshes asked for, at the pane's size: for its named view, or, where the model
     /// has nothing for one to fit, for the camera.
+    ///
+    /// SEAM: these and the shown sketches' are read of the published model before the first edits
+    /// are ported (the port's step 4): of the current one, they wait for its rebuild.
     fn read_meshes<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,

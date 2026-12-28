@@ -342,8 +342,9 @@ impl ViewCamera {
     }
 }
 
-/// Whether `problems`, a mesh read's of a named view, say the model has nothing for one to fit: no
-/// body, or none that was measured. The view was the app's own ask, so nothing is said of it.
+/// Whether `problems`, a mesh read's of a named view, say that one can't fit the model: it has no
+/// body, or one that wasn't measured or is past what a view takes in. The view was the app's own
+/// ask, so nothing is said of it.
 pub fn nothing_to_fit(problems: &Problems) -> bool {
     problems
         .errors()

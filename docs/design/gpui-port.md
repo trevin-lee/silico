@@ -283,7 +283,7 @@ no fork.
   a rebuild included, and a file since refused leaves the faces shown measured; it turns square to
   the face from its outward normal. With no flat face selected, or one not measured yet, it says so
   in the egui app's words, in the status bar till toasts come (step 9), and till another thing is
-  selected, another view asked for, or another document shown.
+  selected, the face is measured, another view asked for, or another document shown.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
   egui app's words), coloured by its health, asked again when the session's revision moves
@@ -565,7 +565,8 @@ app keeps working throughout.
    the triad, the view label, and the rest of the navigation bar; then the selection's and the
    canvas's.
 4. **The timeline**: its edits (insert, move, remove), its menus and keys, its marks, hover
-   linking with the canvas.
+   linking with the canvas. Before the first edit: the meshes, the shown sketches, and the
+   timeline read of the published model (section 4).
 5. **The browser** (the tree view, section 7), its collapse, its menus.
 6. **The properties pane** and the measures.
 7. **The feature dialogs** (pad, pocket, revolve, groove, fillet, chamfer, the booleans,
