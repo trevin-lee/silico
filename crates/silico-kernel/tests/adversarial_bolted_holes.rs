@@ -6,9 +6,12 @@
 //! it's made of, and are never taken from a reading. Two ports may meet, and then a tapped one
 //! is held to what no screw may be told wrong: it's never closed with no body past its wall
 //! there, nor whole past where that's cut. Where a port breaks an edge that a plate or a nut
-//! needs whole, it may be refused; it's never read as anything else. One that OCCT can't cut is
-//! turned away.
+//! needs whole, it may be refused; it's never read as anything else.
+//!
+//! One that OCCT makes no body of is turned away, and never counted as read: 10 of 58,829 in the
+//! longest run there's been, each with a port near its bottom, most of those a ball.
 
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::Debug;
 
 use proptest::prelude::*;
@@ -325,11 +328,23 @@ impl Made {
         is_ledge || !(is_out || is_in_port())
     }
 
+    /// Whether there's body anywhere right beside the hole's wall, by columns of it.
+    fn is_walled(&self) -> bool {
+        let levels = self.levels();
+        let mut walls = (0..self.lengths.len()).filter(|&n| self.lengths[n].is_wall());
+        walls.any(|n| {
+            (0..200).any(|part| {
+                let level = levels[n] - self.lengths[n].long * (f64::from(part) + 0.5) / 200.0;
+                (0..720).any(|half| self.is_body(R + 1e-6, f64::from(half) / 360.0 * PI, level))
+            })
+        })
+    }
+
     /// That the thread is no longer than its wall is there all round, and that where the hole is
     /// closed there's body right past the wall, by columns of it.
     fn holds(&self, whole: Length, end: HoleEnd) -> Result<(), String> {
         let turns = |all: u32| {
-            let turn = move |n: u32| f64::from(n) / f64::from(all) * std::f64::consts::TAU;
+            let turn = move |n: u32| f64::from(n) / f64::from(all) * TAU;
             (0..all).map(turn)
         };
         let starts = self.levels()[self.first()];
@@ -491,8 +506,9 @@ fn bowl(at: [f64; 3], radius: f64) -> Shape {
     ball.less(&above.shape).shape
 }
 
-/// The highest of `part`'s faces of the hole's wall: the one whose edges go highest.
-fn highest(part: &Part) -> u32 {
+/// The highest of `part`'s faces of the hole's wall: the one whose edges go highest. None where
+/// ports have taken all of it.
+fn highest(part: &Part) -> Option<u32> {
     let top = |face: &u32| {
         let edges = &part.topology.face_edges[*face as usize - 1];
         let edges = edges
@@ -503,10 +519,7 @@ fn highest(part: &Part) -> u32 {
     };
     let walls = part.rounds_down(AT, R).into_iter();
     // The first of those as high.
-    walls
-        .rev()
-        .max_by(|a, b| top(a).total_cmp(&top(b)))
-        .unwrap()
+    walls.rev().max_by(|a, b| top(a).total_cmp(&top(b)))
 }
 
 /// A nut or a head that's too wide, or a plate that doesn't fit, or an edge that isn't whole, or
@@ -553,7 +566,15 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
     // Two that meet may part what neither does.
     let is_met = made.meets() && made.ports.iter().any(|port| port.top() > starts);
     let is_open = made.is_whole(0.0, starts) && !is_met;
-    let got = read(Entry::Walls(vec![wall(1, highest(part))]));
+    let Some(highest) = highest(part) else {
+        // With no wall there's no hole to read, and only two that meet take all of one.
+        return if made.meets() && !made.is_walled() {
+            Ok(())
+        } else {
+            Err("it has no wall".to_owned())
+        };
+    };
+    let got = read(Entry::Walls(vec![wall(1, highest)]));
     if made.is_stopped_at_once() {
         return is_closed(made, part, got, Side::Head);
     }
@@ -666,7 +687,10 @@ fn is_closed(
 /// `made`, read as a plate clamped on a nut `across` wide, by its wall's first length.
 fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), String> {
     let first = made.first();
-    let walls = [(lid.round(AT, 4.5), 0), (highest(part), 1)];
+    let Some(highest) = highest(part) else {
+        return Err("it has no wall".to_owned());
+    };
+    let walls = [(lid.round(AT, 4.5), 0), (highest, 1)];
     let entries = walls.map(|(face, body)| Entry::Walls(vec![wall(body, face)]));
     let got = read_across(&[lid, part], &entries, 6.0, 12.0, Some(across));
     let refused = |reading: &Reading, side| is_refused(made, part, reading, side);
@@ -818,7 +842,7 @@ fn aim() -> impl Strategy<Value = Aim> {
         prop_oneof![-3.0..3.0f64, -12.0..12.0f64],
         prop_oneof![3 => 0.5..3.0f64, 1 => 3.8..5.5f64],
         -1.0..1.0f64,
-        way.prop_map(|turns| turns * std::f64::consts::PI),
+        way.prop_map(|turns| turns * PI),
         any::<bool>(),
     )
 }
@@ -905,16 +929,19 @@ fn made() -> impl Strategy<Value = Made> {
 
 /// Whether nothing of `made` all but touches anything else: a port is off the plate's faces, the
 /// ledge, and each edge or bottom it isn't over, and leaves no sliver at one it's over, nor of a
-/// flat bottom as near the axis as the wall; two are clear of each other, or meet by more than a
-/// touch, with no ledge; and none takes all of the edge its wall starts at.
+/// flat bottom as near the axis as the wall, and its middle isn't all but level with one; two
+/// are clear of each other, or meet by more than a touch, with no ledge; and none takes all of
+/// the edge its wall starts at.
 fn is_clear(made: &Made) -> bool {
     let levels = made.levels();
     let foot = *levels.last().unwrap();
     let is_clear = |port: &Port| {
         let off_faces = port.top() < -0.5 && port.foot() > -THICK + 0.5;
+        // Its side's own seam is level with its middle, and OCCT joins what's nearer than its
+        // tolerance for a cut this size, 0.17 of a micrometre.
         let edges = levels.iter().all(|&at| {
-            let off = (port.level - at).abs() - port.radius;
-            off.abs() > 0.05
+            let off = (port.level - at).abs();
+            (off - port.radius).abs() > 0.05 && off > 1e-3
         });
         let sides = made.lengths.iter().enumerate().all(|(n, length)| {
             [length.from, length.to].into_iter().all(|radius| {
@@ -983,7 +1010,7 @@ fn a_port_that_takes_all_of_a_balls_edge_opens_its_hole_though_some_of_it_is_lef
                 level,
                 radius,
                 aside,
-                way: std::f64::consts::FRAC_PI_2,
+                way: FRAC_PI_2,
                 through: true,
             }],
             ledge: None,
@@ -991,6 +1018,100 @@ fn a_port_that_takes_all_of_a_balls_edge_opens_its_hole_though_some_of_it_is_lef
         let (closed, level, _) = made.end();
         assert!(!closed && (level + opens).abs() < 1e-9, "{level}");
         judge(&made, &made.build().unwrap(), 16.0).unwrap();
+    }
+}
+
+#[test]
+fn a_port_whose_middle_is_all_but_level_with_a_holes_end_leaves_it_closed_or_refused() {
+    // Found at random, 0.133 of a micrometre off: nearer than OCCT tells apart in a cut this
+    // size, so what's left of the hole's edge ends off its own circle, at the port's seam. That
+    // may be refused as uneven, and is never read as what isn't there. Level with it, or a
+    // hundredth off, it's closed by the cone it goes on by, since the port takes 1.6 of its 21.4
+    // round at two places.
+    let lid = bar(0.0, 10.0, 4.5);
+    let made = |off: f64| Made {
+        lengths: vec![Turned {
+            long: 20.5,
+            from: R,
+            to: R,
+        }],
+        bottom: Bottom::Neck,
+        ports: vec![Port {
+            level: -20.5 + off,
+            radius: 0.770_853,
+            aside: -1.073_044,
+            way: FRAC_PI_2,
+            through: true,
+        }],
+        ledge: None,
+    };
+    for off in [-0.01, 0.0, 0.01] {
+        let made = made(off);
+        judge(&made, &made.build().unwrap(), 16.0).unwrap();
+    }
+    for off in [-0.000_133, 0.000_133] {
+        let made = made(off);
+        let part = made.build().unwrap();
+        let walls = [
+            wall(0, lid.round(AT, 4.5)),
+            wall(1, highest(&part).unwrap()),
+        ];
+        let entries = walls.map(|wall| Entry::Walls(vec![wall]));
+        let parts = [&lid, &part];
+        let stacks = read_across(&parts, &entries, 8.0, 12.0, None).unwrap();
+        let foot = tapped(&stacks[0]);
+        let (whole, _) = whole_to(&parts, foot);
+        assert!((whole.mm() - 19.729_147).abs() < 1e-3, "{whole:?}");
+        made.holds(whole, end_of(&parts, foot)).unwrap();
+        let reading = read_across(&parts, &entries, 6.0, 12.0, Some(16.0)).unwrap_err();
+        let is_uneven = is_refused(&made, &part, &reading, Side::Nut);
+        let closed = is_closed(&made, &part, Err(reading), Side::Nut);
+        assert!(is_uneven || closed.is_ok(), "{off}: {closed:?}");
+    }
+}
+
+#[test]
+fn two_ports_that_meet_may_take_all_of_a_holes_wall() {
+    // Found at random: neither takes all of it, and between them they do.
+    let port = |level: f64, radius: f64, aside: f64, way: f64| Port {
+        level,
+        radius,
+        aside,
+        way,
+        through: true,
+    };
+    let length = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    for (lengths, ports) in [
+        (
+            vec![length(5.1, 4.5, 4.5), length(3.9, R, R)],
+            [
+                port(-6.115_768, 4.095_875, 1.774_981, 1.271_602),
+                port(-6.043_433, 4.616_008, 1.671_1, 3.657_987),
+            ],
+        ),
+        (
+            vec![length(5.1, 4.0, 5.0), length(4.3, R, R)],
+            [
+                port(-6.556_56, 4.828_776, 1.258_5, 3.546_59),
+                port(-9.513_999, 5.067_552, 1.842_293, 6.111_549),
+            ],
+        ),
+    ] {
+        let made = |ports: &[Port]| Made {
+            lengths: lengths.clone(),
+            bottom: Bottom::Step,
+            ports: ports.to_vec(),
+            ledge: None,
+        };
+        let both = made(&ports);
+        let part = both.build().unwrap();
+        assert!(!both.is_walled() && highest(&part).is_none(), "{both:?}");
+        judge(&both, &part, 16.0).unwrap();
+        for port in ports {
+            let one = made(&[port]);
+            let part = one.build().unwrap();
+            assert!(one.is_walled() && highest(&part).is_some(), "{one:?}");
+        }
     }
 }
 

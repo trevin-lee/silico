@@ -6,6 +6,7 @@
 //! a screw's neighbours whether or not their own joints fit. Every expected value is by hand,
 //! from the bodies' own sizes.
 
+use std::f64::consts::{PI, TAU};
 use std::slice;
 
 use super::bolted_parts::{
@@ -17,7 +18,8 @@ use silico_core::bolted::reach::{Bound, Reach, neighbours};
 use silico_core::bolted::stack::{Entry, Fault, Foot, HoleEnd, Over, Side, Stack};
 use silico_core::document::Length;
 use silico_kernel::{
-    Primitive, Shape, fillet, make, make_faces, nearest_faces, prism, revolve, translate,
+    Primitive, Shape, fillet, make, make_faces, nearest_faces, prism, revolution, revolve,
+    translate,
 };
 use silico_protocol::{
     Axis, AxisLine, Curve, EdgeCurve, FaceDescription, FaceRegions, Profile, Region, SketchPlane,
@@ -2099,16 +2101,48 @@ fn a_cone_that_a_port_parts_is_as_near_a_holes_axis_as_its_narrow_end() {
 fn a_bead_round_a_relief_lets_in_what_its_throat_does() {
     // 6.8 across to 10 down, then relieved 14 across, and 20 under that a bead round it that
     // leaves 11: a nut as wide sits on the relief's floor, and one wider on the plate's far face.
+    // The relief is turned from a sketch of its side, its bead an arc in that, so no edge of the
+    // bead is round its throat, as one is of a ring of the kernel's own.
     let lid = lid();
-    let bead = make(&Primitive::Torus {
-        major_radius: 7.0,
-        minor_radius: 1.5,
-    });
-    let bead = translate(&bead.unwrap(), [20.0, 20.0, -40.0]).unwrap();
-    let relief = Part::rod([20.0, 20.0, -61.0], [20.0, 20.0, -20.0], 7.0).less(&bead.shape);
+    let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+    let bead = Curve::Arc {
+        center: [7.0, -40.0],
+        start: [7.0, -41.5],
+        end: [7.0, -38.5],
+        radius: 1.5,
+        start_angle: 1.5 * PI,
+        end_angle: 0.5 * PI,
+    };
+    let side = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![
+                line([0.0, -61.0], [7.0, -61.0]),
+                line([7.0, -61.0], [7.0, -41.5]),
+                bead,
+                line([7.0, -38.5], [7.0, -20.0]),
+                line([7.0, -20.0], [0.0, -20.0]),
+                line([0.0, -20.0], [0.0, -61.0]),
+            ],
+            holes: vec![],
+        }],
+    };
+    let up = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let relief = revolution(&make_faces(&side).unwrap().shape, &up, 0.0, TAU).unwrap();
+    let relief = translate(&relief.shape, [20.0, 20.0, 0.0]).unwrap();
     let base = Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0])
         .bored(AT, 3.4, -21.0, -9.0)
         .less(&relief.shape);
+    let ring = base.face(|face| matches!(face.surface, Surface::Torus { .. }));
+    let is_throat = |edge: &u32| {
+        let curve = &base.description.edges[*edge as usize - 1].curve;
+        matches!(curve, EdgeCurve::Circle { radius, .. } if (radius - 5.5).abs() < 1e-6)
+    };
+    let edges = &base.topology.face_edges[ring as usize - 1];
+    assert!(!edges.iter().any(is_throat), "{edges:?}");
     let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 3.4))];
     let listed = walls.map(|wall| Entry::Walls(vec![wall]));
     let floor = base.flat(2, -20.0);
