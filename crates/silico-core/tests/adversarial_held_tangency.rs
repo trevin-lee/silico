@@ -983,8 +983,8 @@ fn each_of_two_tangent_cutters_gives_way_to_its_own_held_end_alone() {
 #[test]
 fn of_two_ends_held_on_both_the_nearer_the_pick_is_the_end() {
     // s and t both held on a and on c, tangent there: each is a cut, the contact between them
-    // none. A trim from the left ends at s, one from the right at t, and one between takes a's
-    // part between them out, though c touches it there.
+    // none. A trim from the left ends at s, one from the right at t, and one between, on either
+    // side of the contact, takes a's part between them out. (e, which would cut a at (30, 0), goes.)
     let mut before = two_contacts(9.99997, 10.00003);
     let Operation::Sketch(sketch) = &mut before.features[0].operation else {
         panic!("not a sketch");
@@ -992,6 +992,7 @@ fn of_two_ends_held_on_both_the_nearer_the_pick_is_the_end() {
     sketch
         .constraints
         .retain(|c| !["k0000001", "k0000003"].contains(&c.id.as_str()));
+    sketch.circles.retain(|c| c.id != id("e0000000"));
     insert(
         &mut before,
         3,
@@ -1002,7 +1003,11 @@ fn of_two_ends_held_on_both_the_nearer_the_pick_is_the_end() {
         (5.0, vec![("s0000000", "p0000001")]),
         (20.0, vec![("p0000000", "t0000000")]),
         (
-            10.0,
+            9.99999,
+            vec![("p0000000", "s0000000"), ("t0000000", "p0000001")],
+        ),
+        (
+            10.00001,
             vec![("p0000000", "s0000000"), ("t0000000", "p0000001")],
         ),
     ] {

@@ -47,10 +47,12 @@ pub struct Trim {
 /// Each new end at a cut shares the cutter's end where a constraint holds that end on the
 /// curve (an `on`, which then goes as implied, or a `tangent_on`, which becomes a
 /// `tangent_at`, as every curve's there does); else it's a new point, `on` the cutter
-/// (decision 5). Every edge tangency with the cutter becomes an end tangency at a new point,
-/// with no `on`; and at a shared one, so does every one with a curve that another curve's
-/// `tangent_on`, or a `midpoint`, holds the point on already. Each keeps its `side`, as its
-/// `direction` (decision 8: the solve after the edit must agree, which is the command's).
+/// (decision 5). A cutter held tangent to the curve gives way to another curve's end held on
+/// both, which is where they touch ([`give_way`]). Every edge tangency with the cutter becomes
+/// an end tangency at a new point, with no `on`; and at a shared one, so does every one with a
+/// curve that another curve's `tangent_on`, or a `midpoint`, holds the point on already. Each
+/// keeps its `side`, as its `direction` (decision 8: the solve after the edit must agree, which
+/// is the command's).
 /// A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
 /// a held end's, then a held tangency's, then a crossing's, then a contact's or an
 /// overlap's end's; within a rank the nearest, then the first along the curve and by
@@ -623,7 +625,9 @@ fn carry(
         Form::Tangent { a, b, side } if !is_line && (a == curve || b == curve) => {
             let other = if a == curve { b } else { a };
             let piece = match contact(sketch, placing.geo, other, *side) {
-                Some(xy) => placing.touching(xy),
+                Some(xy) => placing
+                    .ending_on(sketch, other)
+                    .or_else(|| placing.touching(xy)),
                 None => Some(curve.clone()),
             };
             let Some(piece) = piece else {
@@ -747,7 +751,8 @@ struct Cut {
     cutter: ElementId,
     end: Option<ElementId>,
     /// Whether a constraint holds that end on the curve (an `on`, or the cutter's
-    /// `tangent_on`), so the new end shares it (decision 5).
+    /// `tangent_on`; or where a cutter gives way to it, a `midpoint` too, [`give_way`]), so
+    /// the new end shares it (decision 5).
     held: bool,
     /// Whether the cutter is held edge tangent to the curve: a new end at the cut makes that
     /// an end tangency there, with no `on`.
@@ -855,7 +860,8 @@ impl Join {
 
 /// Every cut on `curve` (`geo`), in order along it: each other curve's crossings, tangent
 /// contacts, and ends on it, at most one of each cutter within 1e-7 mm (its end kept, which
-/// may be shared), none within 1e-7 mm of the curve's own ends.
+/// may be shared), none within 1e-7 mm of the curve's own ends, and none of a cutter that
+/// gives way to a held end ([`give_way`]).
 fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
     // The curve's own ends, as stored and on its carrier (an arc's end the solve left off its
     // circle is at its angle there too).
@@ -875,6 +881,9 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         })
     };
     let mut cuts: Vec<Cut> = Vec::new();
+    // The cutters held tangent to the curve, but those along its own circle, which touch it at
+    // no one place.
+    let mut touching: BTreeSet<&ElementId> = BTreeSet::new();
     let others = super::curves(sketch);
     for (_, cutter, _) in others.iter().filter(|(_, id, _)| *id != curve) {
         let Some(other) = Geo::of(sketch, cutter) else {
@@ -883,6 +892,9 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         let tangent = edge_tangent(sketch, &curve_ref, &Reference::Element((*cutter).clone()));
         let meet = meetings(geo, &other);
         let along_it = overlaps(geo, &other);
+        if tangent && !along_it {
+            touching.insert(cutter);
+        }
         // Whether the carriers touch at `at`, tangent.
         let touches = |at: [f64; 2]| {
             meet.iter()
@@ -931,6 +943,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                 .any(|end| distance(cut.at, *end) <= LENGTH_TOLERANCE)
         }));
     }
+    give_way(sketch, curve, &touching, &mut cuts);
     cuts.sort_by(|a, b| {
         a.along
             .partial_cmp(&b.along)
@@ -938,6 +951,38 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
             .then_with(|| a.cutter.cmp(&b.cutter))
     });
     cuts
+}
+
+/// Takes out of `cuts` every one by a cutter in `touching`, held tangent to `curve`, where a cut
+/// is at another curve's end that the sketch holds on both ([`Form::hold`]). Two curves held
+/// tangent touch at one place, so that end is the place, and the new end shares it: a solve
+/// leaves it up to √(2r · 1e-10) mm along from the contact as drawn, and the cutter's own cut
+/// there would end the piece beside it (docs/ports/sketch-edit.md, §4, #844).
+fn give_way(
+    sketch: &Sketch,
+    curve: &ElementId,
+    touching: &BTreeSet<&ElementId>,
+    cuts: &mut Vec<Cut>,
+) {
+    let holds = || {
+        sketch.constraints.iter().filter_map(|c| {
+            let (point, on) = c.form.hold()?;
+            Some((point.element()?, on.element()?))
+        })
+    };
+    let cut_at: BTreeSet<ElementId> = cuts.iter().filter_map(|c| c.end.clone()).collect();
+    let on_curve: BTreeSet<&ElementId> = holds()
+        .filter(|(end, on)| *on == curve && cut_at.contains(*end))
+        .map(|(end, _)| end)
+        .collect();
+    let (contacts, giving): (BTreeSet<&ElementId>, BTreeSet<&ElementId>) = holds()
+        .filter(|(end, on)| touching.contains(on) && on_curve.contains(end))
+        .unzip();
+    cuts.retain(|c| !giving.contains(&c.cutter));
+    for cut in cuts {
+        // A `midpoint` holds the end on the line trimmed too.
+        cut.held |= cut.end.as_ref().is_some_and(|end| contacts.contains(end));
+    }
 }
 
 /// A line's or arc's two end points' IDs; none for a circle.
@@ -1319,6 +1364,26 @@ struct Placing<'a> {
 }
 
 impl Placing<'_> {
+    /// The piece that ends at a curve's end the sketch holds on `other`, a curve or an axis
+    /// held tangent to the trimmed one, if one does: that end is where the two touch
+    /// ([`give_way`]), whichever side of it the contact is drawn.
+    fn ending_on(&self, sketch: &Sketch, other: &Reference) -> Option<Reference> {
+        let held = |end: &ElementId| {
+            sketch.constraints.iter().any(|c| {
+                c.form
+                    .hold()
+                    .is_some_and(|(point, on)| point.element() == Some(end) && on == other)
+            })
+        };
+        let cuts = self.layout.cuts().into_iter();
+        cuts.filter(|(cut, _)| cut.held)
+            .find(|(cut, _)| cut.end.as_ref().is_some_and(held))
+            .map(|(_, side)| match (side, &self.second) {
+                (Side::After, Some(second)) => second.clone(),
+                _ => self.first.clone(),
+            })
+    }
+
     /// The piece whose span holds `xy`'s projection, as [`holding`](Self::holding), but none
     /// past the curve's ends: a contact there touches no piece (decision 2).
     fn touching(&self, xy: [f64; 2]) -> Option<Reference> {
