@@ -1,7 +1,9 @@
-# Temporary, on a branch that's never merged: how often a check of each boolean's own pieces
-# (probe/pieces.h) calls a right part wrong, over the repository's own documents, its recorded
-# sessions, and NIST's real parts. It only logs: nothing is refused or changed. (Earlier runs:
-# where OCCT goes wrong, and what the check catches.)
+# Temporary, on a branch that's never merged: whether a check of each boolean's own pieces
+# (probe/pieces.h) calls a right part wrong, on every solid of NIST's real parts, each result
+# judged by lines of its own (probe/slant.cpp, `lines`); and beside it, the faults the check is
+# meant for, a sample of what its rule skips, and the OCCT report's reproducer. It only logs:
+# nothing is refused or changed. (Earlier runs: where OCCT goes wrong, what the check catches,
+# and what it says of the repository's documents and recorded sessions.)
 name: probe slant cut
 on:
   push:
@@ -14,8 +16,13 @@ env:
   PROPTEST_RNG_SEED: "20261021"
 jobs:
   silico:
+    name: ${{ matrix.work }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        work: [parts, skipped]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/prepare
@@ -25,106 +32,147 @@ jobs:
         with:
           path: ~/.cache/silico/corpus
           key: corpus-${{ hashFiles('tests/corpus/run.sh') }}
+      - name: The OCCT report's reproducer, in FreeCAD
+        if: ${{ matrix.work == 'skipped' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          out=$RUNNER_TEMP/out
+          mkdir -p "$out" "$RUNNER_TEMP/home"
+          env FREECAD_USER_HOME="$RUNNER_TEMP/home" HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C \
+            timeout 500 .pixi/envs/oracle/bin/freecadcmd probe/occt_report.py >"$out/reproducer.txt" 2>&1 || echo "ended $?"
+          awk '!seen[$0]++' "$out/reproducer.txt" | tail -60
+      - name: The same in DRAW, if the environment has it
+        if: ${{ matrix.work == 'skipped' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          draw=$(find .pixi/envs target/occt/install -name DRAWEXE 2>/dev/null | head -1)
+          echo "DRAWEXE: ${draw:-none}"
+          [ -z "$draw" ] || timeout 500 "$draw" -b -f probe/occt_report.tcl >"$RUNNER_TEMP/out/draw.txt" 2>&1 || echo "ended $?"
+          [ ! -e "$RUNNER_TEMP/out/draw.txt" ] || tail -200 "$RUNNER_TEMP/out/draw.txt"
       - name: Build
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          out=$RUNNER_TEMP/out
-          mkdir -p "$out"
-          cp probe/pieces.h crates/silico-kernel/cpp/pieces.h
-          git apply probe/check-mode.patch
-          cp probe/real_parts.rs crates/silico-kernel/tests/real_parts.rs
-          printf '#[path = "real_parts.rs"]\nmod real_parts;\n' >>crates/silico-kernel/tests/all_geometry.rs
-          pixi run -- bash probe/build.sh "$RUNNER_TEMP/slant" >"$out/slant-build.txt" 2>&1 || grep -a 'error' -A 6 "$out/slant-build.txt" | head -80
-          pixi run -- cargo build -p silico-cli -p silico-kernel -p silico-sketch -p silico-render --bins >"$out/bins.txt" 2>&1 || {
-            grep -a 'error' -A 8 "$out/bins.txt" | head -120
-            exit 1
-          }
-          find target/debug -name silico -type f -perm -u+x | head
-      - name: The repository's documents
-        if: ${{ !cancelled() }}
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          out=$RUNNER_TEMP/out
-          mkdir -p "$out/documents"
-          printf l >/tmp/silico-check-mode
-          for file in tests/golden/*.silico crates/silico-core/tests/contract/naming-scheme-*.silico docs/walkthrough/m4-live/bracket.silico tests/oracle/*.silico; do
-            name=$(basename "$file" .silico)
-            rm -f /tmp/silico-check.log
-            code=0
-            timeout 900 target/debug/silico check --fresh "$file" >"$out/documents/$name.txt" 2>&1 || code=$?
-            echo "$file: exit $code, $(wc -l <"$out/documents/$name.txt") lines"
-            [ ! -e /tmp/silico-check.log ] || mv /tmp/silico-check.log "$out/documents/$name.jsonl"
-          done
-          python3 -I probe/ordinary.py "$PWD" "$out"/documents/*.jsonl | tee "$out/documents.txt" | cut -c1-900
-      - name: The recorded sessions
-        if: ${{ !cancelled() }}
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          out=$RUNNER_TEMP/out
-          mkdir -p "$out/sessions"
-          printf l >/tmp/silico-check-mode
-          for name in bracket parametric_bracket plate two_plates golden; do
-            rm -f /tmp/silico-check.log
-            timeout 1200 pixi run -- cargo nextest run -p silico-cli --test "$name" --no-fail-fast --status-level fail \
-              >"$out/sessions/$name.txt" 2>&1 || echo "$name: $?"
-            grep -a 'Summary\| FAIL \|^error' "$out/sessions/$name.txt" | sort -u | head -20
-            [ ! -e /tmp/silico-check.log ] || mv /tmp/silico-check.log "$out/sessions/$name.jsonl"
-          done
-          python3 -I probe/ordinary.py "$PWD" "$out"/sessions/*.jsonl | tee "$out/sessions.txt" | cut -c1-900
-      - name: NIST's parts, worked on as a person would
-        if: ${{ !cancelled() }}
+        timeout-minutes: 25
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           out=$RUNNER_TEMP/out
           mkdir -p "$out/parts"
-          # The corpus as it is, which writes each part's B-rep. It makes no boolean of its own.
-          rm -f /tmp/silico-check.log
-          timeout 1500 pixi run corpus >"$out/corpus.txt" 2>&1 || tail -20 "$out/corpus.txt"
-          echo "the corpus's own booleans: $(cat /tmp/silico-check.log 2>/dev/null | wc -l)"
-          ls ~/.cache/silico/corpus/nist/brep/*.brep | wc -l
-          pixi run -- cargo test -p silico-kernel --test all_geometry --no-run >"$out/build-tests.txt" 2>&1 || {
-            grep -a '^error' -A 14 "$out/build-tests.txt" | head -120
+          cp probe/pieces.h crates/silico-kernel/cpp/pieces.h
+          git apply probe/check-mode.patch
+          cp probe/real_parts.rs crates/silico-kernel/tests/real_parts.rs
+          printf '#[path = "real_parts.rs"]\nmod real_parts;\n' >>crates/silico-kernel/tests/all_geometry.rs
+          pixi run -- bash probe/build.sh "$RUNNER_TEMP/slant" >"$out/slant-build.txt" 2>&1 || {
+            grep -a 'error' -A 6 "$out/slant-build.txt" | head -80
             exit 1
           }
-          work() {
-            local name
-            name=$(basename "$1" .brep)
-            SLANT_PART=$1 SILICO_CHECK_LOG=$2/parts/$name.jsonl timeout 900 \
-              pixi run -- cargo test -p silico-kernel --test all_geometry real_parts -- --nocapture \
-              >"$2/parts/$name.txt" 2>&1 || echo "$name: $? $(grep -a 'panicked' -A 2 "$2/parts/$name.txt" | head -3)"
+          pixi run -- cargo test -p silico-kernel --test all_geometry --no-run >"$out/build-tests.txt" 2>&1 || {
+            grep -a '^error\|error:' -A 14 "$out/build-tests.txt" | head -120
+            exit 1
           }
-          export -f work
-          printf '%s\0' ~/.cache/silico/corpus/nist/brep/*.brep | xargs -0 -P 4 -I{} bash -c 'work "$1" "$2"' _ {} "$out"
-          python3 -I probe/ordinary.py "$PWD" "$out"/parts/*.jsonl | tee "$out/parts-summary.txt" | cut -c1-700 | tail -150
-      - name: The flags so far, each point of a grid asked of the inputs and the result
-        if: ${{ !cancelled() }}
-        run: |
-          out=$RUNNER_TEMP/out
-          ls /tmp/silico-flags 2>/dev/null | wc -l
-          [ ! -d /tmp/silico-flags ] || mv /tmp/silico-flags "$out/flags"
-          find "$out/flags" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | head -200 |
-            xargs -r -P 4 -n 1 timeout 240 "$RUNNER_TEMP/slant" judge 64 >"$out/judged.txt" 2>&1 || true
-          cut -c1-500 "$out/judged.txt" | head -120
-      - name: The faults it's meant for, and the seam's family
-        if: ${{ !cancelled() }}
+          printf l >/tmp/silico-check-mode
+      - name: The faults it's meant for, and the helix it flagged
+        if: ${{ matrix.work == 'skipped' }}
+        timeout-minutes: 20
+        continue-on-error: true
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           out=$RUNNER_TEMP/out
-          mkdir -p "$out/faults"
-          printf l >/tmp/silico-check-mode
-          for name in slanted_cut adversarial_arc_range revolution_measures each_counterexample; do
-            rm -f /tmp/silico-check.log
-            timeout 1500 pixi run -- cargo nextest run -p silico-kernel --no-fail-fast --status-level fail -E "test($name)" \
-              >"$out/faults/$name.txt" 2>&1 || true
-            grep -a 'Summary\| FAIL \|^error' "$out/faults/$name.txt" | sort -u | head -20
-            [ ! -e /tmp/silico-check.log ] || mv /tmp/silico-check.log "$out/faults/$name.jsonl"
+          export SLANT_KEEP=1 SILICO_CHECK_LOG=$out/controls.jsonl
+          timeout 900 pixi run -- cargo nextest run -p silico-kernel --test all_geometry --no-fail-fast --status-level fail \
+            -E 'test(slanted_cut::) | test(a_seam_that_meets_the_section_is_cut_as_freecad_cuts_it) | test(a_band_turning_a_micro_radian_is_cut_by_a_box) | test(a_kilometres_half_barrel_is_cut_as_by_hand) | test(freecads_test_helix_cases_by_hand)' \
+            >"$out/controls.txt" 2>&1 || true
+          grep -a 'Summary\| FAIL \|^error' "$out/controls.txt" | sort -u | head -20
+          unset SLANT_KEEP
+          python3 -I -c 'import json,sys
+          for l in open(sys.argv[1]): print(json.loads(l).get("flag", ""))' "$out/controls.jsonl" | grep . | head -300 |
+            xargs -r -P 4 -I{} timeout 45 "$RUNNER_TEMP/slant" lines 100 /tmp/silico-flags/{} >"$out/controls.lines" 2>/dev/null || true
+          python3 -I probe/judged.py told "$out/controls.lines" "$out/controls.jsonl" | tee "$out/controls-told.txt" | cut -c1-900
+          rm -rf /tmp/silico-flags
+      - name: NIST's files, and each solid in them
+        timeout-minutes: 15
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          out=$RUNNER_TEMP/out
+          mkdir -p "$RUNNER_TEMP/home" "$RUNNER_TEMP/split"
+          # The corpus's own download, checked against its SHA-256, and nothing after it.
+          sed '/^cd "\$root"$/,$d' tests/corpus/run.sh >"$RUNNER_TEMP/fetch.sh"
+          bash "$RUNNER_TEMP/fetch.sh"
+          env SPLIT_FROM="$HOME/.cache/silico/corpus/nist" SPLIT_TO="$RUNNER_TEMP/split" \
+            FREECAD_USER_HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C \
+            timeout 800 .pixi/envs/oracle/bin/freecadcmd probe/split.py >"$out/split.txt" 2>&1 || echo "ended $?"
+          grep -a '^SPLIT ' "$out/split.txt" | cut -c1-700
+          ls "$RUNNER_TEMP/split/whole" | wc -l
+          ls "$RUNNER_TEMP/split/solids" | wc -l
+      - name: Each solid worked on as a person would, and each result judged
+        if: ${{ matrix.work == 'parts' }}
+        timeout-minutes: 40
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          work() {
+            local name out=$2 log flag code=0
+            name=$(basename "$1" .brep)
+            log=$out/parts/$name.jsonl
+            SLANT_KEEP=1 SLANT_PART=$1 SILICO_CHECK_LOG=$log timeout 400 \
+              pixi run -- cargo test -p silico-kernel --test all_geometry real_parts -- --nocapture \
+              >"$out/parts/$name.txt" 2>&1 || code=$?
+            [ "$code" = 0 ] || echo "$name: ended $code $(grep -a 'panicked' -A 2 "$out/parts/$name.txt" | head -3)"
+            [ -e "$log" ] || return 0
+            python3 -I probe/judged.py which "$log" | while read -r flag; do
+              code=0
+              timeout 45 "$RUNNER_TEMP/slant" lines 100 "/tmp/silico-flags/$flag" >>"$out/parts/$name.lines" 2>/dev/null || code=$?
+              [ "$code" = 0 ] || echo "L {\"flag\":\"$flag\",\"error\":\"ended $code\"}" >>"$out/parts/$name.lines"
+            done
+            python3 -I probe/judged.py passed "$log" | while read -r flag; do
+              rm -rf "/tmp/silico-flags/${flag:?}"
+            done
+            echo "$name: $(grep -c '"op"' "$log") booleans at $(date +%T)"
+          }
+          export -f work
+          printf '%s\0' "$RUNNER_TEMP"/split/solids/*.brep | xargs -0 -P 4 -I{} bash -c 'work "$1" "$2"' _ {} "$RUNNER_TEMP/out"
+      - name: What the check said, and the lines
+        if: ${{ always() && matrix.work == 'parts' }}
+        timeout-minutes: 5
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          out=$RUNNER_TEMP/out
+          python3 -I probe/ordinary.py "$PWD" "$out"/parts/*.jsonl >"$out/parts-summary.txt" || true
+          grep -a -v '^    ' "$out/parts-summary.txt" | cut -c1-500
+          grep -a ' FLAG ' "$out/parts-summary.txt" | cut -c1-900 | head -40 || true
+          cat "$out"/parts/*.lines >"$out/parts.lines" || true
+          python3 -I probe/judged.py told "$out/parts.lines" "$out"/parts/*.jsonl >"$out/parts-told.txt" || true
+          grep -a '^TOLD\|^the checked' "$out/parts-told.txt" || true
+          grep -a -v '^TOLD\|^the checked' "$out/parts-told.txt" | cut -c1-900 | head -80 || true
+          mkdir -p "$out/flags"
+          python3 -I probe/judged.py flags "$out"/parts/*.jsonl | head -20 | while read -r flag; do
+            cp -r "/tmp/silico-flags/$flag" "$out/flags/" || true
           done
-          python3 -I probe/ordinary.py "$PWD" "$out"/faults/*.jsonl >"$out/faults.txt" || true
-          grep -a -v '^    ' "$out/faults.txt" | cut -c1-600
-          rm -rf /tmp/silico-check-mode /tmp/silico-flags
+      - name: The files as they are, loose surfaces and all, and a sample of what's skipped judged
+        if: ${{ matrix.work == 'skipped' }}
+        timeout-minutes: 30
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          out=$RUNNER_TEMP/out
+          work() {
+            local name code=0
+            name=$(basename "$1" .brep)
+            SLANT_PART=$1 SILICO_CHECK_LOG=$2/parts/$name.jsonl timeout 300 \
+              pixi run -- cargo test -p silico-kernel --test all_geometry real_parts -- --nocapture \
+              >"$2/parts/$name.txt" 2>&1 || code=$?
+            [ "$code" = 0 ] || echo "$name: ended $code $(grep -a 'panicked' -A 2 "$2/parts/$name.txt" | head -3)"
+          }
+          export -f work
+          printf '%s\0' "$RUNNER_TEMP"/split/whole/*.brep | timeout 1000 xargs -0 -P 4 -I{} bash -c 'work "$1" "$2"' _ {} "$out" || true
+          python3 -I probe/ordinary.py "$PWD" "$out"/parts/*.jsonl >"$out/parts-summary.txt" || true
+          grep -a '^==\|^ALL' "$out/parts-summary.txt" | cut -c1-300
+          python3 -I probe/judged.py sample 3 "$out"/parts/*.jsonl >"$out/sample.txt"
+          wc -l <"$out/sample.txt"
+          head -45 "$out/sample.txt" | timeout 600 xargs -r -P 4 -I{} timeout 60 "$RUNNER_TEMP/slant" lines 100 /tmp/silico-flags/{} >"$out/sample.lines" 2>/dev/null || true
+          python3 -I probe/judged.py told "$out/sample.lines" "$out"/parts/*.jsonl | tee "$out/sample-told.txt" | cut -c1-900
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
-          name: slant-ordinary
+          name: slant-${{ matrix.work }}
           path: ${{ runner.temp }}/out
           retention-days: 14

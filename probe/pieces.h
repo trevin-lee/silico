@@ -93,6 +93,7 @@ struct Pieces {
   int wrong = 0;  // kept and shouldn't be, or left out and should be
   int unsure = 0; // no point found in it, or its point on a boundary that decides it
   int kept_wrong = 0;
+  int wrong_loose = 0; // of the wrong, those of a face that's in no solid of its input
   double seconds = 0;
 };
 
@@ -121,6 +122,10 @@ inline Pieces check_pieces(BRepAlgoAPI_BooleanOperation &maker,
     BRepBndLib::Add(solids[i], boxes[i], false);
   }
   for (size_t i = 0; i < solids.size(); ++i) {
+    TopTools_IndexedMapOfShape held;
+    for (TopExp_Explorer e(solids[i], TopAbs_SOLID); e.More(); e.Next()) {
+      TopExp::MapShapes(e.Current(), TopAbs_FACE, held);
+    }
     for (TopExp_Explorer e(solids[i], TopAbs_FACE); e.More(); e.Next()) {
       TopTools_ListOfShape pieces;
       if (images.IsBound(e.Current())) {
@@ -181,6 +186,7 @@ inline Pieces check_pieces(BRepAlgoAPI_BooleanOperation &maker,
         if (keep != kept) {
           ++c.wrong;
           c.kept_wrong += kept ? 1 : 0;
+          c.wrong_loose += held.Contains(e.Current()) ? 0 : 1;
         }
       }
     }

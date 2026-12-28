@@ -13,6 +13,9 @@
 //   slant judge N DIR...     each flagged boolean's inputs and result, as the kernel wrote
 //                            them: the volume the inputs share, and where the result isn't
 //                            what the operation says, by an N-sided grid of points
+//   slant lines N DIR...     the same judged by lines: N along each axis through the box the
+//                            inputs share, and N through the box round them, each asked how
+//                            much of it is in the inputs' solids and in the result's
 //
 // A case is a tube along z from 0 to h (radii a < b), its seam `seam` degrees round from x,
 // and a rod of radius r and length L about the line through (0, off, at) leaning `lean`
@@ -52,9 +55,11 @@
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box.hxx>
+#include <ElCLib.hxx>
 #include <Geom2d_Curve.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <IntTools_Context.hxx>
 #include <IntTools_Curve.hxx>
 #include <Message_Alert.hxx>
@@ -876,6 +881,229 @@ int run_judge(int n, int count_of, char **dirs) {
   return 0;
 }
 
+// The stretches of a line that are in something, in order.
+using Spans = std::vector<std::pair<double, double>>;
+
+bool within(const Spans &spans, double t) {
+  for (const auto &s : spans) {
+    if (t > s.first && t < s.second) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The solids of a boolean's input or result, and nothing else it holds (a file's loose
+// surfaces), asked where a line is in them.
+struct Lined {
+  std::vector<std::unique_ptr<IntCurvesFace_ShapeIntersector>> hits;
+  std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> in;
+  std::vector<Bnd_Box> boxes;
+  Bnd_Box box;
+  double volume = 0;
+  bool lost = false; // the last line's crossings couldn't be found
+
+  void add(const TopoDS_Shape &shape) {
+    for (TopExp_Explorer e(shape, TopAbs_SOLID); e.More(); e.Next()) {
+      hits.push_back(std::make_unique<IntCurvesFace_ShapeIntersector>());
+      hits.back()->Load(e.Current(), 1e-7);
+      in.push_back(std::make_unique<BRepClass3d_SolidClassifier>(e.Current()));
+      boxes.emplace_back();
+      BRepBndLib::Add(e.Current(), boxes.back(), false);
+      box.Add(boxes.back());
+      volume += volume_of(e.Current());
+    }
+  }
+
+  // Where `line` is in them, from `from` to `to`, both past every solid: between its first
+  // crossing and its second, its third and its fourth, unless one is on an edge or two are
+  // together or their count is odd (or `sure` is asked for), when the middle of each stretch
+  // is classified.
+  Spans along(const gp_Lin &line, double from, double to, bool sure) {
+    Spans all;
+    lost = false;
+    for (size_t i = 0; i < hits.size(); ++i) {
+      if (boxes[i].IsOut(line)) {
+        continue;
+      }
+      hits[i]->Perform(line, from, to);
+      if (!hits[i]->IsDone()) {
+        lost = true;
+        continue;
+      }
+      const int n = hits[i]->NbPnt();
+      std::vector<double> at;
+      bool clean = !sure && n % 2 == 0;
+      for (int k = 1; k <= n; ++k) {
+        at.push_back(hits[i]->WParameter(k));
+        clean = clean && hits[i]->State(k) == TopAbs_IN;
+      }
+      std::sort(at.begin(), at.end());
+      for (size_t k = 1; k < at.size(); ++k) {
+        clean = clean && at[k] - at[k - 1] > 1e-5;
+      }
+      if (clean) {
+        for (size_t k = 0; k + 1 < at.size(); k += 2) {
+          all.emplace_back(at[k], at[k + 1]);
+        }
+        continue;
+      }
+      at.insert(at.begin(), from);
+      at.push_back(to);
+      for (size_t k = 1; k < at.size(); ++k) {
+        if (at[k] - at[k - 1] > 1e-6) {
+          in[i]->Perform(ElCLib::Value(0.5 * (at[k] + at[k - 1]), line), 1e-7);
+          if (in[i]->State() == TopAbs_IN) {
+            all.emplace_back(at[k - 1], at[k]);
+          }
+        }
+      }
+    }
+    return all;
+  }
+};
+
+double turned(double x) { return x - std::floor(x); }
+
+int run_lines(int n, int count_of, char **dirs) {
+  for (int d = 0; d < count_of; ++d) {
+    const std::string dir = dirs[d];
+    const char op = dir.back();
+    std::ostringstream o;
+    o.precision(12);
+    o << "L {\"flag\":\"" << dir.substr(dir.rfind('/') + 1) << "\",\"op\":\"" << op << "\"";
+    const double start = now();
+    try {
+      OCC_CATCH_SIGNALS
+      Lined a, t, r;
+      BRep_Builder builder;
+      TopoDS_Shape result;
+      for (int i = 0; i < 2000; ++i) {
+        TopoDS_Shape s;
+        const std::string first = dir + "/a" + std::to_string(i) + ".brep";
+        const std::string second = dir + "/t" + std::to_string(i) + ".brep";
+        if (std::ifstream(first).good() && BRepTools::Read(s, first.c_str(), builder)) {
+          a.add(s);
+        } else if (std::ifstream(second).good() && BRepTools::Read(s, second.c_str(), builder)) {
+          t.add(s);
+        } else {
+          break;
+        }
+      }
+      if (!BRepTools::Read(result, (dir + "/r.brep").c_str(), builder) || a.hits.empty() || t.hits.empty()) {
+        std::printf("%s,\"error\":\"unread\"}\n", o.str().c_str());
+        std::fflush(stdout);
+        continue;
+      }
+      r.add(result);
+      double low[2][3], high[2][3], round_low[3], round_high[3];
+      a.box.Get(low[0][0], low[0][1], low[0][2], high[0][0], high[0][1], high[0][2]);
+      t.box.Get(low[1][0], low[1][1], low[1][2], high[1][0], high[1][1], high[1][2]);
+      Bnd_Box round = a.box;
+      round.Add(t.box);
+      round.Add(r.box);
+      round.Get(round_low[0], round_low[1], round_low[2], round_high[0], round_high[1], round_high[2]);
+      int lines = 0, bad = 0, asked_again = 0, lost = 0;
+      double most = 0, off = 0, want_volume = 0, got_volume = 0, at_most[4] = {0, 0, 0, -1};
+      for (int pass = 0; pass < 2; ++pass) {
+        // The box the inputs share, a little wider, then the box round what the result may hold.
+        double from[3], to[3];
+        bool none = false;
+        for (int k = 0; k < 3; ++k) {
+          from[k] = pass == 0 ? std::max(low[0][k], low[1][k]) : op == 'f' ? round_low[k] : low[0][k];
+          to[k] = pass == 0 ? std::min(high[0][k], high[1][k]) : op == 'f' ? round_high[k] : high[0][k];
+          none = none || to[k] < from[k];
+          const double wider = 0.02 * (to[k] - from[k]) + 1e-3;
+          from[k] -= wider;
+          to[k] += wider;
+        }
+        for (int axis = 0; axis < 3 && !none; ++axis) {
+          const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+          const double area = (to[u] - from[u]) * (to[v] - from[v]);
+          const gp_Dir along(axis == 0, axis == 1, axis == 2);
+          for (int k = 0; k < n; ++k) {
+            double p[3];
+            p[axis] = round_low[axis] - 1;
+            // Points spread evenly over the box's side (the R2 sequence), begun elsewhere for
+            // each pass and axis.
+            p[u] = from[u] + (to[u] - from[u]) * turned(0.137 + 0.311 * (3 * pass + axis) + k * 0.7548776662466927);
+            p[v] = from[v] + (to[v] - from[v]) * turned(0.719 + 0.173 * (3 * pass + axis) + k * 0.5698402909980532);
+            const gp_Lin line(gp_Pnt(p[0], p[1], p[2]), along);
+            const double far = round_high[axis] - round_low[axis] + 2;
+            double worst = 0, wrong = 0, want_length = 0, got_length = 0, worst_at = 0;
+            bool gone = false;
+            // Asked again, every stretch classified, where the crossings alone find it wrong.
+            for (int sure = 0; sure < 2; ++sure) {
+              const Spans sa = a.along(line, 0, far, sure == 1), st = t.along(line, 0, far, sure == 1),
+                          sr = r.along(line, 0, far, sure == 1);
+              gone = a.lost || t.lost || r.lost;
+              std::vector<double> ends{0, far};
+              for (const Spans *s : {&sa, &st, &sr}) {
+                for (const auto &e : *s) {
+                  ends.push_back(e.first);
+                  ends.push_back(e.second);
+                }
+              }
+              std::sort(ends.begin(), ends.end());
+              worst = wrong = want_length = got_length = 0;
+              for (size_t e = 1; e < ends.size(); ++e) {
+                const double length = ends[e] - ends[e - 1];
+                if (length <= 0) {
+                  continue;
+                }
+                const double mid = 0.5 * (ends[e] + ends[e - 1]);
+                const bool in_a = within(sa, mid), in_t = within(st, mid);
+                const bool want = op == 'k' ? in_a && !in_t : op == 'c' ? in_a && in_t : in_a || in_t;
+                const bool got = within(sr, mid);
+                want_length += want ? length : 0;
+                got_length += got ? length : 0;
+                if (want != got) {
+                  wrong += length;
+                  if (length > worst) {
+                    worst = length;
+                    worst_at = mid;
+                  }
+                }
+              }
+              if (gone || worst <= 1e-3) {
+                break;
+              }
+              asked_again += sure == 0 ? 1 : 0;
+            }
+            if (gone) {
+              ++lost;
+              continue;
+            }
+            ++lines;
+            bad += worst > 1e-3 ? 1 : 0;
+            if (worst > most) {
+              most = worst;
+              p[axis] += worst_at;
+              std::copy(p, p + 3, at_most);
+              at_most[3] = axis;
+            }
+            if (pass == 1) {
+              off += wrong * area / (3.0 * n);
+              want_volume += want_length * area / (3.0 * n);
+              got_volume += got_length * area / (3.0 * n);
+            }
+          }
+        }
+      }
+      o << ",\"solids\":[" << a.hits.size() << "," << t.hits.size() << "," << r.hits.size() << "],\"a\":" << a.volume
+        << ",\"b\":" << t.volume << ",\"v\":" << r.volume << ",\"lines\":" << lines << ",\"again\":" << asked_again << ",\"lost\":" << lost
+        << ",\"bad\":" << bad << ",\"most\":" << most << ",\"at\":[" << at_most[0] << "," << at_most[1] << ","
+        << at_most[2] << "," << at_most[3] << "],\"off\":" << off << ",\"want\":" << want_volume
+        << ",\"got\":" << got_volume;
+    } catch (const Standard_Failure &e) {
+      o << ",\"error\":\"" << e.DynamicType()->Name() << "\"";
+    }
+    std::printf("%s,\"took\":%.3f}\n", o.str().c_str(), now() - start);
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 int run_cases(const char *file, int k, int n, const std::string &modes) {
   std::ifstream in(file);
   std::string line;
@@ -935,6 +1163,9 @@ int main(int argc, char **argv) {
   }
   if (mode == "judge" && argc > 3) {
     return run_judge(std::atoi(argv[2]), argc - 3, argv + 3);
+  }
+  if (mode == "lines" && argc > 3) {
+    return run_lines(std::atoi(argv[2]), argc - 3, argv + 3);
   }
   if (mode == "write" && argc == 5) {
     return run_write(argv[2], std::atoi(argv[3]), argv[4]);

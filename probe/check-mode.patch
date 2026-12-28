@@ -70,7 +70,7 @@ index 2fee1011..ae443dbd 100644
 +
 +// Where /tmp/silico-check-mode is there: logs what the pieces' check says of each boolean,
 +// what the ruling's rule skips and why, each input's volume and the result's, and what each
-+// took; and writes the inputs and the result of a flagged one to /tmp/silico-flags. The
++// took; and writes a flagged one's inputs and result (SLANT_KEEP: each) to /tmp/silico-flags. The
 +// boolean and the shapes are left as they were.
 +void probe_check(BRepAlgoAPI_BooleanOperation &maker, BooleanOp op,
 +                 const NCollection_List<TopoDS_Shape> &arguments,
@@ -107,12 +107,12 @@ index 2fee1011..ae443dbd 100644
 +    }
 +    o << "{\"op\":\"" << kind << "\",\"tools\":" << tools.Extent() << ",\"skipped\":\"" << why
 +      << "\",\"pieces\":" << c.pieces << ",\"asked\":" << c.asked << ",\"wrong\":" << c.wrong
-+      << ",\"kept_wrong\":" << c.kept_wrong << ",\"unsure\":" << c.unsure
++      << ",\"kept_wrong\":" << c.kept_wrong << ",\"loose\":" << c.wrong_loose << ",\"unsure\":" << c.unsure
 +      << ",\"t_rule\":" << rule << ",\"t_pieces\":" << c.seconds << ",\"t\":" << probe_took
 +      << ",\"f\":" << maker.FuzzyValue() << ",\"v\":" << probe_volume(maker.Shape())
 +      << ",\"a\":" << a << ",\"b\":" << b << ",\"valid\":"
 +      << (BRepCheck_Analyzer(maker.Shape()).IsValid() ? "true" : "false");
-+    if (c.wrong > 0) {
++    if (c.wrong > 0 || std::getenv("SLANT_KEEP") != nullptr) {
 +      const std::string flag = std::to_string(getpid()) + "-" + std::to_string(made) + "-" + kind;
 +      const std::string dir = "/tmp/silico-flags/" + flag;
 +      mkdir("/tmp/silico-flags", 0777);
