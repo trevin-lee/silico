@@ -85,6 +85,8 @@ The server's `instructions`, which every client is given at `initialize`, say fi
 
 Feature IDs: `add_feature`'s feature may give its `id`, or leave it out, and the core makes one. Sketch members (points, lines, circles, arcs, constraints) always give theirs, unique within the sketch. An ID is 8 lower-case Crockford base32 characters (digits and letters but i, l, o, and u), such as `s0000001` or `pa000001`.
 
+**Measure what matters.** `check` says that a document rebuilt as it's stored, not that each solid is right: OCCT can return a wrong one as valid, without a warning ([the cases known](ports/booleans.md#known-wrong-results)), so compare what matters (`mass_properties`, `distance`) with a figure of your own, or look at it with `render`.
+
 **Keep results small.** Each element entry is about 600 bytes, and each result is sent twice (as `structuredContent` and as text). Claude Code cuts off a tool's result past 25,000 tokens by default (`MAX_MCP_OUTPUT_TOKENS`). So ask `elements` and `query` for small pages (a `limit` of 50 or so), narrow `query` by kind, type, and measures, and read one feature's text with `text`'s `feature`.
 
 ## Errors and refusals
