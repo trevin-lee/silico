@@ -100,19 +100,16 @@ jobs:
             done
             git checkout -q HEAD -- "$T" "$CODE"
           }
-          sed -i 's/self.is_ported(&part).then_some(part)/Some(part)/' $T/adversarial_bolted_holes.rs
-          test "$(git diff --numstat -- $T | cut -f1)" = 1
-          prove any-body a_body_whose_wall_still_stands_in_a_port_is_turned_away
-
-          sed -i 's/past <= ledge.root + 1e-6/past <= ledge.root/' $T/adversarial_bolted_holes.rs
-          test "$(git diff --numstat -- $T | cut -f1)" = 1
-          prove exact-level a_reading_that_no_hole_has_is_caught
-
-          sed -i 's/if is_inside(its, \*radius) =>/if false \&\& is_inside(its, *radius) =>/' $CODE/hole.rs
+          sed -i 's/EdgeCurve::Ellipse { axis: its, .. } if !self.close/EdgeCurve::Ellipse { axis: its, .. } if false \&\& !self.close/' $CODE/hole.rs
           test "$(git diff --numstat -- $CODE | cut -f1)" = 1
-          prove short-way a_round_plates_outline_puts_no_face_across_a_hole_beside_it
+          prove an-ellipse a_round_plates_leaning_back_is_across_no_hole_beside_it an_uneven_end_reads_the_same_whichever_way_up_it_is
 
-          sed -i 's/is_some_and(|at| nm(at - start) > MARGIN)/is_some_and(|at| at.is_finite() || start > 0.0)/' $CODE/hole.rs
+          sed -i 's/let is_inside = is_inside.unwrap_or_else/let is_inside = is_inside.filter(|_| axis.origin[0] > 1e300).unwrap_or_else/' $CODE/hole.rs
           test "$(git diff --numstat -- $CODE | cut -f1)" = 1
-          prove under-the-bottom a_bottom_that_comes_out_through_a_slope_is_still_the_bottom
+          prove a-whole-circle a_round_plates_leaning_back_is_across_no_hole_beside_it
+
+          sed -i 's/let is_aside = nm(norm(toward)) > MEETS;/let is_aside = nm(norm(toward)) > -MEETS;/' $CODE/hole.rs
+          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
+          prove about-the-axis a_stack_reads_the_same_whichever_way_up_it_is an_uneven_end_reads_the_same_whichever_way_up_it_is
+
           exit $missing
