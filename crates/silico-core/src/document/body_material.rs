@@ -59,7 +59,7 @@ mod tests {
       "materials": [{"id": "a6082t05", "name": "EN AW-6082-T6"}, {"id": "s355j216", "name": "S355J2"}],
       "material": "s355j216",
       "features": [
-        {"id": "s0000001", "type": "sketch", "v": 1, "name": "Outline", "plane": "xy", "points": [{"id": "pa000001", "at": [0, 0]}], "lines": [], "circles": [{"id": "ca000001", "center": "pa000001", "radius": 20}], "arcs": [], "constraints": []},
+        {"id": "s0000001", "type": "sketch", "v": 1, "name": "Outline", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pa000001", "radius": 20, "construction": false}], "arcs": [], "constraints": []},
         {"id": "p0000001", "type": "pad", "v": 1, "name": "Block", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": false}, "material": "a6082t05"},
         {"id": "h0000001", "type": "hole", "v": 1, "name": "Bore", "suppressed": true, "base": "p0000001", "sketch": "s0000001", "diameter": 5, "head": {"type": "none"}, "extent": {"type": "through_all", "reversed": false}},
         {"id": "b0000001", "type": "sphere", "v": 1, "name": "Ball", "position": [0, 0, 10], "radius": 8},
@@ -91,6 +91,37 @@ mod tests {
         }
         assert_eq!(bodies.start(&id("zzzzzzzz")), None);
         assert_eq!(bodies.in_force(&id("zzzzzzzz")), None);
+    }
+
+    #[test]
+    fn a_body_through_a_pad_a_hole_a_pattern_and_a_fillet_is_of_its_starts_each_suppressed_or_not()
+    {
+        // The design's section 9: a block of aluminium in a part of steel, a pad on it, holes,
+        // a pattern of them, and a fillet.
+        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11,
+          "materials": [{"id": "a6082t05", "name": "EN AW-6082-T6"}, {"id": "s355j216", "name": "S355J2"}],
+          "material": "s355j216",
+          "features": [
+            {"id": "s0000001", "type": "sketch", "v": 1, "name": "Outline", "plane": "xy", "points": [{"id": "pa000001", "x": 5, "y": 5, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pa000001", "radius": 2, "construction": false}], "arcs": [], "constraints": []},
+            {"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10, "material": "a6082t05"},
+            {"id": "p0000001", "type": "pad", "v": 1, "name": "Boss", "base": "b0000001", "sketch": "s0000001", "extent": {"type": "one_side", "length": 15, "reversed": false}},
+            {"id": "h0000001", "type": "hole", "v": 1, "name": "Bore", "base": "p0000001", "sketch": "s0000001", "diameter": 1, "head": {"type": "none"}, "extent": {"type": "through_all", "reversed": false}},
+            {"id": "q0000001", "type": "linear_pattern", "v": 1, "name": "Row", "base": "h0000001", "copies": {"type": "features", "features": ["h0000001"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "spacing", "length": 6}, "count": 3}], "skip": []},
+            {"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "q0000001", "edges": ["b0000001.box.Edge1"], "radius": 1}
+          ]}"#;
+        let document = crate::document::read(text.as_bytes()).unwrap();
+        crate::document::validate(&document).unwrap();
+        let of = |document: &Document| {
+            BodyMaterials::of(document)
+                .in_force(&id("f0000001"))
+                .map(ToString::to_string)
+        };
+        assert_eq!(of(&document).as_deref(), Some("a6082t05"));
+        for at in 1..document.features.len() {
+            let mut suppressed = document.clone();
+            suppressed.features[at].suppressed = true;
+            assert_eq!(of(&suppressed).as_deref(), Some("a6082t05"), "{at}");
+        }
     }
 
     #[test]
