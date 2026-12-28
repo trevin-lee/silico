@@ -49,6 +49,7 @@ use std::fmt;
 
 use schemars::JsonSchema;
 
+use super::measure::Mass;
 use super::{
     Command, ModelChoice, ModelRead, Problems, Response, Revision, SessionId, SessionInfo,
 };
@@ -118,6 +119,11 @@ impl<'a> Json<'a> {
     /// one.
     pub fn measure(measure: Measure) -> Self {
         Json(write::measure(measure))
+    }
+
+    /// A mass: grams, a plain decimal of at most 6 places.
+    pub fn mass(mass: &Mass) -> Self {
+        Json(Out::Raw(mass.to_string()))
     }
 
     /// A value worked out in floating point, as a sketch's coordinate is written: the

@@ -449,7 +449,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::MassProperties => (
             "Mass properties",
-            "The volume, area, and centre of mass of one feature's solid, or of every body.",
+            "The volume, area, centre of mass, and mass in grams of one feature's solid, or of every body.",
         ),
         Command::Distance => (
             "Distance",
