@@ -82,6 +82,8 @@ fn run() {
     let mut cx = test_app();
     cx.executor().allow_parking();
     cx.update(gpui_core::init);
+    // A view asked for is there at once: how one eases there is `tests/shell.rs`'s.
+    cx.update(|cx| cx.set_reduce_motion(true));
     cx.update(|cx| {
         cx.text_system()
             .add_fonts(silico_app_gpui::fonts())
@@ -346,7 +348,7 @@ fn run() {
 
     // A primary drag past the click's slop, the nav bar's Orbit off, is no click: from the
     // boss's top it selects nothing, and moves nothing.
-    let read_camera = camera(vcx, &shell);
+    let first = camera(vcx, &shell);
     let from = seen_at(vcx, &shell, [0.0, 0.0, 14.0]);
     let past = from + point(px(10.0), px(0.0));
     vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -354,14 +356,24 @@ fn run() {
     vcx.simulate_mouse_up(past, MouseButton::Left, Modifiers::none());
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
-    assert_eq!(camera(vcx, &shell), read_camera);
+    assert_eq!(camera(vcx, &shell), first);
 
-    // A click on Home, which lies over the view, is Home's alone: nothing is picked.
+    // A click on Home, which lies over the view, is Home's alone: nothing is picked. The view it
+    // gives is the document's first, which the core worked out from the same bodies (the sketches
+    // shown lie in them), but for a last bit.
     let home = vcx.debug_bounds("viewport-home").expect("Home isn't drawn");
     vcx.simulate_click(home.center(), Modifiers::none());
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
-    assert_eq!(camera(vcx, &shell), read_camera);
+    let read_camera = camera(vcx, &shell);
+    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    assert!(
+        near(read_camera.eye, first.eye)
+            && near(read_camera.target, first.target)
+            && read_camera.up == first.up
+            && (height(&read_camera) - height(&first)).abs() < 1e-6,
+        "{read_camera:?} against {first:?}"
+    );
 
     // 200 points of scroll at the view's centre halve its height (2^(−200 / 200)), the point
     // under the pointer, the target, kept.
@@ -471,7 +483,7 @@ fn run() {
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
 
-    // Home: the named view again, exactly as it was read.
+    // Home: the named view again, exactly as it was.
     vcx.simulate_click(home.center(), Modifiers::none());
     step(vcx, &shell);
     assert_eq!(camera(vcx, &shell), read_camera);

@@ -5,13 +5,15 @@
 //! GPUI shows beneath its content (a native view on macOS), picked on that device and resolved
 //! to names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
 //! events, from an element over the view, with a ViewCube's Home, a nav bar's Orbit, and a
-//! right click's menu over it. One client of the command API, as the egui app, MCP, and the CLI
-//! are (ARCHITECTURE.md, invariant 3), never waiting on a command or the GPU on the UI thread
-//! (invariant 4).
+//! right click's menu over it; and turned to Fit, Home, the named views, and Look At by their
+//! keys and the View menu, easing there ([`Shell::look`]). One client of the command API, as
+//! the egui app, MCP, and the CLI are (ARCHITECTURE.md, invariant 3), never waiting on a command
+//! or the GPU on the UI thread (invariant 4).
 
 pub mod actions;
 pub mod documents;
 pub mod gpu;
+mod look_at;
 pub mod missing;
 pub mod split;
 pub mod theme;
@@ -29,7 +31,7 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, canvas, deferred, div,
@@ -40,9 +42,13 @@ use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_ui::navigate;
 use silico_ui::pane_widths::{Kept, KeptLayout};
+use silico_ui::transition::Motion;
+use silico_ui::view_camera::ViewAsk;
 use silico_ui::wake::IDLE_FRAME;
+use silico_ui::words;
 
 use crate::documents::{Answer, Asking, Document, Documents, Panel, Suggested};
+use crate::look_at::LookAt;
 use crate::theme::rgba;
 
 pub use gpu::Adapter;
@@ -85,8 +91,11 @@ enum Drag {
     Moved,
     /// Orbiting, from the pointer's last place.
     Orbit { last: Point<Pixels> },
-    /// Panning, from the pointer's last place.
-    Pan { last: Point<Pixels> },
+    /// Panning, from where it was pressed, at the pointer's last place.
+    Pan {
+        from: Point<Pixels>,
+        last: Point<Pixels>,
+    },
 }
 
 /// The window's view of the viewport on macOS: the view GPUI shows, and its handle.
@@ -121,6 +130,10 @@ pub struct Shell<P: Clients + 'static> {
     /// the session's moves past it, so a read refused is never asked again at every wake.
     asked_revision: Option<Revision>,
     viewport: Viewport,
+    /// The face selected, which Look At turns to.
+    facing: LookAt,
+    /// When the shell started: what a view's transition counts its time from.
+    started: std::time::Instant,
     /// The GPU the viewport draws on: on Metal, into the window's view (macOS's alone).
     #[cfg(target_os = "macos")]
     adapter: Adapter,
@@ -197,6 +210,8 @@ impl<P: Clients + 'static> Shell<P> {
             timeline: Timeline::default(),
             asked_revision: None,
             viewport,
+            facing: LookAt::default(),
+            started: cx.background_executor().now(),
             #[cfg(target_os = "macos")]
             adapter: start.adapter,
             retry: None,
@@ -300,6 +315,7 @@ impl<P: Clients + 'static> Shell<P> {
         self.shown = shown;
         self.timeline.stop();
         self.timeline = Timeline::default();
+        self.facing.stop();
         self.asked_revision = None;
         self.drag = None;
         self.menu = None;
@@ -466,6 +482,7 @@ impl<P: Clients + 'static> Shell<P> {
             if self.asked_revision.take().is_some() {
                 self.timeline.stop();
                 self.viewport.stop();
+                self.facing.stop();
             }
             return;
         };
@@ -523,14 +540,17 @@ impl<P: Clients + 'static> Shell<P> {
 
     /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
     /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu.
+    /// Any ends a view's transition where it's drawn, so the press is on what's seen.
     fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         self.menu = None;
+        let now = self.motion(cx).now;
+        self.viewport.pressed(now);
         let at = event.position;
         self.drag = match event.button {
             MouseButton::Left if self.orbit_tool => Some(Drag::Orbit { last: at }),
             MouseButton::Left => Some(Drag::Press { at }),
             MouseButton::Middle if event.modifiers.shift => Some(Drag::Orbit { last: at }),
-            MouseButton::Middle => Some(Drag::Pan { last: at }),
+            MouseButton::Middle => Some(Drag::Pan { from: at, last: at }),
             MouseButton::Right => {
                 self.menu = Some(at);
                 None
@@ -574,7 +594,7 @@ impl<P: Clients + 'static> Shell<P> {
                 });
                 Drag::Orbit { last: at }
             }
-            Drag::Pan { last } => {
+            Drag::Pan { from, last } => {
                 let d = at - last;
                 self.viewport.navigate(|camera| {
                     navigate::pan(
@@ -584,19 +604,27 @@ impl<P: Clients + 'static> Shell<P> {
                         height,
                     )
                 });
-                Drag::Pan { last: at }
+                Drag::Pan { from, last: at }
             }
         });
         cx.notify();
     }
 
     /// A button released anywhere in the window: a press that didn't move a click, its
-    /// pixel picked at the next frame.
-    fn released(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        if let Some(Drag::Press { .. }) = self.drag.take()
-            && let Some(pixel) = self.pixel(at, window)
-        {
-            self.viewport.click(pixel);
+    /// pixel picked at the next frame; and a middle double-click that didn't, a Fit (Fusion's
+    /// and SolidWorks').
+    fn released(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
+        let at = event.position;
+        match self.drag.take() {
+            Some(Drag::Press { .. }) => {
+                if let Some(pixel) = self.pixel(at, window) {
+                    self.viewport.click(pixel);
+                }
+            }
+            Some(Drag::Pan { from, .. }) if event.click_count == 2 && !past_slop(from, at) => {
+                self.look(ViewAsk::Fit, cx);
+            }
+            _ => {}
         }
         cx.notify();
     }
@@ -613,18 +641,61 @@ impl<P: Clients + 'static> Shell<P> {
             f64::from(f32::from(event.position.y - centre.y)),
         ];
         let height = f64::from(f32::from(bounds.size.height));
-        if self.viewport.navigate(|camera| {
-            navigate::zoom(camera, f64::from(f32::from(delta.y)), cursor, height)
-        }) {
+        let scroll = f64::from(f32::from(delta.y));
+        if self.viewport.zoom(scroll, cursor, height) {
             cx.notify();
         }
     }
 
-    /// The ViewCube's Home: the named view again.
-    pub fn home(&mut self, cx: &mut Context<Self>) {
+    /// How a view asked for now moves to it: over the prototype's 200 ms by GPUI's clock, or at
+    /// once where GPUI is told to reduce motion.
+    fn motion(&self, cx: &App) -> Motion {
+        let now = cx.background_executor().now();
+        Motion {
+            now: now.saturating_duration_since(self.started).as_secs_f64(),
+            seconds: if cx.reduce_motion() {
+                0.0
+            } else {
+                silico_ui::theme::VIEW_TRANSITION_SECONDS
+            },
+        }
+    }
+
+    /// `ask`ed of the document's view: Fit, Home, or a named view, by its key or a menu. The
+    /// view eases there from the next frame on, or as its first read places it. Not while the
+    /// person is asked something, nor with no document shown.
+    pub fn look(&mut self, ask: ViewAsk, cx: &mut Context<Self>) {
         self.menu = None;
-        self.viewport.home();
+        if self.documents.asking().is_none() && self.shown.is_some() {
+            self.viewport.ask(ask);
+        }
         cx.notify();
+    }
+
+    /// The document's named view again: the ViewCube's Home, and the Home key.
+    pub fn home(&mut self, cx: &mut Context<Self>) {
+        self.look(ViewAsk::Named(self.viewport.view()), cx);
+    }
+
+    /// Look At: the view square to the flat face selected, from its outward normal, up as the
+    /// named views have it; or what's missing said in the status bar, the view as it was.
+    ///
+    /// SEAM: said as a toast once they're ported (the port's step 9).
+    pub fn look_at(&mut self, cx: &mut Context<Self>) {
+        if self.documents.asking().is_some() || self.shown.is_none() {
+            return;
+        }
+        let face = self.viewport.selected_face();
+        match self.facing.toward(face.as_ref()) {
+            Ok(toward) => {
+                self.documents.say(None);
+                self.look(ViewAsk::face(toward), cx);
+            }
+            Err(why) => {
+                self.documents.say(Some(why.to_owned()));
+                cx.notify();
+            }
+        }
     }
 
     /// The nav bar's Orbit switched.
@@ -633,7 +704,7 @@ impl<P: Clients + 'static> Shell<P> {
         cx.notify();
     }
 
-    /// The menu's Clear Selection.
+    /// The menu's Clear selection.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.viewport.clear_selection();
@@ -662,10 +733,17 @@ impl<P: Clients + 'static> Shell<P> {
         }
         let sketches = self.timeline.sketches();
         let read = self.shown.filter(|_| !self.closing());
+        // The view first, so the frame drawn is of it as it is now.
+        let motion = self.motion(cx);
+        self.viewport.turn(size, motion);
         let again = self
             .viewport
             .paint(&self.sessions, read.as_ref(), size, &sketches, scale);
-        if again {
+        if let Some(session) = &read {
+            let face = self.viewport.selected_face();
+            self.facing.follow(&self.sessions, session, face);
+        }
+        if again || self.viewport.turning() {
             window.request_animation_frame();
         }
         let retry_at = self.viewport.retry_at();
@@ -794,11 +872,14 @@ impl<P: Clients + 'static> Shell<P> {
                         this.menu = None;
                         cx.notify();
                     }))
+                    .child(item("viewport-menu-fit", words::FIT).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.look(ViewAsk::Fit, cx)),
+                    ))
                     .child(
-                        item("viewport-menu-home", "Home View")
+                        item("viewport-menu-home", words::HOME_VIEW)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx))),
                     )
-                    .child(item("viewport-menu-clear", "Clear Selection").on_click(
+                    .child(item("viewport-menu-clear", "Clear selection").on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.clear_selection(cx)),
                     ));
             overlays.push(deferred(anchored().position(at).child(menu)).into_any_element());
@@ -871,7 +952,7 @@ impl<P: Clients + 'static> Render for Shell<P> {
                         let released = shell.clone();
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture {
-                                released.update(cx, |s, cx| s.released(event.position, window, cx));
+                                released.update(cx, |s, cx| s.released(event, window, cx));
                             }
                         });
                     },

@@ -551,6 +551,12 @@ impl<P: Clients + 'static> Documents<P> {
         self.note.as_deref()
     }
 
+    /// What a command of the window's own (Look At) came to, `note`, said in place of what the
+    /// last came to; or nothing, once it's done what it was asked.
+    pub fn say(&mut self, note: Option<String>) {
+        self.note = note;
+    }
+
     /// Whether a quit has nothing left to ask or save: the window may close, whatever is still
     /// opening, rebuilding, or closing.
     pub fn quit(&self) -> bool {
