@@ -846,10 +846,8 @@ impl<P: Clients + 'static> Shell<P> {
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_orbit(cx)))
             .child("Orbit");
+        // The bar alone takes the mouse: its row, across the pane, leaves the rest to the view.
         let nav = div()
-            .id("viewport-nav")
-            .debug_selector(|| "viewport-nav".to_owned())
-            .occlude()
             .absolute()
             .bottom(px(12.0))
             .left_0()
@@ -858,6 +856,9 @@ impl<P: Clients + 'static> Shell<P> {
             .justify_center()
             .child(
                 div()
+                    .id("viewport-nav")
+                    .debug_selector(|| "viewport-nav".to_owned())
+                    .occlude()
                     .p(px(4.0))
                     .rounded(px(6.0))
                     .bg(rgba(theme::BOTTOM_BAR_BG))

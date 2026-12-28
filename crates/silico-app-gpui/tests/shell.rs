@@ -1513,9 +1513,12 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
                 read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
                 Some(picked)
             );
-            // A click clear of the block selects nothing, which is said with nothing else asking for
-            // a frame, and there's nothing to look at again.
-            vcx.simulate_click(centre() + point(px(-380.0), px(250.0)), Modifiers::none());
+            // A click clear of the block, level with the nav bar but well to its left, selects
+            // nothing, which is said with nothing else asking for a frame, and there's nothing to
+            // look at again.
+            let [_, top_of_bar, _, high_of_bar] = drawn(vcx, "viewport-nav").unwrap();
+            let clear = point(px(268.0), px(top_of_bar + high_of_bar / 2.0));
+            vcx.simulate_click(clear, Modifiers::none());
             rest(vcx);
             assert_eq!(
                 read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
@@ -1549,10 +1552,11 @@ fn with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_it
                 s.viewport().ready()
             });
             let keys = |vcx: &mut VisualTestContext| {
-                for key in ["1", "7", "8"] {
+                for key in ["1", "7"] {
                     command(vcx, key);
                 }
                 vcx.simulate_keystrokes("f6 home");
+                command(vcx, "8");
                 step(vcx, &shell);
             };
             keys(vcx);
