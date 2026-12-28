@@ -10,9 +10,9 @@ use std::f64::consts::{PI, TAU};
 use std::slice;
 
 use super::bolted_parts::{
-    AT, Part, assert_at, bar, cone, end_of, engaged, halved, hole, hole_part, ledge, mm, one,
-    reaches, read, read_across, read_listed, rod, tapped, tapped_reach, thicknesses, turned, wall,
-    whole_to,
+    AT, Part, assert_at, bar, bar_of, cone, end_of, engaged, halved, hole, hole_part, ledge, mm,
+    one, reaches, read, read_across, read_listed, rod, tapped, tapped_reach, thicknesses, turned,
+    wall, whole_to,
 };
 use silico_core::bolted::hole::{Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Reach, neighbours};
@@ -1601,8 +1601,8 @@ fn a_bottom_that_rises_into_its_hole_refuses_it_and_no_other_does() {
         }
     }
 
-    // One that rises by a hundredth, all round, to a flat 6 across is none: it's still what the
-    // hole ends at, 16 down. By 0.0102 it refuses the hole.
+    // One that rises by a hundredth, all round, to a flat 6 across is none, and the thread is
+    // whole to it, 16 down. By 0.0102 it refuses the hole.
     let risen = |by: f64| flat().and(&cone(AT, (-26.0, 3.4), (-26.0 + by, 3.0)));
     assert_eq!(ends(&risen(0.01)).0, mm(16.0));
     let found = screw(&risen(0.0102), true).unwrap_err().faults;
@@ -1699,6 +1699,74 @@ fn what_stands_in_a_counterbore_keeps_a_nut_off_its_floor() {
     let found = screw(&tabbed(0.0102), 9.5).unwrap_err().faults;
     let is_it = matches!(found[..], [Fault::Closed { side, .. }] if side == Side::Nut);
     assert!(is_it, "{found:?}");
+}
+
+#[test]
+fn a_bottom_that_comes_out_through_a_slope_is_still_the_bottom() {
+    // An underside 26 down at the hole's middle that rises 0.57735 a millimetre toward x = 0, and
+    // the hole 16 deep: half its flat bottom is there, its edge across the axis, and the slope
+    // cuts the wall from 16 − 3.4 × 0.57735 down. The slope faces back up the hole, but it's under
+    // the bottom wherever it's nearer the axis than the wall, so what's in the way is the bottom.
+    let under = |x: f64| -26.0 - (x - 20.0) * (PI / 6.0).tan();
+    let wedge = across(&[
+        [0.0, under(0.0)],
+        [60.0, under(60.0)],
+        [60.0, -10.0],
+        [0.0, -10.0],
+    ]);
+    let base = wedge.bored(AT, 3.4, -26.0, -9.0);
+    let (to, end) = ends(&base);
+    assert!(
+        near(to, 14.037_009) && is_closed_at(end, 16.0),
+        "{to:?} {end:?}"
+    );
+    let (lid, its) = (lid(), lengths(&base)[0]);
+    let listed = [wall(0, lid.round(AT, 4.5)), its].map(|wall| Entry::Walls(vec![wall]));
+    let found = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(13.0));
+    let closed = Fault::Closed {
+        wall: its,
+        side: Side::Nut,
+        face: base.flat(2, -26.0),
+    };
+    assert_eq!(found.unwrap_err().faults, [closed]);
+}
+
+#[test]
+fn a_round_plates_outline_puts_no_face_across_a_hole_beside_it() {
+    // A plate 100 across with a flat milled 40 off its middle, so its outline is one arc of 286°,
+    // and the hole 40 off that middle another way: from there the arc goes more than half a turn
+    // to its middle. It reads as a plate of straight sides does. A slot 2 wide and 12 long, 1 deep
+    // across the hole's far mouth: tapped, it's whole for 19 and open there.
+    let square = Part::block([0.0, 0.0, -30.0], [60.0, 40.0, 20.0]);
+    let round = bar_of(
+        [20.0, 60.0, -30.0],
+        [20.0, 60.0, -10.0],
+        50.0,
+        [-1.0, 0.0, 0.0],
+    );
+    let milled = Part::block([-40.0, 0.0, -31.0], [20.0, 120.0, 22.0]);
+    let round = Part::of(round).less(&milled.shape);
+    let arcs = round.description.edges.iter();
+    let arcs = arcs.filter(|edge| matches!(edge.curve, EdgeCurve::Circle { .. }));
+    assert_eq!(arcs.count(), 2);
+    let base = bar(-42.0, -30.0, 3.4);
+    for (what, plate) in [("square", square), ("round", round)] {
+        let slot = Part::block([14.0, 19.0, -31.0], [12.0, 2.0, 2.0]);
+        let (to, end) = ends(&plate.bored(AT, 3.4, -31.0, -9.0).less(&slot.shape));
+        let is_open = matches!(end, HoleEnd::Open { at, .. } if near(at, 19.0));
+        assert!(near(to, 19.0) && is_open, "{what}: {to:?} {end:?}");
+        // And 14 across for its first 8, a groove 2 wide, 24 long, and 1 deep across that mouth: a
+        // head 12 across sits on the floor.
+        let groove = Part::block([8.0, 19.0, -11.0], [24.0, 2.0, 2.0]);
+        let sunk = plate
+            .bored(AT, 3.4, -31.0, -9.0)
+            .bored(AT, 7.0, -18.0, -9.0)
+            .less(&groove.shape);
+        let walls = [wall(0, sunk.round(AT, 3.4)), wall(1, base.round(AT, 3.4))];
+        let listed = walls.map(|wall| Entry::Walls(vec![wall]));
+        let stacks = read_across(&[&sunk, &base], &listed, 6.0, 12.0, Some(13.0)).unwrap();
+        assert_eq!(stacks[0].head.face, sunk.flat(2, -18.0), "{what}");
+    }
 }
 
 #[test]
@@ -2310,6 +2378,9 @@ fn a_face_closes_a_clamped_hole_where_it_comes_nearer_than_the_wall_and_nowhere_
     let ended = bored(&whole())
         .bored(AT, 7.0, -30.0, -20.0)
         .less(&ball([20.0, 20.0, -30.0], 7.0));
+    // One 8 across, 26 down, takes the ball's foot: what's left is √(4² − 0.25²) = 3.992 off and
+    // farther, since the two cross 5.75 under the ball's middle at x = 20.
+    let footless = ended.less(&port(-1.0, -36.0, 4.0));
     // Straight, with a groove round it 1.5 deep, which only widens it. A port 4 across from the
     // axis out takes the seam of the groove's face, so nothing says which side of its ring that is.
     let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
@@ -2347,6 +2418,7 @@ fn a_face_closes_a_clamped_hole_where_it_comes_nearer_than_the_wall_and_nowhere_
         ("a slope takes", &taken, false, slope(&taken)),
         ("a port takes", &ported, false, port_of(&ported, 5.26)),
         ("a ball's end", &ended, false, port_of(&ended, 6.0)),
+        ("a ball's foot", &footless, false, port_of(&footless, 4.0)),
         ("a groove", &grooved, false, port_of(&grooved, 2.0)),
     ] {
         // The nearest the lid, of the two the groove leaves.

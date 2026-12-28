@@ -930,36 +930,39 @@ impl<'a> Read<'a> {
         places.map(|at| point_to_line(at, axis.origin, axis.direction))
     }
 
-    /// How near `edge` comes to `axis`: just so if it's straight, or a circle's about a line
-    /// along it; else by its ends and its middle.
-    fn off(&self, edge: u32, axis: &Axis) -> f64 {
-        let Some(about) = self.edge(edge) else {
-            return f64::INFINITY;
-        };
+    /// The place of `edges` nearest `axis`: just so on one that's straight, or a circle's about a
+    /// line along it; else of its ends and its middle.
+    fn nearest(&self, edges: &[u32], axis: &Axis) -> Option<[f64; 3]> {
         let along = normalize(axis.direction);
         // Seen along the axis, which is the origin.
         let seen = |at: [f64; 3]| {
             let to = sub(at, axis.origin);
             sub(to, along.map(|c| c * dot(to, along)))
         };
-        let near = self.offs(&[edge], axis).fold(f64::INFINITY, f64::min);
-        match &about.curve {
-            curve if curve.is_straight() => {
-                let (from, way) = (seen(about.start), sub(seen(about.end), seen(about.start)));
-                let part = (-dot(from, way) / dot(way, way)).clamp(0.0, 1.0);
-                // No number, if it's along the axis: as near all along it.
-                near.min(norm([0, 1, 2].map(|i| from[i] + part * way[i])))
-            }
-            EdgeCurve::Circle { axis: its, radius } if parallel(its.direction, along) => {
-                let middle = seen(its.origin);
-                if self.turns_past(edge, its, middle.map(|c| -c)) {
-                    near.min((norm(middle) - radius).abs())
-                } else {
-                    near
+        let between = edges.iter().filter_map(|&edge| {
+            let about = self.edge(edge)?;
+            match &about.curve {
+                curve if curve.is_straight() => {
+                    let way = sub(about.end, about.start);
+                    let (from, across) =
+                        (seen(about.start), sub(seen(about.end), seen(about.start)));
+                    // No number, if it's along the axis: as near all along it.
+                    let part = (-dot(from, across) / dot(across, across)).clamp(0.0, 1.0);
+                    Some([0, 1, 2].map(|i| about.start[i] + part * way[i]))
                 }
+                EdgeCurve::Circle { axis: its, radius } if parallel(its.direction, along) => {
+                    let toward = seen(its.origin).map(|c| -c);
+                    let part = radius / norm(toward);
+                    self.turns_past(edge, its, toward)
+                        .then(|| [0, 1, 2].map(|i| its.origin[i] + part * toward[i]))
+                }
+                _ => None,
             }
-            _ => near,
-        }
+        });
+        let off = |at: [f64; 3]| point_to_line(at, axis.origin, axis.direction);
+        let places = self.places(edges).chain(between);
+        let places = places.filter(|&at| off(at).is_finite());
+        places.min_by(|&a, &b| off(a).total_cmp(&off(b)))
     }
 
     /// Whether `face`, flat or a ball's about `axis`, and none of whose edges that meets, has it
@@ -991,25 +994,43 @@ impl<'a> Read<'a> {
         if self.covers(face, axis) {
             return 0.0;
         }
-        let edges = self.all_edges(face);
-        let offs = edges.iter().map(|&edge| self.off(edge, axis));
+        let near = self.nearest(&self.all_edges(face), axis);
+        let near = near.map(|at| point_to_line(at, axis.origin, axis.direction));
         let throat = self.throat(face, axis);
-        offs.chain(throat).fold(f64::INFINITY, f64::min)
+        near.into_iter().chain(throat).fold(f64::INFINITY, f64::min)
+    }
+
+    /// How far along `out` from `axis`'s origin the flat `face`, through `at` and square to
+    /// `normal`, is where it [comes nearest](Read::comes) that.
+    fn comes_at(
+        &self,
+        face: u32,
+        [at, normal]: [[f64; 3]; 2],
+        axis: &Axis,
+        out: [f64; 3],
+    ) -> Option<f64> {
+        if self.covers(face, axis) {
+            return Some(dot(sub(at, axis.origin), normal) / dot(out, normal));
+        }
+        let near = self.nearest(self.edges(face), axis)?;
+        Some(dot(sub(near, axis.origin), out))
     }
 
     /// `face`, if it's in the way of something as wide as a hole about `axis` is at `edges`, where
-    /// a round face of it that ends at `end` meets it, going out along `out`. A flat one is if
-    /// it faces back up the hole, if only leaning. One about the axis is if it goes on out from
-    /// where it's met, as a drill's point does, or the rounded root of a ledge, and what the hole
-    /// starts from doesn't; and if it's no wider there than the hole is, or the hole ends at it:
-    /// the crown of a boss goes on outside its hole.
+    /// a round face of it that goes from `start` to `end` meets it, going out along `out`. A flat
+    /// one is if it faces back up the hole, if only leaning, and comes nearest past the start: a
+    /// slope that a hole's bottom comes out through goes on under that, behind what goes the
+    /// other way. One about the axis is if it goes on out from where it's met, as a drill's point
+    /// does, or the rounded root of a ledge, and what the hole starts from doesn't; and if it's
+    /// no wider there than the hole is, or the hole ends at it: the crown of a boss goes on
+    /// outside its hole.
     fn stand(
         &self,
         face: u32,
         edges: &[u32],
         axis: &Axis,
         out: [f64; 3],
-        end: f64,
+        [start, end]: [f64; 2],
     ) -> Option<Stand> {
         let along = |at: &[f64; 3]| dot(sub(*at, axis.origin), out);
         let first = |a: &[f64; 3], b: &[f64; 3]| along(a).total_cmp(&along(b));
@@ -1017,9 +1038,13 @@ impl<'a> Read<'a> {
         let wide = point_to_line(from, axis.origin, axis.direction);
         let is_partway = nm(end - along(&from)) > MARGIN;
         let is_met = match self.surface(face)? {
-            Surface::Plane { normal, .. } => {
+            Surface::Plane { normal, location } => {
                 let is_along = line_plane_angle(out, *normal).is_none_or(|by| by.ndeg() == 0);
-                dot(*normal, out) < 0.0 && !is_along
+                dot(*normal, out) < 0.0
+                    && !is_along
+                    && self
+                        .comes_at(face, [*location, *normal], axis, out)
+                        .is_some_and(|at| nm(at - start) > MARGIN)
             }
             surface if is_about(surface, axis) => {
                 let goes = self.goes(face, axis, out);
@@ -1044,7 +1069,7 @@ impl<'a> Read<'a> {
     /// whichever way up it is. So a flat bottom that an oil hole is drilled across is, and a rib
     /// across a hole; and what a slot is cut in isn't, nor the lip of a T-slot.
     fn standing(&self, edges: &[u32], face: u32, axis: &Axis, out: [f64; 3]) -> Vec<Stand> {
-        let end = self.goes(face, axis, out);
+        let goes = [self.starts(face, axis, out), self.goes(face, axis, out)];
         let mut met: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for &edge in edges {
             if let Some(by) = self.past(edge, face) {
@@ -1053,7 +1078,7 @@ impl<'a> Read<'a> {
         }
         let met = met.iter();
         let mut standing: Vec<Stand> = met
-            .filter_map(|(&by, edges)| self.stand(by, edges, axis, out, end))
+            .filter_map(|(&by, edges)| self.stand(by, edges, axis, out, goes))
             .collect();
         standing.sort_by_key(|stand| (stand.at, stand.face));
         standing
@@ -1153,7 +1178,8 @@ impl<'a> Read<'a> {
     /// The part of a turn about `axis` that `edge` takes, none if it ends in line with its
     /// start, unless it goes all round. It turns the short way to its middle, and from there to
     /// its end: so one that goes out past its end and back, as a port's does in a hole's wall,
-    /// turns no farther than to that.
+    /// turns no farther than to that. But seen from inside its circle an arc turns one way all
+    /// along, and by more than half a turn to its middle where that's near.
     fn turn(&self, edge: u32, axis: &Axis) -> Option<Turn> {
         /// So little of a turn, in radians, is none: a nanometre, a millimetre off the axis.
         const NONE: f64 = 1e-6;
@@ -1167,7 +1193,19 @@ impl<'a> Read<'a> {
             let [start, across, _] = to.map(|to| cross(to, along));
             return (dot(start, across) < 0.0).then_some(Turn { from, by: TAU });
         }
-        let by = short(middle - from) + short(end - middle);
+        let is_inside = |its: &Axis, radius: f64| {
+            // Where the axis goes through the circle's plane.
+            let far = dot(sub(its.origin, axis.origin), its.direction);
+            let far = far / dot(axis.direction, its.direction);
+            norm(sub(on_axis(axis, axis.direction, far), its.origin)) < radius
+        };
+        let by = match &about.curve {
+            EdgeCurve::Circle { axis: its, radius } if is_inside(its, *radius) => {
+                let [middle, end] = [middle, end].map(|at| (at - from).rem_euclid(TAU));
+                if middle <= end { end } else { end - TAU }
+            }
+            _ => short(middle - from) + short(end - middle),
+        };
         (by.abs() > NONE).then_some(Turn { from, by })
     }
 
