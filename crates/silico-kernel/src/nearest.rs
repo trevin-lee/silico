@@ -89,7 +89,7 @@ fn nearest_face(
     }
     boxed.sort_by(|(a, one), (b, other)| a.total_cmp(b).then(one.cmp(other)));
     for (at_least, face) in boxed {
-        if at_least > least + NANOMETRE {
+        if is_passed_over(at_least, least) {
             break;
         }
         let near = least_along([line.from, line.to], least, |point| {
@@ -115,6 +115,12 @@ fn nearest_face(
         distance,
         at: near.at,
     }))
+}
+
+/// Whether a face no nearer than `at_least` needn't be measured, another being `least` off:
+/// it's neither nearer than that one nor as near to the nanometre.
+fn is_passed_over(at_least: f64, least: f64) -> bool {
+    at_least > least + NANOMETRE
 }
 
 /// How far a face is from the point `along` a line from its start.
@@ -187,9 +193,10 @@ fn least_along(
             continue;
         }
         let (start, end) = (part.start, part.end);
-        // Never so near an end of it that there's nothing gained.
+        // Never at its end, where it's measured already: a line of kilometres has squares so
+        // large that their last bits can put the place there.
         let inset = (end.along - start.along) / 16.0;
-        let along = part.there.clamp(start.along + inset, end.along - inset);
+        let along = part.there.min(end.along - inset);
         let place = measure(along, &mut best)?;
         let mut halves = [Part::between(start, place), Part::between(place, end)];
         // The one it may be nearer goes last, to be taken next: so the nearest is soon found.
@@ -232,6 +239,7 @@ mod tests {
         let mut asked = 0;
         let near = least_along([[0.0; 3], [0.0, 0.0, long]], beat, |point| {
             asked += 1;
+            assert!(asked < 10_000, "it's never settled");
             Ok(face(point))
         });
         (near.unwrap(), asked)
@@ -279,7 +287,8 @@ mod tests {
         // is 0.399 99: 10 in two, again and again, is 32 parts 0.3125 long, and 33 points.
         let (near, points) = settled(10.0, f64::INFINITY, beside(20.0));
         assert!((near.far - (400f64 - 0.156_25 * 0.156_25).sqrt()).abs() < 1e-12);
-        assert_eq!((near.at[0], points), (20.0, 33));
+        // Of places as near, it's at the first it was measured from, the line's start.
+        assert_eq!((near.at, points), ([20.0, 0.0, 0.0], 33));
         // Nearer, more of them: 0.02 off, w is 0.012 49, and 1,024 parts are 0.009 77.
         let (near, points) = settled(10.0, f64::INFINITY, beside(0.02));
         assert_short(near, 0.02);
@@ -296,6 +305,40 @@ mod tests {
         assert!(near.far > 19.0 && points < 6, "{near:?} {points}");
         // Where it does, by 0.01, it's found.
         assert_short(settled(10.0, 20.01, &ball).0, 20.0);
+    }
+
+    #[test]
+    fn a_face_that_may_be_as_near_as_another_is_measured_till_it_is_shown_not_to_be() {
+        // A flat face √425 = 20.6155 off, and another 20 off. From the two ends of a line 10
+        // long the first may be √(425 − 5²) = 20 off midway: as near as the other, so if it's
+        // the first by number it would be named. From midway too, it's √(425 − 2.5²) at least.
+        let (near, points) = settled(10.0, 20.0, beside(425f64.sqrt()));
+        assert!((near.far - 418.75f64.sqrt()).abs() < 1e-12, "{near:?}");
+        assert_eq!(points, 3);
+    }
+
+    #[test]
+    fn a_line_of_kilometres_is_settled_beside_a_place_at_its_end() {
+        // A place 0.01 off the end of a line 10⁷ long. Its start is as far from that place, and
+        // the square of 10⁷ is kept to a 64th, in which 0.01² is lost: so from its two ends the
+        // face may meet the line at its end, where measuring again shows nothing more.
+        let place = from_ball([0.01, 0.0, 1e7], 0.0);
+        let (near, points) = settled(1e7, f64::INFINITY, place);
+        assert_short(near, 0.01);
+        assert!(points < 10, "{points}");
+    }
+
+    #[test]
+    fn a_face_is_passed_over_only_once_another_is_a_nanometre_nearer() {
+        // Beside one 20 off, a face whose box is no farther than that may be nearer, and one up
+        // to a nanometre farther may be as near.
+        for at_least in [0.0, 19.999_999_5, 20.0, 20.000_000_5, 20.0 + NANOMETRE] {
+            assert!(!is_passed_over(at_least, 20.0), "{at_least}");
+        }
+        for at_least in [20.000_001_5, 30.0] {
+            assert!(is_passed_over(at_least, 20.0), "{at_least}");
+        }
+        assert!(!is_passed_over(30.0, f64::INFINITY));
     }
 
     #[test]

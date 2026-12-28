@@ -48,7 +48,8 @@ pub(crate) fn segments_apart(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> (f64, [f64; 
         let whole = sub(segment[1], segment[0]);
         let part = dot(sub(p, segment[0]), whole) / dot(whole, whole);
         // Of one with no length, its end.
-        along(segment, if part > 0.0 { part.min(1.0) } else { 0.0 })
+        let part = if part.is_nan() { 0.0 } else { part };
+        along(segment, part.clamp(0.0, 1.0))
     };
     let ends_of_a = a.map(|p| (p, nearest(b, p)));
     let ends_of_b = b.map(|p| (nearest(a, p), p));
