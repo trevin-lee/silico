@@ -8894,6 +8894,7 @@ dependencies = [
  "silico-ui",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
  "wgpu 30.0.1",
 ]
 

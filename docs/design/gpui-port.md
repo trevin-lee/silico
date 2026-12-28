@@ -283,7 +283,8 @@ no fork.
   a rebuild included, and a file since refused leaves the faces shown measured; it turns square to
   the face from its outward normal. With no flat face selected, or one not measured yet, it says so
   in the egui app's words, in the status bar till toasts come (step 9), and till another thing is
-  selected, the face is measured, another view asked for, or another document shown.
+  selected, the face is measured, the model is read again, another view asked for, or another
+  document shown.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
   egui app's words), coloured by its health, asked again when the session's revision moves
@@ -438,9 +439,10 @@ menu, its camera worked by hand from the block's 40 × 20 × 10 mm and the canva
 asked for by its key alone, drawn with no frame asked for by the test; one
 eased to, on the test's clock, at 50, 100, and 200 ms, the window asking for each frame and then
 resting, a press ending it and the wheel going on from it; Look At, square to a slanted normal the
-fake kernel is told to give, and in words with no face selected; the keys doing nothing with no
-document or while the person is asked something; an empty part's view; a block's faces made one a
-frame when the upload budget is one face
+fake kernel is told to give, and in words with no face selected, or one not measured yet (its read
+held), the words gone with the answer in the frames the window asks for alone; the keys doing
+nothing with no document or while the person is asked something; an empty part's view; a block's
+faces made one a frame when the upload budget is one face
 (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made, as many
 frames as the block has faces, with no frame asked for by the test; and a move that an element
 over the viewport keeps (stopping its propagation) never turns the view, while a release there

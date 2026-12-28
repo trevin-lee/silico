@@ -6,8 +6,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -27,6 +27,7 @@ use silico_core::views::NamedView;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Camera, Projection, Reply, Surface};
 use silico_ui::pane_widths::{KeptLayout, Widths};
+use tracing_subscriber::layer::{Layer, SubscriberExt as _};
 
 mod common;
 use common::fake::{BLOCK, edit, sessions, sessions_on};
@@ -1507,7 +1508,8 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             // Its name said in place of what Look At did.
             assert!(says(vcx, &picked.name));
             assert!(!says(vcx, "Look At:"));
-            // Till the core has measured it, it's said not to be; then the view turns.
+            // Till the core has measured it, that's what's said, or nothing, where its measure
+            // came in the frame just drawn; then the view turns.
             let started = Instant::now();
             loop {
                 command(vcx, "8");
@@ -1515,7 +1517,10 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
                 if camera(vcx, &shell) != top {
                     break;
                 }
-                assert!(says(vcx, "Look At: the face selected isn't measured yet."));
+                assert!(
+                    says(vcx, "Look At: the face selected isn't measured yet.")
+                        || !says(vcx, "Look At:")
+                );
                 assert!(started.elapsed() < PATIENCE, "the face was never measured");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1546,6 +1551,97 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
             vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
             step(vcx, &shell);
             assert!(!says(vcx, "Look At:"));
+            close(cx, shell);
+        },
+    );
+}
+
+/// Each published read this thread asks for from here on, held before it begins till this is
+/// dropped: a read's own thread first enters the span it was asked in, and waits there.
+struct HeldReads {
+    gate: Gate,
+    _asked_in: tracing::span::EnteredSpan,
+    _subscriber: tracing::subscriber::DefaultGuard,
+}
+
+/// Whether the reads are held, and what tells their threads they no longer are.
+#[derive(Clone)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl HeldReads {
+    fn new() -> HeldReads {
+        let gate = Gate(Arc::new((Mutex::new(true), Condvar::new())));
+        let subscriber = tracing_subscriber::registry().with(gate.clone());
+        let subscriber = tracing::subscriber::set_default(subscriber);
+        HeldReads {
+            gate,
+            _asked_in: tracing::info_span!("held_reads").entered(),
+            _subscriber: subscriber,
+        }
+    }
+}
+
+impl Drop for HeldReads {
+    fn drop(&mut self) {
+        let (held, let_go) = &*self.gate.0;
+        *held.lock().unwrap() = false;
+        let_go.notify_all();
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for Gate {
+    fn on_enter(&self, _: &tracing::span::Id, _: tracing_subscriber::layer::Context<'_, S>) {
+        let thread = std::thread::current();
+        // The core's name for a published read's thread: `session-s1-read`.
+        if thread
+            .name()
+            .is_some_and(|name| name.starts_with("session-") && name.ends_with("-read"))
+        {
+            let (held, let_go) = &*self.0;
+            drop(let_go.wait_while(held.lock().unwrap(), |held| *held));
+        }
+    }
+}
+
+#[test]
+fn look_ats_words_of_a_face_not_measured_yet_go_with_its_answer_in_the_windows_own_frames() {
+    on_lavapipe(
+        "look_ats_words_of_a_face_not_measured_yet_go_with_its_answer_in_the_windows_own_frames",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            // A face selected (at the point `look_at_turns_square…` clicks), and its read held.
+            let held = HeldReads::new();
+            let at = centre() - point(px(12.0 / 0.055), px(0.0));
+            vcx.simulate_click(at, Modifiers::none());
+            until(vcx, &shell, "a face is selected", |s, _| {
+                s.viewport().selected_face().is_some()
+            });
+            command(vcx, "8");
+            step(vcx, &shell);
+            rest(vcx, &shell);
+            assert!(says(vcx, "Look At: the face selected isn't measured yet."));
+
+            // Let go, it's answered, and the core's wake draws one frame. That frame's status bar
+            // is laid out before the answer is taken in it, so the words go only at a frame the
+            // window asks for itself: none is asked for here.
+            drop(held);
+            let started = Instant::now();
+            while says(vcx, "Look At:") {
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "still said, and no frame asked for"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+                rest(vcx, &shell);
+            }
+            // The answer had come: the fake kernel's faces are measured as of no plane.
+            command(vcx, "8");
+            step(vcx, &shell);
+            assert!(says(vcx, "Look At: select a flat face first."));
             close(cx, shell);
         },
     );
