@@ -3730,6 +3730,8 @@ fn a_hidden_window_told_to_close_with_an_edit_unsaved_comes_back_and_asks() {
         select(&mut h, "Pin");
         type_name(&mut h, "Q");
         step_until(&mut h, "unsaved", |h| anywhere(h, "example.silico *"));
+        // Its edit in, so the close is asked about at once, not held for it.
+        settled(&mut h);
         // Hidden, not closed: left hidden, and nothing asked.
         assert!(hidden_tick(&mut h, covered, false).is_empty());
         step(&mut h);

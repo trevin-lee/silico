@@ -120,6 +120,12 @@ pub fn step<P: AppKernel>(h: &mut AppUi<P>) {
 pub fn window_step<P: AppKernel>(h: &mut AppUi<P>) {
     if window_told(h, ViewportCommand::Close) {
         close_window(h);
+        // eframe ends the app at a close it isn't told to cancel.
+        assert!(
+            window_told(h, ViewportCommand::CancelClose)
+                || !h.state().tabs().iter().any(|tab| tab.unsaved()),
+            "the window closed with an edit unsaved"
+        );
     } else {
         step(h);
     }
