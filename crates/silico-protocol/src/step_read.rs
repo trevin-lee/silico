@@ -1218,6 +1218,21 @@ mod tests {
             of(f64::NAN),
             Some(SolidFault::Volume { volume, .. }) if volume.is_nan()
         ));
+        // As thick as the tolerance itself is as good as nothing, and a last digit more isn't:
+        // 1e-6 mm³ in 10 mm² is 1e-7 mm. And nothing at all is nothing.
+        assert_eq!(LENGTH_TOLERANCE * 10.0, 1e-6);
+        let in_area = |volume: f64, area: f64| {
+            unsound(&ShapeSummary {
+                volume,
+                area,
+                ..boxed()
+            })
+        };
+        for (volume, area) in [(1e-6, 10.0), (0.0, 0.0)] {
+            let none = SolidFault::Volume { volume, area };
+            assert_eq!(in_area(volume, area), Some(none));
+        }
+        assert_eq!(in_area(1e-6_f64.next_up(), 10.0), None);
         // However small it is: a cube of 1 µm.
         let small = ShapeSummary {
             volume: 1e-9,

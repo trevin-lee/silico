@@ -1144,3 +1144,9 @@ crates/silico-kernel/src/bin/step/places.rs | operator | replace > with >= | #80
 # that its square is near the least double), so one whose part along an axis is 0 has a cross
 # product with it as long as itself, and the other half of the test, at most 1e-12, fails.
 crates/silico-kernel/src/bin/step/places.rs | Place::is_the_worlds | replace > with >= | #805
+# A STEP read's reply. By the time a place's hand is asked for, its columns are a unit long and
+# square to each other to 1e-9, so its determinant is within 1e-8 of 1 or of −1, and never 0.
+crates/silico-protocol/src/step_read.rs | StepPlace::is_rigid | replace > with >= | #805
+# The solids' `shape > placed`: just before it, `placed` goes up by one if the two are equal, so
+# they never are where it's asked.
+crates/silico-protocol/src/step_read.rs | StepRead::validate | replace > with >= | #805
