@@ -5,7 +5,7 @@
 //! plane nor a cylinder, and each refusal, on the bridge and through a worker. Every expected
 //! value is by hand.
 
-use super::bolted_parts::Part;
+use super::bolted_parts::{Part, cone};
 use super::cube_elements::cube;
 use crate::wait::WAIT;
 
@@ -275,6 +275,19 @@ fn a_face_is_passed_over_only_where_it_cannot_be_the_nearest() {
         let least = silico_protocol::nearest_of(alone).unwrap();
         assert_eq!((near.face, near.distance), least, "{from:?} to {to:?}");
     }
+}
+
+#[test]
+fn a_cone_a_hair_nearer_than_a_flat_side_is_not_passed_over() {
+    // A hole through a plate 10 thick narrows from 20 across to 12, its wide end 20 from the
+    // line, and the plate's side is 20.0000002 from it: a fifth of a nanometre more. As near as
+    // the two are, the plate reaches 20 and no farther.
+    let plate = Part::block([-45.0, -30.0, 0.0], [65.000_000_2, 60.0, 10.0]);
+    let plate = plate.less(&cone([-30.0, 0.0], (0.0, 10.0), (10.0, 6.0)));
+    let ends = [plate.flat(2, 0.0), plate.flat(2, 10.0)];
+    let found = nearest(&plate.shape, line([0.0; 3], [0.0, 0.0, 10.0], &ends));
+    let short = 20.0 - found.distance;
+    assert!((-1e-9..=1e-3).contains(&short), "{found:?}");
 }
 
 /// A barrel about z, 40 in radius at its middle, z = 0, its side an arc of radius 30 about a
