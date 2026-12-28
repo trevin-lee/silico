@@ -51,6 +51,32 @@ pub fn view_words(view: silico_core::views::NamedView) -> String {
     capitalised(&view.name().replace('_', " "))
 }
 
+/// The views' commands, as the menus, the navigation bar, the tooltips, and the command search
+/// name them; and what Fit and Look At do, under their names in their tooltips.
+pub const FIT: &str = "Fit";
+pub const FIT_DOES: &str = "The whole model in view";
+pub const HOME_VIEW: &str = "Home view";
+pub const ISOMETRIC: &str = "Isometric";
+pub const LOOK_AT: &str = "Look At";
+pub const LOOK_AT_DOES: &str = "Turns the view square to the selected face or the sketch";
+
+/// What Look At says with no flat face to look at: nothing selected, several things, one that
+/// isn't a face, or a face the core measured not planar. The prototype's words.
+pub const LOOK_AT_NO_FACE: &str = "Look At: select a flat face first.";
+
+/// What Look At says of the one face selected while the core's measures of it haven't come:
+/// its `elements` read is out, or not asked yet.
+pub const LOOK_AT_UNMEASURED: &str = "Look At: the face selected isn't measured yet.";
+
+/// What Look At says of the one face selected when the core's measures of it failed: why is said
+/// by the selection's own measures in the egui app, and logged by the GPUI app, which shows none
+/// yet (docs/design/gpui-port.md, section 8, step 6).
+pub const LOOK_AT_UNMEASURABLE: &str = "Look At: the face selected couldn't be measured.";
+
+/// What lets go of everything selected, as the menus, the command search, and the selection's
+/// measures name it.
+pub const CLEAR_SELECTION: &str = "Clear selection";
+
 /// The projections in words, as the view label, the ViewCube's menu, and Display settings say
 /// them.
 pub const ORTHOGRAPHIC: &str = "Orthographic";
