@@ -10,6 +10,19 @@ env:
   NEXTEST_PROFILE: ci
   CARGO_INCREMENTAL: "0"
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate-lint
+      - name: fmt and clippy
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          pixi run -- cargo fmt --check || echo "FMT failed"
+          pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -18,11 +31,34 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           rust-key: gate
-      - name: One hole that read wrong, every face and edge of it
+      - name: The joints' tests
+        id: joints
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        env:
+          PROPTEST_RNG_SEED: "20261021"
+        run: |
+          pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
+            -E 'test(/bolted|nearest|joined|lines|frames|refusal|settled|barrel|^determinism/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed/)' \
+            --no-fail-fast --status-level fail --final-status-level slow
+          md5sum tests/determinism/joint-reference.json
+      - name: Holes at random
+        if: ${{ !cancelled() }}
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           T=crates/silico-kernel/tests
-          cat probe/zz_dump.rs >>$T/adversarial_bolted_holes.rs
-          pixi run -- cargo test -p silico-kernel --test all_geometry zz_dump -- --nocapture --test-threads 1 >"$RUNNER_TEMP/zz" 2>&1 || true
-          grep -a '^error' -A 12 "$RUNNER_TEMP/zz" | head -100 || true
-          grep -a '^P \|test result\|panicked at crates' "$RUNNER_TEMP/zz" | cut -c1-900
+          cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
+          for which in new old; do
+            secs=600
+            [ $which = old ] && secs=300
+            ZZ_SECS=$secs pixi run -- cargo test -p silico-kernel --test all_geometry zz_$which -- --nocapture --test-threads 4 >"$RUNNER_TEMP/$which" 2>&1 || true
+            grep -a '^error' -A 12 "$RUNNER_TEMP/$which" | head -100 || true
+            grep -a '^P \|test result\|panicked at crates' "$RUNNER_TEMP/$which" | cut -c1-2600 | sort | uniq -c | sort -rn | head -60
+          done
+          git checkout -q $T/adversarial_bolted_holes.rs
+      - name: The new depths fail without their fix
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          git apply -R probe/begins.patch
+          pixi run -- cargo test -p silico-kernel --test all_geometry -- a_hole_is_no_deeper a_relief_that_narrows >"$RUNNER_TEMP/begins" 2>&1 && echo "BEGINS passed without the fix" || echo "BEGINS failed without the fix"
+          grep -a '^error\|test result\|panicked\|and it\|^  *left\|^  *right' "$RUNNER_TEMP/begins" | cut -c1-400 | head -30
