@@ -1,6 +1,6 @@
-# Temporary, on a branch that's never merged: #843, #844, and the seeds of #593, #556, #570
-# (crates/silico-oracle/examples/sketch_ids.rs, crates/silico-sketch/tests/probe_sessions.rs,
-# probe/trim844.py). One run, two jobs, nothing asserted.
+# Temporary, on a branch that's never merged: #843's count and #844 in FreeCAD, the end drawn
+# beside the contact (the first run, 52336973116, moved it by a dimension, which FreeCAD
+# refused). One run, one job, nothing asserted.
 name: probe sketch ids
 on:
   push:
@@ -14,7 +14,7 @@ jobs:
   names:
     name: IDs renamed, contacts, and FreeCAD's trim
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/prepare
@@ -27,11 +27,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/home"
           env PROBE_OUT="$RUNNER_TEMP/out/freecad.jsonl" FREECAD_USER_HOME="$RUNNER_TEMP/home" LC_ALL=C LANG=C \
             timeout 500 .pixi/envs/oracle/bin/freecadcmd probe/trim844.py </dev/null 2>&1 | tail -80
-      - name: The sessions' trims
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: pixi run cargo test -p silico-sketch --test probe_sessions -- --nocapture --test-threads 1 2>&1 | tee "$RUNNER_TEMP/out/sessions.txt" | grep -a -E 'P84|panicked|test result|^error' | cut -c1-900
       - name: Contacts after a solve
         if: ${{ !cancelled() }}
         timeout-minutes: 20
@@ -40,7 +35,7 @@ jobs:
           pixi run cargo build -p silico-sketch --bin silico-sketch-worker
           pixi run cargo build -p silico-oracle --example sketch_ids
           export SILICO_SKETCH_WORKER=$PWD/target/debug/silico-sketch-worker
-          pixi run cargo run -q -p silico-oracle --example sketch_ids -- contact "$RUNNER_TEMP/out/contact.jsonl" 120
+          pixi run cargo run -q -p silico-oracle --example sketch_ids -- contact "$RUNNER_TEMP/out/contact.jsonl" 60
       - name: IDs renamed
         if: ${{ !cancelled() }}
         timeout-minutes: 30
@@ -48,34 +43,9 @@ jobs:
         run: |
           export SILICO_SKETCH_WORKER=$PWD/target/debug/silico-sketch-worker
           pixi run cargo run -q -p silico-oracle --example sketch_ids -- ids "$RUNNER_TEMP/out/ids.jsonl" 843 900 22
-          python3 -I probe/ids_table.py "$RUNNER_TEMP/out/ids.jsonl"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
           name: sketch-ids
           path: ${{ runner.temp }}/out
           retention-days: 14
-  seeds:
-    name: the exploration's seeds, on main and before its fix
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/prepare
-        with:
-          rust-key: gate
-      - name: Each seed on main
-        timeout-minutes: 25
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: bash probe/seeds.sh main
-      - name: Each seed on the commit before the fix
-        if: ${{ !cancelled() }}
-        timeout-minutes: 25
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          cp probe/seeds.sh "$RUNNER_TEMP/seeds.sh"
-          git checkout --quiet --detach 562c964ba14cd7577a83c62c4652de9e7bef762b^
-          git log -1 --format='%h %s'
-          bash "$RUNNER_TEMP/seeds.sh" before

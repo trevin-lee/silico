@@ -15,13 +15,13 @@ V = App.Vector
 out = open(os.environ["PROBE_OUT"], "w")
 
 
-def build(doc, r, order, old_r):
+def build(doc, r, order, old_r, beside):
     s = doc.addObject("Sketcher::SketchObject", "S")
     x = 4 * r
     line = Part.LineSegment(V(0, 0, 0), V(20 * r, 0, 0))
     circle = Part.Circle(V(x, old_r, 0), V(0, 0, 1), old_r)
-    arc = Part.ArcOfCircle(Part.Circle(V(x, -0.6 * r, 0), V(0, 0, 1), 0.6 * r), 0.0, math.pi / 2)
-    close = Part.LineSegment(V(x + 0.6 * r, -0.6 * r, 0), V(0, 0, 0))
+    arc = Part.ArcOfCircle(Part.Circle(V(x + beside, -0.6 * r, 0), V(0, 0, 1), 0.6 * r), 0.0, math.pi / 2)
+    close = Part.LineSegment(V(x + beside + 0.6 * r, -0.6 * r, 0), V(0, 0, 0))
     ids = {}
     for name in order:
         geo = {"line": line, "circle": circle, "arc": arc, "close": close}[name]
@@ -44,15 +44,13 @@ def constraint(c):
     return [c.Type, c.First, int(c.FirstPos), c.Second, int(c.SecondPos)]
 
 
-def once(r, order, shift, side, old_r):
+def once(r, order, beside, side):
+    # Drawn as a solve leaves it, the arc's end `beside` the contact along the line, and trimmed
+    # before anything solves.
     doc = App.newDocument("P")
     try:
-        s, ids, move = build(doc, r, order, old_r)
-        first = s.solve()
-        moved = 0
-        if shift:
-            s.setDatum(move, App.Units.Quantity("%.9f mm" % (4 * r + shift)))
-            moved = s.solve()
+        s, ids, move = build(doc, r, order, r, beside)
+        first = moved = None
         l, c, a = ids["line"], ids["circle"], ids["arc"]
         p, q = s.getPoint(l, 1), s.getPoint(l, 2)
         along = (q - p).normalize()
@@ -91,27 +89,26 @@ orders = {"circle first": ["line", "circle", "arc", "close"], "arc first": ["lin
 tally = {}
 for r in (0.5, 5.0, 100.0):
     for name, order in orders.items():
-        shifts = [0.0] + [r * k for k in (-2.31, -1.7, -0.93, -0.41, -0.05, 0.0002, 0.13, 0.62, 1.1, 1.94, 2.6, 3.7)]
-        for shift in shifts:
-            for old_r in (r, 1.3 * r):
+        for size in (0.0, 1e-9, 1e-7, 1e-6, 1e-5, 3e-5, 4.9e-5, 5.1e-5, 1e-4, 3e-4):
+            for sign in (1, -1):
                 for side in (1, -1):
                     try:
-                        got = once(r, order, shift, side, old_r)
+                        got = once(r, order, sign * size, side)
                     except Exception as e:
-                        got = {"failed": repr(e)}
-                    got.update(r=r, order=name, shift=shift, side=side, old_r=old_r)
+                        got = {"trim": "failed " + repr(e)}
+                    got.update(r=r, order=name, beside=sign * size, side=side)
                     out.write(json.dumps(got) + "\n")
-                    exact = "drawn exactly" if not shift and old_r == r else "moved"
-                    key = (r, name, exact, got.get("trim", got.get("failed")), got.get("joined"), tuple(sorted(k[0] for k in got.get("at_cut", []))),
-                           str(got.get("wires")))
+                    # Whether the circle's contact is the cut nearer the pick.
+                    nearer = "circle nearer" if size and sign * side < 0 else "end nearer" if size else "one place"
+                    key = (name, nearer, size, got["trim"], got.get("joined"), tuple(sorted(k[0] for k in got.get("at_cut", []))), got.get("end_on_line"))
                     row = tally.setdefault(key, [0, [], []])
                     row[0] += 1
-                    row[1].append(abs(got.get("off", float("nan"))))
+                    row[1].append(got.get("gap", float("nan")))
                     row[2].append(got.get("gap_solved", float("nan")))
 out.close()
 print("FreeCAD", App.Version()[:3])
-for key, (n, off, gap) in sorted(tally.items(), key=lambda kv: str(kv[0])):
-    off.sort()
+for key, (n, gap, gap_solved) in sorted(tally.items(), key=lambda kv: str(kv[0])):
     gap.sort()
-    print("P844F", n, key, "off the contact %.2e to %.2e" % (off[0], off[-1]), "gap after %.2e to %.2e" % (gap[0], gap[-1]))
+    gap_solved.sort()
+    print("P844F", n, key, "gap %.2e to %.2e" % (gap[0], gap[-1]), "solved %.2e to %.2e" % (gap_solved[0], gap_solved[-1]))
 sys.stdout.flush()

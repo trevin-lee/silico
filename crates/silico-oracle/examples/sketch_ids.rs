@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use silico_core::document::sketch_edit::{self, NewIds};
-use silico_core::document::{Document, ElementId, Operation, Sketch, read, validate, write};
+use silico_core::document::{Document, ElementId, Form, Operation, Sketch, read, validate, write};
 use silico_core::sketch::{SketchSolver, SketchWorker, Translation};
 use silico_core::sketch_judge::{
     DRAG, EXTEND, JOIN, Judged, MERGE, SPLIT, TRIM, UNBUILDABLE, UNJOIN, WritingEdit, judge,
@@ -332,6 +332,41 @@ fn rows(c: &SolverConstraint) -> i64 {
     }
 }
 
+/// The count the judge would compare: the constraints' equations, less the freedoms they take
+/// from the geometry with its arcs' own rules (`count`); and how many of those say again that a
+/// point is on a curve where each constraint saying it says more (`doubled`).
+fn light(sketch: &Sketch, solver: &mut SketchWorker) -> Json {
+    let Ok(t) = Translation::new(sketch) else {
+        return json!(null);
+    };
+    let mut system = t.system.clone();
+    system.algorithms = vec![Algorithm::DogLeg];
+    let unknowns = system.unknowns.len() as i64;
+    let mut rank = |rules_only: bool| -> Option<i64> {
+        let mut some = system.clone();
+        if rules_only {
+            some.constraints.retain(|c| c.tag().is_none());
+        }
+        let solved = solver.solve(some).ok()?;
+        Some(if solved.no_equations { 0 } else { unknowns - i64::from(solved.dofs.max(0)) })
+    };
+    let (Some(all), Some(rules)) = (rank(false), rank(true)) else {
+        return json!(null);
+    };
+    let said: i64 = system.constraints.iter().filter(|c| c.tag().is_some()).map(rows).sum();
+    let ruled: i64 = system.constraints.iter().filter(|c| c.tag().is_none()).map(rows).sum();
+    let mut held: BTreeMap<String, i64> = BTreeMap::new();
+    for c in &sketch.constraints {
+        match &c.form {
+            Form::TangentOn { at, b, .. } => *held.entry(format!("{at:?} {b:?}")).or_default() += 1,
+            Form::Midpoint { point, line } => *held.entry(format!("{point:?} {line:?}")).or_default() += 1,
+            _ => {}
+        }
+    }
+    let doubled: i64 = held.values().map(|n| n - 1).sum();
+    json!({"count": said - (all - rules), "doubled": doubled, "rules": ruled - rules})
+}
+
 /// What a sketch repeats, as numbers no name reaches: how many equations follow from the
 /// rest (`repeats`), which constraints each follow whole from all the others (`whole`), and
 /// how many can go at once with nothing freed (`most`, `least`: by several orders), each
@@ -371,6 +406,20 @@ fn measures(sketch: &Sketch, solver: &mut SketchWorker, canon: &Canon<'_>, rng: 
         .copied()
         .filter(|t| rank(&BTreeSet::from([*t])) == Some(all))
         .collect();
+    // Each constraint some of whose equations are in a repeat, one diagnosis each.
+    let mut each: BTreeMap<u32, i64> = BTreeMap::new();
+    for c in &system.constraints {
+        if let Some(t) = c.tag() {
+            *each.entry(t.0).or_default() += rows(c);
+        }
+    }
+    let clock = Instant::now();
+    let among: Vec<u32> = each
+        .iter()
+        .filter(|(t, rows)| rank(&BTreeSet::from([**t])).is_some_and(|r| **rows > all - r))
+        .map(|(t, _)| *t)
+        .collect();
+    let among_ms = clock.elapsed().as_secs_f64() * 1e3;
     let mut counts = Vec::new();
     for order in 0..6 {
         let mut list = whole.clone();
@@ -405,6 +454,9 @@ fn measures(sketch: &Sketch, solver: &mut SketchWorker, canon: &Canon<'_>, rng: 
         "repeats": repeats,
         "shared": shared,
         "whole": canon.ids(named),
+        "among": canon.ids(among.iter().filter_map(|x| t.constraint_id(silico_protocol::Tag(*x)).map(|i| i.as_str()))),
+        "among_ms": among_ms,
+        "constraints": each.len(),
         "most": counts.iter().max(),
         "least": counts.iter().min(),
     })
@@ -703,6 +755,7 @@ fn pair(name: &str, json: &Json, op: &Op, rng: &mut Rng, solver: &mut SketchWork
             numbers.push(json!({
                 "before": measures(before, solver, &canon, rng),
                 "after": measures(after, solver, &canon, rng),
+                "light": [light(before, solver), light(after, solver)],
             }));
         }
         runs.push(tried);
@@ -913,6 +966,9 @@ fn held(form: usize, r: f64, at: f64, point: [f64; 2], center: [f64; 2], radius:
         points.push(p("pm000002", point[0] + 0.6 * r, point[1] - 0.6 * r));
         arcs.push(json!({"id": "ma000001", "center": "pm000001", "start": "pm000002", "end": "ps000001", "construction": false}));
         constraints.push(json!({"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": round, "direction": "opposite"}));
+    } else if form == 4 {
+        // #843's: no curve ends at the point.
+        constraints.push(json!({"id": "km000001", "type": "on", "point": "ps000001", "curve": round}));
     } else {
         // A line ends at the point, held on the round too.
         points.push(p("pm000001", point[0] + r, point[1] - r));
@@ -936,7 +992,7 @@ fn contact(out: &str, trials: usize) {
     println!("form 1: an arc's end tangent_on the circle and on the line; 2: a line's end on both; 3: as 2, the round trimmed");
     println!("start moved: a dimension changed from an exact drawing; sketched: every point a little off");
     println!("form r start | solved, over 1e-7, over 5e-5 | off the contact: median, 90%, most | sqrt(2 r 1e-10) | trims: shared, beside, beside and made, whole, refused");
-    for form in 1..=3 {
+    for form in 1..=4 {
         for r in [0.5, 2.0, 5.0, 20.0, 100.0, 500.0] {
             for sketched in [false, true] {
                 let mut off = Vec::new();
@@ -1016,7 +1072,9 @@ fn contact(out: &str, trials: usize) {
                         };
                         if ends.iter().any(|e| e.as_str() == "ps000001") {
                             shared += 1;
-                            sides.push(json!({"side": side, "answer": "shared"}));
+                            let (after, _) = solved(&edited, &mut solver).unwrap();
+                            sides.push(json!({"side": side, "answer": "shared", "judged": verdict(&again, &after, TRIM).map(|e| e.to_string()),
+                                "light": [light(sketch, &mut solver), light(&edited, &mut solver)]}));
                             continue;
                         }
                         beside += 1;
@@ -1034,6 +1092,7 @@ fn contact(out: &str, trials: usize) {
                         sides.push(json!({
                             "side": side, "answer": "beside", "gap": gap(&edited), "gated": gated, "judged": answer,
                             "gap_solved": after_written.as_ref().map(gap),
+                            "light": [light(sketch, &mut solver), light(&edited, &mut solver)],
                             "still_held_on_it": edited.constraints.iter().any(|c| c.id.as_str() == if form == 3 { "km000001" } else { "kh000001" }),
                             "dofs": [again.diagnosis.as_ref().map(|d| d.dofs), after.diagnosis.as_ref().map(|d| d.dofs)],
                         }));
