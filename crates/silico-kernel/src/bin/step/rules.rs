@@ -8,7 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use silico_protocol::{MAX_STEP_PLACES, STEP_ANGLE_UNITS, STEP_LENGTH_UNITS, StepFault};
+use silico_protocol::{
+    MAX_LENGTH, MAX_STEP_PLACES, MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, STEP_ANGLE_UNITS,
+    STEP_LENGTH_UNITS, SolidFault, StepFault,
+};
 
 use crate::ffi::{StepBetween, StepLink, StepNote, StepUnits, StepWay};
 
@@ -390,6 +393,38 @@ fn within(size: f64, [least, most]: [f64; 2]) -> bool {
     (least..=most).contains(&size)
 }
 
+/// The fault of a file that comes to more solids than are read, if it does: `all` by OCCT's
+/// count, `placed` of them each at a place of its own. One a drawing brings again where it stands
+/// is the same solid, so they're counted placed; but past the places an assembly may have, none
+/// was gone through to be.
+pub(super) fn too_many(all: u64, placed: u32) -> Option<StepFault> {
+    let solids = if all > MAX_STEP_PLACES {
+        all
+    } else {
+        u64::from(placed)
+    };
+    (solids > u64::from(MAX_STEP_SOLIDS)).then_some(StepFault::TooManySolids { solids })
+}
+
+/// The fault of a solid whose loosest element has this `tolerance`, in mm, if it's looser than
+/// healing makes one.
+pub(super) fn too_loose(tolerance: f64) -> Option<SolidFault> {
+    (tolerance > MAX_STEP_TOLERANCE).then_some(SolidFault::Tolerance { tolerance })
+}
+
+/// How far out a solid reaches, if it's past a kilometre: by `itself`, asked only where its
+/// shape's box, which reaches `boxed` there, is past one, since the box may reach further.
+pub(super) fn too_far<E>(
+    boxed: f64,
+    itself: impl FnOnce() -> Result<Option<f64>, E>,
+) -> Result<Option<f64>, E> {
+    let is_past = |&reach: &f64| reach > MAX_LENGTH;
+    if !is_past(&boxed) {
+        return Ok(None);
+    }
+    Ok(itself()?.filter(is_past))
+}
+
 /// `fault` with each entity by the number the file knows it by, which `number` gives of its
 /// index in the model.
 pub(super) fn by_number<E>(
@@ -701,26 +736,71 @@ mod tests {
             first: 10,
             second: 20,
         };
-        let of = |[length, angle]: [f64; 2], stated: &[(u32, u32)]| {
-            let of = |representation: u32, length: f64, angle: f64| StepUnits {
-                representation,
-                length,
-                angle,
-                ..MM
-            };
-            let two = [of(10, 25.4, 1.0), of(20, length, angle)];
+        let both = |first: [f64; 2], second: [f64; 2], stated: &[(u32, u32)]| {
+            let two =
+                [(10, first), (20, second)].map(|(representation, [length, angle])| StepUnits {
+                    representation,
+                    length,
+                    angle,
+                    ..MM
+                });
             units_of(&holds, &two, &[shared], stated)
         };
+        let of = |second: [f64; 2], stated: &[(u32, u32)]| both([25.4, 1.0], second, stated);
         let refused = Some(StepFault::TwoUnits { entity: 90 });
         assert_eq!(of([25.4, 1.0], &[(90, 33)]), None);
         // An inch by another rounding, and one a millionth longer.
         assert_eq!(of([25.4 * (1.0 + 0.9e-9), 1.0], &[]), None);
         assert_eq!(of([25.4 * (1.0 + 1e-6), 1.0], &[]), refused);
+        // As far apart as one unit may be, 1e-9 of the first, which is 4,503,600 of its last
+        // digits (2⁻⁵²) exactly; and one more.
+        let [first, second] = [1.000_000_082_740_371, 1.000_000_081_740_371];
+        assert_eq!(first - second, 4_503_600.0 * f64::EPSILON);
+        assert_eq!(first - second, ONE_UNIT * first);
+        assert_eq!(both([first, 1.0], [second, 1.0], &[]), None);
+        let further = second.next_down();
+        assert_eq!(both([first, 1.0], [further, 1.0], &[]), refused);
         assert_eq!(of([1.0, 1.0], &[]), refused);
         // In degrees, where what they share states an angle, and not where only the first or the
         // second does, of its own.
         assert_eq!(of([25.4, 0.0175], &[(90, 33)]), refused);
         assert_eq!(of([25.4, 0.0175], &[(10, 33), (20, 33)]), None);
+    }
+
+    #[test]
+    fn what_comes_is_too_many_too_loose_or_too_far_only_past_its_limit() {
+        // 1,000 solids at places of their own, however many times over a drawing brings them, up
+        // to the 100,000 that are gone through; past those, none has a place to be counted by.
+        for (all, placed, solids) in [
+            (1000, 1000, None),
+            (1001, 1001, Some(1001)),
+            (100_000, 1000, None),
+            (100_000, 1001, Some(1001)),
+            (100_001, 0, Some(100_001)),
+        ] {
+            let fault = solids.map(|solids| StepFault::TooManySolids { solids });
+            assert_eq!(too_many(all, placed), fault, "{all} {placed}");
+        }
+        // Healing loosens one as far as 1 mm, and may leave it there.
+        assert_eq!(too_loose(1.0), None);
+        let tolerance = 1.0_f64.next_up();
+        assert_eq!(
+            too_loose(tolerance),
+            Some(SolidFault::Tolerance { tolerance })
+        );
+        // Within a kilometre by its box, it isn't measured, whatever that would say; and past
+        // one by its box alone, it's within.
+        let past = 1e6_f64.next_up();
+        for (boxed, itself, far) in [
+            (1e6, Some(past), None),
+            (past, Some(1e6), None),
+            (past, Some(past), Some(past)),
+            (past, None, None),
+        ] {
+            let found = too_far(boxed, || Ok::<_, Infallible>(itself));
+            assert_eq!(found, Ok(far), "{boxed} {itself:?}");
+        }
+        assert_eq!(too_far(past, || Err("unread")), Err("unread"));
     }
 
     #[test]

@@ -4122,6 +4122,16 @@ fn a_frame_among_a_parts_items_moves_it_only_as_occt_and_freecad_have_it() {
     file.part("Mapped", &[item, to]);
     stand_at(&try_read(&file.bytes()).unwrap(), &[[205.0, 5.0, 5.0]], &[]);
 
+    // OCCT takes a frame nearer than 1e-7 mm to the world's own for it, and passes it by; and one
+    // just that far off moves the part, so the one before it, 100 along, doesn't.
+    for (x, at) in [(0.9e-7, 105.0), (1e-7, 5.0 + 1e-7)] {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let [far, near] = [100.0, x].map(|x| unturned(&mut file, [x, 0.0, 0.0]));
+        file.part("Near", &[far, near, block]);
+        stand_at(&try_read(&file.bytes()).unwrap(), &[[at, 5.0, 5.0]], &[]);
+    }
+
     // In inches: 2 along x, and half a cube.
     let mut file = StepText::in_units(Length::Converted("INCH", 25.4), Angle::Radian);
     let block = file.block([0.0; 3], [1.0; 3]);

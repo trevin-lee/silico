@@ -20,9 +20,9 @@ use crate::ffi::{
 /// How far a placement's scale may be from 1: a rounding of it.
 const ROUNDING: f64 = 1e-14;
 
-/// The least sine of the angle between two directions that say a frame. OCCT takes two within
-/// 1e-12 for one, and rounding turns a frame by some 1e-16 over the sine, so that nearer than
-/// this it would be past [`TURN`].
+/// Two directions say a frame only if the sine of the angle between them is more than this. OCCT
+/// takes two within 1e-12 for one, and rounding turns a frame by some 1e-16 over the sine, so
+/// that nearer than this it would be past [`TURN`].
 const APART: f64 = 1e-6;
 
 /// The least a direction's ratio may be, either way, for OCCT to take none of it
@@ -36,8 +36,8 @@ const TURN: f64 = 1e-9;
 const MOVE: f64 = 1e-6;
 const FARTHEST: f64 = 1e-3;
 
-/// How near OCCT takes a frame for the world's own: its origin, in mm, and each of its axes, in
-/// radians (`Precision::Confusion`, `Precision::Angular`).
+/// How near OCCT takes a frame for the world's own: its origin nearer than this, in mm, and each
+/// of its axes no further than this, in radians (`Precision::Confusion`, `Precision::Angular`).
 const WORLDS: f64 = 1e-7;
 const WORLDS_AXES: f64 = 1e-12;
 
@@ -453,6 +453,16 @@ mod tests {
     const Y: [f64; 3] = [0.0, 1.0, 0.0];
     const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
+    /// As far across an axis as one along it is 1, where the sine between them is [`APART`]
+    /// itself: 1e-6·√(1 + 1e-12) = 1.0000000000005e-6.
+    const AT_APART: f64 = 1.000_000_000_000_5e-6;
+
+    #[test]
+    fn two_directions_at_apart_are_apart_by_it_to_the_last_bit() {
+        assert_eq!(norm(cross(Z, normalize([AT_APART, 0.0, 1.0]))), APART);
+        assert_eq!(dot(cross(X, normalize([1.0, AT_APART, 0.0])), Z), APART);
+    }
+
     fn given(ratios: &[f64]) -> StepDirection {
         StepDirection {
             given: true,
@@ -535,9 +545,9 @@ mod tests {
     fn a_frame_that_doesnt_say_its_axes_or_its_origin_is_refused() {
         const NAN: f64 = f64::NAN;
         // No reference and an axis that isn't z, where OCCT's x is −x for one down z; the two
-        // one way, either sense, or within what rounding would turn; a reference along the z
-        // an axis left out is; and one that's no direction: none, two ratios, all 0, or past
-        // any.
+        // one way, either sense, or within what rounding would turn, or just at it; a reference
+        // along the z an axis left out is; and one that's no direction: none, two ratios, all 0,
+        // or past any.
         for (axis, reference) in [
             (Some(&[0.0, 0.0, -1.0][..]), None),
             (Some(&[1e-9, 0.0, 1.0]), None),
@@ -546,6 +556,7 @@ mod tests {
             (Some(&Z), Some(&Z[..])),
             (Some(&Z), Some(&[0.0, 0.0, -2.0])),
             (Some(&Z), Some(&[0.99e-6, 0.0, 1.0])),
+            (Some(&Z), Some(&[AT_APART, 0.0, 1.0])),
             (None, Some(&Z)),
             (Some(&Z), Some(&[])),
             (Some(&Z), Some(&[1.0, 0.0])),
@@ -661,8 +672,9 @@ mod tests {
                 StepFault::Mirrors { entity: 88 }
             );
         }
-        // Each axis left out, and each two; two along one line, or nearly; and one that's no
-        // direction.
+        // Each axis left out, and each two; two along one line, or nearly, or just as near as
+        // is too near, by either hand; and one that's no direction, or that has no length to
+        // OCCT either, whose square is 0: a mirror, were it one.
         for axes in [
             [None, Some(&Y[..]), Some(&Z[..])],
             [Some(&X), None, Some(&Z)],
@@ -673,7 +685,14 @@ mod tests {
             [Some(&X), Some(&X), Some(&Z)],
             [Some(&X), Some(&[1.0, 0.9e-6, 0.0]), Some(&Z)],
             [Some(&X), Some(&[1.0, -0.9e-6, 0.0]), Some(&Z)],
+            [Some(&X), Some(&[1.0, AT_APART, 0.0]), Some(&Z)],
+            [Some(&X), Some(&[1.0, -AT_APART, 0.0]), Some(&Z)],
             [Some(&X), Some(&Y), Some(&[0.0, 0.0, 0.0])],
+            [
+                Some(&[1.0, -1.0, 0.0]),
+                Some(&[1.0, 1.0, -2.0]),
+                Some(&[-1e-170, -1e-170, -1e-170]),
+            ],
             [Some(&[f64::NAN, 0.0, 0.0]), Some(&Y), Some(&Z)],
         ] {
             assert_eq!(
@@ -1146,13 +1165,17 @@ mod tests {
                 vec![at([1.0, 2.0, 3.0]), at([4.0, 0.0, 0.0]), at([0.0; 3])],
                 move_by([4.0, 0.0, 0.0]),
             ),
-            // The world's own to OCCT within 1e-7 mm and 1e-12 of a turn, and no further.
+            // The world's own to OCCT nearer than 1e-7 mm, not at it, and within 1e-12 of a turn.
             (
                 vec![at([4.0, 0.0, 0.0]), at([0.9e-7, 0.0, 0.0])],
                 move_by([4.0, 0.0, 0.0]),
             ),
             (
                 vec![at([4.0, 0.0, 0.0]), at([0.0, 1.1e-7, 0.0])],
+                StepPlace::HERE,
+            ),
+            (
+                vec![at([4.0, 0.0, 0.0]), at([1e-7, 0.0, 0.0])],
                 StepPlace::HERE,
             ),
             (

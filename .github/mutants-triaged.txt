@@ -1133,3 +1133,14 @@ crates/silico-core/src/fake.rs | Symbolic::topology | delete field vertices from
 crates/silico-core/src/fake.rs | Symbolic::summary | delete field bounds from struct Measured expression | #770
 crates/silico-core/src/fake.rs | step_counts | delete field vertices from struct ElementCounts expression | #770
 crates/silico-core/src/fake.rs | Measured::swept | replace == with != | #770
+# The STEP reader, of where a frame or an operator stands. A z that isn't given is (0, 0, 1),
+# and one that is has a square above 0, so with no x and no y its z[2] isn't 0, and > and >=
+# say one thing of it.
+crates/silico-kernel/src/bin/step/places.rs | frame | replace > with >= | #805
+# |scale − 1| is never the double 1e-14: from 0.5 to 2 the difference is exact and a multiple
+# of 2^-53, which 1e-14 isn't (90.07 of them), and elsewhere it's 0.5 or more.
+crates/silico-kernel/src/bin/step/places.rs | operator | replace > with >= | #805
+# A frame's x and z are at least 0.7 long (1 to rounding, but for a direction given so short
+# that its square is near the least double), so one whose part along an axis is 0 has a cross
+# product with it as long as itself, and the other half of the test, at most 1e-12, fails.
+crates/silico-kernel/src/bin/step/places.rs | Place::is_the_worlds | replace > with >= | #805

@@ -673,6 +673,9 @@ mod tests {
                 "/* #9=X(#8); */ #1/**/=/*#7*/X(#2/* ' */,'/*',#3,'*/',/* * / */#4);",
                 one(1, &["X"], &[2, 3, 4]),
             ),
+            // The `*` that begins a comment doesn't end it, and a `/` by itself begins none.
+            ("/*/#9=Y();*/#1=X(/*/#8*/#2);", one(1, &["X"], &[2])),
+            ("#1=X(/,#2)/;", one(1, &["X"], &[2])),
             // Across lines, and with no line of its own.
             ("\r\n#1\r\n=\tX\n(\n#2\n)\n;#", one(1, &["X"], &[2])),
             // Of a writer's own kind, and of a number past any.

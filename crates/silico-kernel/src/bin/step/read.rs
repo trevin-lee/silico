@@ -14,10 +14,9 @@ use std::pin::Pin;
 use silico_kernel::worker::{check_description, check_finite};
 use silico_kernel::{KernelError, Shape};
 use silico_protocol::{
-    Blob, Failure, FailureKind, LooseShapes, MAX_LENGTH, MAX_STEP_COORDINATE, MAX_STEP_PLACES,
-    MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault,
-    StepCame, StepFault, StepLeftOut, StepPlace, StepRead, StepShape, StepSolid, StepUnknown,
-    StepUses, check_step_file, unsound,
+    Blob, Failure, FailureKind, LooseShapes, MAX_STEP_COORDINATE, MAX_STEP_PLACES, MAX_STEP_SOLIDS,
+    ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault, StepCame, StepFault, StepLeftOut,
+    StepPlace, StepRead, StepShape, StepSolid, StepUnknown, StepUses, check_step_file, unsound,
 };
 
 use super::ffi;
@@ -240,16 +239,9 @@ fn after(
     numbered: bool,
     stands: &Stands,
 ) -> Result<Result<BTreeSet<u32>, StepFault>, Failure> {
-    // One a drawing brings again where it stands is the same solid, so they're counted placed;
-    // but past the places an assembly may have, none was gone through to be.
     let all = reading.counts().map_err(thrown)?.solids;
-    let solids = if all > MAX_STEP_PLACES {
-        all
-    } else {
-        u64::from(reading.solids())
-    };
-    if solids > u64::from(MAX_STEP_SOLIDS) {
-        return Ok(Err(StepFault::TooManySolids { solids }));
+    if let Some(fault) = rules::too_many(all, reading.solids()) {
+        return Ok(Err(fault));
     }
     if !numbered {
         return Ok(Err(StepFault::Unnumbered));
@@ -335,8 +327,8 @@ fn measured(brep: Vec<u8>) -> Result<StepCame, Failure> {
     let of_kernel = |refused: KernelError| super::failure(refused);
     let shape: Shape = silico_kernel::from_brep(&brep).map_err(of_kernel)?;
     let tolerance = silico_kernel::max_tolerance(&shape).map_err(of_kernel)?;
-    if tolerance > MAX_STEP_TOLERANCE {
-        return Ok(StepCame::Faulty(SolidFault::Tolerance { tolerance }));
+    if let Some(fault) = rules::too_loose(tolerance) {
+        return Ok(StepCame::Faulty(fault));
     }
     if !shape.is_valid().map_err(of_kernel)? {
         return Ok(StepCame::Faulty(SolidFault::Invalid));
@@ -356,8 +348,8 @@ fn measured(brep: Vec<u8>) -> Result<StepCame, Failure> {
     })))
 }
 
-/// The `n`th solid: which of `shapes` it is, and where. One whose shape's box, there, reaches
-/// past a kilometre is measured there, since the box may reach further than the solid.
+/// The `n`th solid: which of `shapes` it is, and where, and how far out if it's past a kilometre
+/// ([`rules::too_far`]).
 fn placed(reading: &ffi::StepReading, n: u32, shapes: &[StepShape]) -> Result<StepSolid, Failure> {
     let shape = reading.shape_of(n).map_err(thrown)?;
     let place = place(reading, n)?;
@@ -365,17 +357,16 @@ fn placed(reading: &ffi::StepReading, n: u32, shapes: &[StepShape]) -> Result<St
         Some(StepCame::Solid(solid)) => solid.summary.bounds,
         _ => None,
     };
+    let itself = || -> Result<Option<f64>, Failure> {
+        let there = sealed(&reading.brep_there(n).map_err(thrown)?)?;
+        let there = silico_kernel::from_brep(&there)
+            .and_then(|there| silico_kernel::summarize(&there))
+            .map_err(super::failure)?;
+        Ok(there.bounds.map(|bounds| StepPlace::HERE.reach(bounds)))
+    };
     let far = match bounds {
-        Some(bounds) if place.reach(bounds) > MAX_LENGTH => {
-            let there = sealed(&reading.brep_there(n).map_err(thrown)?)?;
-            silico_kernel::from_brep(&there)
-                .and_then(|there| silico_kernel::summarize(&there))
-                .map_err(super::failure)?
-                .bounds
-                .map(|bounds| StepPlace::HERE.reach(bounds))
-                .filter(|&reach| reach > MAX_LENGTH)
-        }
-        _ => None,
+        Some(bounds) => rules::too_far(place.reach(bounds), itself)?,
+        None => None,
     };
     Ok(StepSolid { shape, place, far })
 }
