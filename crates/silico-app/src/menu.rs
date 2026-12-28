@@ -24,7 +24,7 @@ use eframe::egui::{
     self, Color32, FontId, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::theme;
 
 /// An item as a menu draws it: its icon, its words, its dim words after them, its keys'

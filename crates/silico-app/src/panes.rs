@@ -19,7 +19,7 @@ use silico_core::timeline::{Entry, Health};
 use silico_protocol::ElementKind;
 
 use crate::dialog::Action;
-use crate::icons::{self, Icon, IconSize};
+use crate::icons::{self, Icon, IconImage as _, IconSize};
 use crate::measures::Answers;
 use crate::model_measures::Answers as ModelAnswers;
 use crate::properties;

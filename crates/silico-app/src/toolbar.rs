@@ -32,7 +32,7 @@ use silico_core::sketch_tools::{RelationTool, ToolKind};
 
 use crate::bar;
 use crate::dialog::Kind;
-use crate::icons::{self, ICON_SIZE, Icon, IconSize, TOOLBAR_ICON_SIZE};
+use crate::icons::{self, ICON_SIZE, Icon, IconImage as _, IconSize, TOOLBAR_ICON_SIZE};
 use crate::selection::Filter;
 use crate::shortcuts;
 use crate::sketch::tools::Choice;

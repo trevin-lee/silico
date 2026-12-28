@@ -131,7 +131,7 @@ pub const PANEL_BG: Color32 = color32(ui::PANEL_BG);
 /// The timeline's and the status bar's background (`bottom_bar_color`, Gray.150).
 pub const BOTTOM_BAR_BG: Color32 = color32(ui::BOTTOM_BAR_BG);
 /// Menus', dialogs', and the navigation bar's background (`floating_color`, Gray.200).
-pub const FLOATING_BG: Color32 = GRAY_200;
+pub const FLOATING_BG: Color32 = color32(ui::FLOATING_BG);
 /// A text field's background (`text_edit_bg_color`, Gray.200).
 pub const FIELD_BG: Color32 = GRAY_200;
 /// A dialog's field hovered (the prototype's `.field:hover`, Gray.250).
@@ -181,7 +181,7 @@ pub const TEXT_STRONG: Color32 = color32(ui::TEXT_STRONG);
 /// Blue.500).
 pub const SELECTION_BG: Color32 = color32(ui::SELECTION_BG);
 /// Text on [`SELECTION_BG`] (`selection_stroke_color`, `text_color_on_primary`, Blue.900).
-pub const ON_SELECTION: Color32 = hex(0xf0f2ff);
+pub const ON_SELECTION: Color32 = color32(ui::ON_SELECTION);
 /// The keyboard focus ring (Blue.525; approved over `re_ui`'s Blue.400, `#004bc2`, which is
 /// about 2.5:1 on black).
 pub const FOCUS: Color32 = hex(0x4676ff);
@@ -739,84 +739,31 @@ pub const TOOLTIP_SHADOW: Shadow = Shadow {
     color: with_alpha(GRAY_0, 153),
 };
 
-/// The ViewCube's side, and its margin from the canvas's top and right (the prototype's
-/// viewport.js:101, `CUBE` and `CUBE_M`).
-pub const VIEW_CUBE_SIDE: f32 = 92.0;
-pub const VIEW_CUBE_MARGIN: f32 = 16.0;
-
-/// The ViewCube's two buttons, Home view and its options' ▾ (app.js's `renderCanvasUI`, the
-/// `home3d` and `cubeMenu` buttons): bar buttons (`.ab-btn`) in a column at the cube's left,
-/// its right 4 left of the cube (`right: 16 + 92 + 4`) and its top level with the cube's
-/// (`top: 16px`), 2 apart (`gap: 2px`), each filled Gray.200 at rest and hovered alike (an
-/// inline `background`, over `.ab-btn:hover`'s).
-pub const VIEW_CUBE_BUTTONS_GAP: f32 = 4.0;
-pub const VIEW_CUBE_BUTTONS_SPACING: f32 = 2.0;
-pub const VIEW_CUBE_BUTTON_BG: Color32 = GRAY_200;
-
-/// Where the ViewCube's menu opens, from the ▾'s bottom left corner (interact.js's
-/// `cubeMenu(r.left - 150, r.bottom + 2)`), and from a right click on the cube
-/// (`onCubeMenu`'s `e.clientX - 160, e.clientY`): its top left corner there.
-pub const VIEW_CUBE_MENU_FROM_BUTTON: Vec2 = Vec2::new(-150.0, 2.0);
-pub const VIEW_CUBE_MENU_FROM_CLICK: Vec2 = Vec2::new(-160.0, 0.0);
-
-/// The ViewCube's faces' fills (viewport.js's `buildCube`): the right and left alike
-/// (Gray.300), the top lightest, the bottom darkest (Gray.200), the front and back between.
-pub const VIEW_CUBE_SIDE_FILL: Color32 = GRAY_300;
-pub const VIEW_CUBE_TOP_FILL: Color32 = hex(0x363535);
-pub const VIEW_CUBE_BOTTOM_FILL: Color32 = GRAY_200;
-pub const VIEW_CUBE_FRONT_FILL: Color32 = hex(0x303030);
-pub const VIEW_CUBE_BACK_FILL: Color32 = hex(0x262626);
-/// The border just inside each face's edge, and its width as a part of the face's side: the
-/// prototype's face is a 128 px texture stroked 3 px wide at its rim in Gray.350
-/// (viewport.js's `label`: `strokeRect(1.5, 1.5, 125, 125)`, `lineWidth = 3`).
-pub const VIEW_CUBE_BORDER: Color32 = GRAY_350;
-pub const VIEW_CUBE_BORDER_WIDTH: f32 = 3.0 / 128.0;
-/// A face's label: its words in capitals in Gray.750, Inter Medium 21 px high on the
-/// face's 128, given as a part of the face's side, and its middle 2 px of the 128 below the
-/// face's (viewport.js's `label`: `fillText(text, 64, 66)`, its baseline `middle`).
-pub const VIEW_CUBE_LABEL: Color32 = GRAY_750;
-pub const VIEW_CUBE_LABEL_SIZE: f32 = 21.0 / 128.0;
-pub const VIEW_CUBE_LABEL_DROP: f32 = 2.0 / 128.0;
-/// The cube's edges, each drawn once over its faces: a WebGL line's 1 pixel, here 1 point,
-/// in Gray.500 (viewport.js's `buildCube`, its `EdgesGeometry` in `#827f7f`).
-pub const VIEW_CUBE_EDGE: Stroke = Stroke {
-    width: 1.0,
-    color: GRAY_500,
+// The ViewCube, the triad, and the view label (`silico_ui::theme`'s), in egui's terms.
+pub use silico_ui::theme::{
+    TRIAD_INSET, TRIAD_LABEL_DROP, TRIAD_LABEL_PAST, TRIAD_LABEL_SIZE, TRIAD_LENGTH,
+    TRIAD_ORIGIN_RADIUS, TRIAD_WIDTH, VIEW_CUBE_BORDER_WIDTH, VIEW_CUBE_BUTTONS_GAP,
+    VIEW_CUBE_BUTTONS_SPACING, VIEW_CUBE_LABEL_DROP, VIEW_CUBE_LABEL_SIZE, VIEW_CUBE_MARGIN,
+    VIEW_CUBE_SIDE, VIEW_CUBE_STUB_WIDTH, VIEW_LABEL_BOTTOM, VIEW_LABEL_LEFT,
+    VIEW_LABEL_LINE_HEIGHT, VIEW_LABEL_SIZE,
 };
-/// The cube's axis stubs at its corner, each in its axis's colour ([`AXIS_X`], [`AXIS_Y`],
-/// [`AXIS_Z`]), a WebGL line's 1 pixel, here 1 point (viewport.js's `buildCube`, `ax`).
-pub const VIEW_CUBE_STUB_WIDTH: f32 = 1.0;
-
-/// The triad's origin, as far in from the canvas's left as up from its bottom
-/// (viewport.js's `drawOverlay`: `ox = 44, oy = h - 44`).
-pub const TRIAD_INSET: f32 = 44.0;
-/// An axis's length on the screen square across the view, each shorter by how far it points
-/// along it (`L = 26`).
-pub const TRIAD_LENGTH: f32 = 26.0;
-/// An axis's stroke, in its colour ([`AXIS_X`], [`AXIS_Y`], [`AXIS_Z`]), its ends round
-/// (`stroke-width="2" stroke-linecap="round"`).
-pub const TRIAD_WIDTH: f32 = 2.0;
-/// How far past an axis's end its letter stands, along it (`L + 9`); how far below that the
-/// letter's baseline is (`ly + 3.5`), the letter's middle across there (`text-anchor:
-/// middle`); and its size (`font-size="10.5"`), in its axis's colour.
-pub const TRIAD_LABEL_PAST: f32 = 9.0;
-pub const TRIAD_LABEL_DROP: f32 = 3.5;
-pub const TRIAD_LABEL_SIZE: f32 = 10.5;
-/// The dot over the origin, drawn last: its radius and its fill (`<circle r="2"
-/// fill="#cfcfcf"/>`, Gray.750).
-pub const TRIAD_ORIGIN_RADIUS: f32 = 2.0;
-pub const TRIAD_ORIGIN_FILL: Color32 = GRAY_750;
-
-/// The view label beside the triad (styles.css's `.view-label`, at `left: 82px` as app.js's
-/// `renderCanvasUI` places it): its line's left, in from the canvas's left; its line's
-/// bottom, up from the canvas's bottom (`bottom: 12px`); and its line's height (the body's
-/// 16).
-pub const VIEW_LABEL_LEFT: f32 = 82.0;
-pub const VIEW_LABEL_BOTTOM: f32 = 12.0;
-pub const VIEW_LABEL_LINE_HEIGHT: f32 = BODY_LINE_HEIGHT;
-/// Its words: [`CANVAS_LABEL_SIZE`] (`--fs-small`, 11) in Gray.500 (`--g500`).
-pub const VIEW_LABEL_SIZE: f32 = CANVAS_LABEL_SIZE;
-pub const VIEW_LABEL_TEXT: Color32 = GRAY_500;
+pub const VIEW_CUBE_BUTTON_BG: Color32 = color32(ui::VIEW_CUBE_BUTTON_BG);
+pub const VIEW_CUBE_MENU_FROM_BUTTON: Vec2 = Vec2::new(
+    ui::VIEW_CUBE_MENU_FROM_BUTTON[0],
+    ui::VIEW_CUBE_MENU_FROM_BUTTON[1],
+);
+pub const VIEW_CUBE_MENU_FROM_CLICK: Vec2 = Vec2::new(
+    ui::VIEW_CUBE_MENU_FROM_CLICK[0],
+    ui::VIEW_CUBE_MENU_FROM_CLICK[1],
+);
+pub const VIEW_CUBE_BORDER: Color32 = color32(ui::VIEW_CUBE_BORDER);
+pub const VIEW_CUBE_LABEL: Color32 = color32(ui::VIEW_CUBE_LABEL);
+pub const VIEW_CUBE_EDGE: Stroke = Stroke {
+    width: ui::VIEW_CUBE_EDGE_WIDTH,
+    color: color32(ui::VIEW_CUBE_EDGE),
+};
+pub const TRIAD_ORIGIN_FILL: Color32 = color32(ui::TRIAD_ORIGIN_FILL);
+pub const VIEW_LABEL_TEXT: Color32 = color32(ui::VIEW_LABEL_TEXT);
 
 /// A feature dialog's distance arrow in the canvas (interact.js's `arrowGeom` and its
 /// overlay): its colour, Blue.525 (`#4676ff`, the focus ring's), and while it's dragged,
@@ -2974,15 +2921,9 @@ mod tests {
             let [_, r, g, b] = hex.to_be_bytes();
             Color32::from_rgb(r, g, b)
         };
-        // `names`: RIGHT and LEFT `#2c2b2b`, TOP `#363535`, BOTTOM `#212121`, FRONT
-        // `#303030`, BACK `#262626`; `strokeStyle = '#525151'`, `fillStyle = '#cfcfcf'`;
-        // the edges' `color: '#827f7f'`.
+        // `strokeStyle = '#525151'`, `fillStyle = '#cfcfcf'`; the edges' `color:
+        // '#827f7f'`. The faces' fills are `silico_ui::view_cube`'s test's.
         for (name, color, hex) in [
-            ("VIEW_CUBE_SIDE_FILL", VIEW_CUBE_SIDE_FILL, 0x2c2b2b),
-            ("VIEW_CUBE_TOP_FILL", VIEW_CUBE_TOP_FILL, 0x363535),
-            ("VIEW_CUBE_BOTTOM_FILL", VIEW_CUBE_BOTTOM_FILL, 0x212121),
-            ("VIEW_CUBE_FRONT_FILL", VIEW_CUBE_FRONT_FILL, 0x303030),
-            ("VIEW_CUBE_BACK_FILL", VIEW_CUBE_BACK_FILL, 0x262626),
             ("VIEW_CUBE_BORDER", VIEW_CUBE_BORDER, 0x525151),
             ("VIEW_CUBE_LABEL", VIEW_CUBE_LABEL, 0xcfcfcf),
             ("VIEW_CUBE_EDGE", VIEW_CUBE_EDGE.color, 0x827f7f),

@@ -4,17 +4,18 @@
 //! bar. The viewport is drawn by silico-render on a wgpu device of its own straight into a view
 //! GPUI shows beneath its content (a native view on macOS), picked on that device and resolved
 //! to names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
-//! events, from an element over the view, with a ViewCube's Home, a nav bar's Orbit, and a
-//! right click's menu over it; and turned to Fit, Home, the named views, and Look At by their
-//! keys and the View menu, easing there ([`Shell::look`]). One client of the command API, as
-//! the egui app, MCP, and the CLI are (ARCHITECTURE.md, invariant 3), never waiting on a command
-//! or the GPU on the UI thread (invariant 4).
+//! events, from an element over the view, with the ViewCube, the triad, the view label, a nav
+//! bar's Orbit, and the menus over it ([`overlays`]); and turned to Fit, Home, the named views,
+//! and Look At by their keys, the menus, and the ViewCube, easing there ([`Shell::look`]). One
+//! client of the command API, as the egui app, MCP, and the CLI are (ARCHITECTURE.md,
+//! invariant 3), never waiting on a command or the GPU on the UI thread (invariant 4).
 
 pub mod actions;
 pub mod documents;
 pub mod gpu;
 mod look_at;
 pub mod missing;
+pub mod overlays;
 pub mod split;
 pub mod theme;
 pub mod timeline;
@@ -31,11 +32,10 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DispatchPhase, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, canvas, deferred, div,
-    px,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, px,
 };
 use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
@@ -45,10 +45,10 @@ use silico_ui::pane_widths::{Kept, KeptLayout};
 use silico_ui::transition::Motion;
 use silico_ui::view_camera::ViewAsk;
 use silico_ui::wake::IDLE_FRAME;
-use silico_ui::words;
 
 use crate::documents::{Answer, Asking, Document, Documents, Panel, Suggested};
 use crate::look_at::LookAt;
+use crate::overlays::{CUBE_COLUMN, Menu, MenuOf};
 use crate::theme::rgba;
 
 pub use gpu::Adapter;
@@ -89,6 +89,9 @@ enum Drag {
     Press { at: Point<Pixels> },
     /// A primary press moved past it: nothing, in the spike (the port's box select).
     Moved,
+    /// A primary press on the ViewCube not yet moved past it: a click on what's there if it's
+    /// released so, and an orbit once it's moved past it.
+    Cube { from: Point<Pixels> },
     /// Orbiting, from the pointer's last place.
     Orbit { last: Point<Pixels> },
     /// Panning, from where it was pressed, at the pointer's last place.
@@ -146,8 +149,16 @@ pub struct Shell<P: Clients + 'static> {
     drag: Option<Drag>,
     /// Whether the nav bar's Orbit is on, a primary drag orbiting.
     orbit_tool: bool,
-    /// Where the right click's menu is open, in the window's points.
-    menu: Option<Point<Pixels>>,
+    /// Whether the secondary button is held, pressed anywhere in the window.
+    right_held: bool,
+    /// Whether the last press on the ViewCube turned the view, so its release is no click.
+    cube_turned: bool,
+    /// The ViewCube's square, which has the keyboard once the part of it that had it has turned
+    /// out of sight: no stop of Tab's own.
+    cube_focus: FocusHandle,
+    /// The menu open over the viewport, and how far it's scrolled in a window too short for it.
+    menu: Option<Menu>,
+    menu_scroll: ScrollHandle,
     #[cfg(target_os = "macos")]
     native: Option<Native>,
     /// Why the window's view couldn't be made, if it couldn't.
@@ -219,7 +230,11 @@ impl<P: Clients + 'static> Shell<P> {
             scale: start.scale,
             drag: None,
             orbit_tool: false,
+            right_held: false,
+            cube_turned: false,
+            cube_focus: cx.focus_handle(),
             menu: None,
+            menu_scroll: ScrollHandle::new(),
             #[cfg(target_os = "macos")]
             native: None,
             native_problem: None,
@@ -287,7 +302,7 @@ impl<P: Clients + 'static> Shell<P> {
         self.orbit_tool
     }
 
-    /// Whether the right click's menu is open.
+    /// Whether a menu is open over the viewport: the canvas's, or the ViewCube's.
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
     }
@@ -541,9 +556,13 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
-    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu.
+    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu,
+    /// but for one while another button's drag goes on, which is nothing, as the egui app's is.
     /// Any ends a view's transition where it's drawn, so the press is on what's seen.
     fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Right && self.drag.is_some() {
+            return;
+        }
         self.menu = None;
         let now = self.motion(cx).now;
         self.viewport.pressed(now);
@@ -554,7 +573,10 @@ impl<P: Clients + 'static> Shell<P> {
             MouseButton::Middle if event.modifiers.shift => Some(Drag::Orbit { last: at }),
             MouseButton::Middle => Some(Drag::Pan { from: at, last: at }),
             MouseButton::Right => {
-                self.menu = Some(at);
+                self.menu = self.shown.map(|_| Menu {
+                    of: MenuOf::Canvas,
+                    at,
+                });
                 None
             }
             _ => None,
@@ -589,13 +611,12 @@ impl<P: Clients + 'static> Shell<P> {
                 }
             }
             Drag::Moved => drag,
-            Drag::Orbit { last } => {
-                let d = at - last;
-                self.viewport.navigate(|camera| {
-                    navigate::orbit(camera, f64::from(f32::from(d.x)), f64::from(f32::from(d.y)))
-                });
-                Drag::Orbit { last: at }
+            Drag::Cube { from } if !past_slop(from, at) => drag,
+            Drag::Cube { from } => {
+                self.cube_turned = true;
+                self.orbit(from, at)
             }
+            Drag::Orbit { last } => self.orbit(last, at),
             Drag::Pan { from, last } => {
                 let d = at - last;
                 self.viewport.navigate(|camera| {
@@ -612,10 +633,25 @@ impl<P: Clients + 'static> Shell<P> {
         cx.notify();
     }
 
+    /// The view orbited by the pointer's move from `last` to `at`: the drag, gone on.
+    fn orbit(&mut self, last: Point<Pixels>, at: Point<Pixels>) -> Drag {
+        let d = at - last;
+        self.viewport.navigate(|camera| {
+            navigate::orbit(camera, f64::from(f32::from(d.x)), f64::from(f32::from(d.y)))
+        });
+        Drag::Orbit { last: at }
+    }
+
     /// A button released anywhere in the window: a press that didn't move a click, its
     /// pixel picked at the next frame; and a middle double-click that didn't, a Fit (Fusion's
-    /// and SolidWorks').
+    /// and SolidWorks'). The secondary's ends nothing, since its press began no drag; but macOS
+    /// gives the primary's as the secondary's while Ctrl is held, and that ends the primary's
+    /// drag, so the secondary's is the one that follows its press.
     fn released(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
+        let right_held = std::mem::take(&mut self.right_held);
+        if event.button == MouseButton::Right && right_held {
+            return;
+        }
         let at = event.position;
         match self.drag.take() {
             Some(Drag::Press { .. }) => {
@@ -685,6 +721,14 @@ impl<P: Clients + 'static> Shell<P> {
         self.look(ViewAsk::Named(self.viewport.view()), cx);
     }
 
+    /// The document's view made perspective, or orthographic: the ViewCube's menu's.
+    pub fn project(&mut self, perspective: bool, cx: &mut Context<Self>) {
+        if self.may_look() {
+            self.viewport.project(perspective);
+        }
+        cx.notify();
+    }
+
     /// Look At: the view square to the flat face selected, from its outward normal, up as the
     /// named views have it; or what's missing said in the status bar, the view as it was.
     ///
@@ -748,6 +792,7 @@ impl<P: Clients + 'static> Shell<P> {
         }
         let sketches = self.timeline.sketches();
         let read = self.shown.filter(|_| !self.closing());
+        let laid_out = self.viewport.over_the_view();
         // The view first, so the frame drawn is of it as it is now.
         let motion = self.motion(cx);
         self.viewport.turn(size, motion);
@@ -766,7 +811,9 @@ impl<P: Clients + 'static> Shell<P> {
         if changed {
             self.unsay_look_at();
         }
-        if again || changed || self.viewport.turning() {
+        // The ViewCube's parts and the view label were laid out before the view moved.
+        let moved = self.viewport.over_the_view() != laid_out;
+        if again || changed || moved || self.viewport.turning() {
             window.request_animation_frame();
         }
         let retry_at = self.viewport.retry_at();
@@ -798,118 +845,6 @@ impl<P: Clients + 'static> Shell<P> {
             );
         }
         None
-    }
-
-    /// The viewport's overlays: the ViewCube's Home, the nav bar's Orbit, and the right
-    /// click's menu, each over the window's view and taking the mouse from it.
-    fn overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let home = div()
-            .id("viewport-home")
-            .role(Role::Button)
-            .aria_label("Home")
-            .debug_selector(|| "viewport-home".to_owned())
-            .occlude()
-            .absolute()
-            .top(px(12.0))
-            .right(px(12.0))
-            .size(px(64.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .bg(rgba(theme::WIDGET_BG))
-            .border_1()
-            .border_color(rgba(theme::PANEL_BORDER))
-            .text_size(px(12.0))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)))
-            .child("Home");
-        let orbit = div()
-            .id("viewport-orbit")
-            .role(Role::Button)
-            .aria_label("Orbit")
-            .debug_selector(|| "viewport-orbit".to_owned())
-            .px(px(10.0))
-            .py(px(4.0))
-            .rounded(px(4.0))
-            .bg(rgba(if self.orbit_tool {
-                theme::SELECTION_BG
-            } else {
-                theme::WIDGET_BG
-            }))
-            .text_size(px(12.0))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_orbit(cx)))
-            .child("Orbit");
-        // The bar alone takes the mouse: its row, across the pane, leaves the rest to the view.
-        let nav = div()
-            .absolute()
-            .bottom(px(12.0))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .id("viewport-nav")
-                    .debug_selector(|| "viewport-nav".to_owned())
-                    .occlude()
-                    .p(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(rgba(theme::BOTTOM_BAR_BG))
-                    .border_1()
-                    .border_color(rgba(theme::PANEL_BORDER))
-                    .child(orbit),
-            );
-        let mut overlays = vec![home.into_any_element(), nav.into_any_element()];
-        if let Some(at) = self.menu {
-            let item = |id: &'static str, label: &'static str| {
-                div()
-                    .id(id)
-                    .role(Role::MenuItem)
-                    .aria_label(label)
-                    .debug_selector(move || id.to_owned())
-                    .px(px(8.0))
-                    .h(px(24.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.0))
-                    .hover(|style| style.bg(rgba(theme::SELECTION_BG)))
-                    .cursor_pointer()
-                    .child(label)
-            };
-            let menu = div()
-                .id("viewport-menu")
-                .role(Role::Menu)
-                .aria_label("Viewport menu")
-                .debug_selector(|| "viewport-menu".to_owned())
-                .occlude()
-                .min_w(px(200.0))
-                .p(px(4.0))
-                .rounded(px(6.0))
-                .bg(rgba(theme::BOTTOM_BAR_BG))
-                .border_1()
-                .border_color(rgba(theme::PANEL_BORDER))
-                .text_size(px(12.0))
-                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.menu = None;
-                    cx.notify();
-                }))
-                .child(item("viewport-menu-fit", words::FIT).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.look(ViewAsk::Fit, cx)),
-                ))
-                .child(
-                    item("viewport-menu-home", words::HOME_VIEW)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx))),
-                )
-                .child(
-                    item("viewport-menu-clear", words::CLEAR_SELECTION).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.clear_selection(cx)),
-                    ),
-                );
-            overlays.push(deferred(anchored().position(at).child(menu)).into_any_element());
-        }
-        overlays
     }
 }
 
@@ -970,6 +905,14 @@ impl<P: Clients + 'static> Render for Shell<P> {
                                 moved.update(cx, |s, cx| s.dragged(event.position, cx));
                             }
                         });
+                        // The secondary's press, wherever it is and whatever takes it.
+                        let held = shell.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Right
+                            {
+                                held.update(cx, |s, _| s.right_held = true);
+                            }
+                        });
                         // A release ends the drag wherever it is, as SolidWorks' and Fusion's
                         // do: taken in the capture phase, before any element over it can keep
                         // it from what's under it (a move is taken in the bubble phase, so an
@@ -995,7 +938,7 @@ impl<P: Clients + 'static> Render for Shell<P> {
                 .absolute()
                 .top(px(12.0))
                 .left(px(12.0))
-                .right(px(88.0))
+                .right(px(CUBE_COLUMN))
                 .flex()
                 .flex_col()
                 .items_start()

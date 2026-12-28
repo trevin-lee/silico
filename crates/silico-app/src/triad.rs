@@ -5,26 +5,11 @@
 //! painter in screen space, as DESIGN.md's *egui mapping* has everything drawn over the
 //! viewport.
 //!
-//! The triad is the document's X, Y, and Z as the camera sees them, each in its colour
-//! ([`theme::AXIS_X`], [`theme::AXIS_Y`], [`theme::AXIS_Z`]): from an origin
-//! [`theme::TRIAD_INSET`] in from the canvas's left and up from its bottom, each axis
-//! [`theme::TRIAD_LENGTH`] long times its part across the view, with its letter
-//! [`theme::TRIAD_LABEL_PAST`] past its end. It turns with the camera, by the camera's own
-//! right and up as the ViewCube does, and keeps its size whatever the zoom or the projection,
-//! as the prototype's does: it's directions, not a projection of the model. The axes are drawn
-//! the farthest from the viewer first, each its stroke and then its letter, so the nearest is
-//! on top; then a dot over the origin.
+//! What each is, its axes and its words, is `silico_ui::triad`'s, which both apps draw; here
+//! they're placed in the window and drawn with egui. The axes are drawn the farthest from the
+//! viewer first, each its stroke and then its letter, so the nearest is on top; then a dot over
+//! the origin.
 //!
-//! The view label is the projection, "Orthographic" or "Perspective", and at a view the
-//! prototype names, " · " and its name: "Orthographic · Iso" as a part opens at the home
-//! view. A pan or a zoom keeps the name, as they keep the view's direction; an orbit drops it.
-//! The views it names are the prototype's (`VP.VIEWS`): the six faces, by the ViewCube's
-//! words, and its `iso`, the app's isometric view ([`navigate::ISOMETRIC`], the home view's
-//! corner). The ViewCube's other seven corners, which the prototype doesn't name, nor
-//! SolidWorks' standard views (*Isometric* alone among the corners), aren't named either.
-//! A view is at a named one by the prototype's rule ([`navigate::at_view`]): its elevation
-//! and its azimuth each within a hundredth of a radian of the view's, the top and the bottom
-//! at any azimuth.
 //! The viewport gives the label the camera drawn, but while a view transition is under way
 //! the one it named as the transition began (`View::labelled_camera`), as the prototype's
 //! `onView` writes its label again only once its transition ends; the triad always the
@@ -39,9 +24,7 @@
 //! overlay), the label's words a label in the accessibility tree too.
 
 use eframe::egui::{FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
-use silico_core::views::NamedView;
 use silico_protocol::Camera;
-use silico_ui::navigate;
 
 use crate::theme;
 
@@ -79,7 +62,7 @@ pub struct Triad {
 /// camera that makes no frame ([`Camera::frame`]), or a canvas whose corner isn't a finite
 /// place.
 pub fn triad(camera: &Camera, rect: Rect) -> Option<Triad> {
-    let frame = camera.frame().ok()?;
+    let axes = silico_ui::triad::axes(camera)?;
     let origin = pos2(
         rect.left() + theme::TRIAD_INSET,
         rect.bottom() - theme::TRIAD_INSET,
@@ -87,29 +70,13 @@ pub fn triad(camera: &Camera, rect: Rect) -> Option<Triad> {
     if !origin.is_finite() {
         return None;
     }
-    let length = f64::from(theme::TRIAD_LENGTH);
-    let past = f64::from(theme::TRIAD_LENGTH + theme::TRIAD_LABEL_PAST);
-    // An axis on the screen, a unit of the document's along it `scale` points long square
-    // across the view.
-    let across = |k: usize, scale: f64| {
-        let mut unit = [0.0; 3];
-        unit[k] = 1.0;
-        Vec2::from(navigate::screen_offset(&frame, unit, scale))
-    };
-    let axis = |k: usize, letter: &'static str, colour: theme::Rgba8| TriadAxis {
-        letter,
-        colour: theme::color32(colour),
-        end: origin + across(k, length),
-        letter_at: origin + across(k, past),
-        toward: frame.back[k],
-    };
-    let mut axes = [
-        axis(0, "X", theme::AXIS_X),
-        axis(1, "Y", theme::AXIS_Y),
-        axis(2, "Z", theme::AXIS_Z),
-    ];
-    // Stable, as the prototype's `Array.prototype.sort`.
-    axes.sort_by(|a, b| a.toward.total_cmp(&b.toward));
+    let axes = axes.map(|axis| TriadAxis {
+        letter: axis.letter,
+        colour: theme::color32(axis.colour),
+        end: origin + Vec2::from(axis.end),
+        letter_at: origin + Vec2::from(axis.letter_at),
+        toward: axis.toward,
+    });
     Some(Triad { origin, axes })
 }
 
@@ -159,34 +126,6 @@ pub(crate) fn baseline(galley: &Galley) -> f32 {
     })
 }
 
-/// The views the label names, in the prototype's order (`VP.VIEWS`), and the word for its
-/// isometric view, its `iso` capitalised as it writes it (`vn[0].toUpperCase() +
-/// vn.slice(1)`); the faces are the ViewCube's words, "Front" to "Bottom", as the prototype's
-/// keys capitalised are.
-const LABELLED_VIEWS: [NamedView; 7] = [
-    NamedView::Front,
-    NamedView::Back,
-    NamedView::Left,
-    NamedView::Right,
-    NamedView::Top,
-    NamedView::Bottom,
-    navigate::ISOMETRIC,
-];
-const ISO: &str = "Iso";
-
-/// The name the view label gives the view `camera` is at, if it's at one it names: the first
-/// of [`LABELLED_VIEWS`] it's at ([`navigate::at_view`]; it's never within reach of two).
-pub fn view_name(camera: &Camera) -> Option<String> {
-    let view = LABELLED_VIEWS
-        .into_iter()
-        .find(|view| navigate::at_view(camera, *view))?;
-    Some(if view == navigate::ISOMETRIC {
-        ISO.to_owned()
-    } else {
-        silico_ui::words::view_words(view)
-    })
-}
-
 /// The view label, as drawn: its words, and its line's bottom left in the window's points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewLabel {
@@ -195,18 +134,12 @@ pub struct ViewLabel {
 }
 
 /// The view label over the canvas `rect` (in the window's points), seen by `camera`: its
-/// words, the projection ("Perspective", or "Orthographic") and, at a view it names
-/// ([`view_name`]), " · " and that view's name; its line's bottom left
+/// words ([`silico_ui::triad::view_label`]), and its line's bottom left
 /// [`theme::VIEW_LABEL_LEFT`] in from the canvas's left and [`theme::VIEW_LABEL_BOTTOM`] up
 /// from its bottom.
 pub fn view_label(camera: &Camera, rect: Rect) -> ViewLabel {
-    let projection = silico_ui::words::projection_words(&camera.projection);
-    let words = match view_name(camera) {
-        Some(name) => format!("{projection} · {name}"),
-        None => projection.to_owned(),
-    };
     ViewLabel {
-        words,
+        words: silico_ui::triad::view_label(camera),
         bottom_left: pos2(
             rect.left() + theme::VIEW_LABEL_LEFT,
             rect.bottom() - theme::VIEW_LABEL_BOTTOM,

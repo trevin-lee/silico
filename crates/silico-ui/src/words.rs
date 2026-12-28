@@ -90,6 +90,16 @@ pub fn projection_words(projection: &silico_protocol::Projection) -> &'static st
     }
 }
 
+/// The ViewCube, its body's name, which a drag turns the view by, and its menu's: its ▾'s
+/// tooltip's title and what's under it (app.js's `cubeMenu` button), and what a screen reader
+/// finds the ▾ and the menu by; and the menu's heads (interact.js's `cubeMenu`).
+pub const VIEW_CUBE: &str = "ViewCube";
+pub const ORBIT_THE_VIEW: &str = "Orbit the view";
+pub const CUBE_MENU: &str = "View cube options";
+pub const CUBE_MENU_DOES: &str = "Orthographic or perspective";
+pub const VIEWS: &str = "Views";
+pub const CAMERA: &str = "Camera";
+
 /// A feature's type in words, as the prototype says it (`FEATURE_KIND` in `js/app.js`) for
 /// the types it lists (the primitives a file holds among them), and as the toolbar's
 /// commands name the rest (Revolve, Groove, and Union, Subtract, and Intersect for the

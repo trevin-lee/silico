@@ -39,7 +39,7 @@ use silico_core::command::{RebuildState, RunningCommand};
 use silico_core::disk::Disk;
 use silico_core::document::Units;
 
-use crate::icons::{Icon, IconSize};
+use crate::icons::{Icon, IconImage as _, IconSize};
 use crate::shortcuts::Command;
 use crate::sketch::bar::StatusLine;
 use crate::start::{self, Warming};

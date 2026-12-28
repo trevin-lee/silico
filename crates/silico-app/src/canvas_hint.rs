@@ -20,7 +20,7 @@ use eframe::egui::{
     self, Galley, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2,
 };
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::modal::{self, Button, Kind};
 use crate::tab::Tab;
 use crate::theme;

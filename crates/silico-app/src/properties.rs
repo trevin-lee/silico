@@ -14,7 +14,7 @@ use eframe::egui::{
 
 use silico_core::document::FeatureId;
 
-use crate::icons::{Icon, IconSize};
+use crate::icons::{Icon, IconImage as _, IconSize};
 use crate::modal::{self, Kind};
 use crate::repair::Broken;
 use crate::tab::Said;

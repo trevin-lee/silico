@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, Layout, RichText};
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::theme;
 
 /// The toasts' layer: of the order under the modals ([`crate::modal::UNDER_MODALS`], as the

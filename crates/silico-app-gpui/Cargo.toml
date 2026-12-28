@@ -27,6 +27,8 @@ gpui.workspace = true
 gpui_platform.workspace = true
 # gpui-essentials' components (its theme, Root, and the controls), at one commit.
 gpui-core.workspace = true
+# The outlines of the ViewCube's labels, which lie on its faces: GPUI draws text upright alone.
+skrifa.workspace = true
 # The bridge from the core's waker (any thread) to GPUI's foreground.
 futures.workspace = true
 libm.workspace = true
@@ -55,9 +57,10 @@ tempfile.workspace = true
 tracing-subscriber.workspace = true
 
 # Linux's text system for the test platform (cosmic-text), in place of its default, which
-# measures nothing.
+# measures nothing; and GPUI's own renderer with no window, on lavapipe, whose picture of what's
+# painted over the viewport is read (tests/overlays.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_renderer_wgpu.workspace = true
+gpui_renderer_wgpu = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

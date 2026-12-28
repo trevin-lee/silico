@@ -18,7 +18,7 @@ use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{self, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::bar;
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::modal;
 use crate::properties::{self, CardAct, CardOut};
 use crate::tab::Tab;

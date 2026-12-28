@@ -1091,6 +1091,12 @@ crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= |
 # each open takes the next number (`opened_next`, `opens` counted up first), so no two have
 # the same.
 crates/silico-app-gpui/src/documents.rs | Documents<P>::opened | replace < with <= | #773
+# Equivalent (#860): the ViewCube's letters closed or not are one path, bit for bit. They're
+# filled, and GPUI's fill (`PathBuilder::fill_outline`) closes each contour at lyon's
+# `Event::End` whether or not that says `close`, which is all lyon's `close` changes where a
+# move or nothing comes after it; and skrifa sends every contour of a CFF outline, the app's
+# font's, as a move, its curves, and one close.
+crates/silico-app-gpui/src/overlays.rs | <impl OutlinePen for Letters<'_>>::close | replace <impl OutlinePen for Letters<'_>>::close with () | #860
 # Equivalent (#770): the milestone mutants' m15 and m17.
 # `sweep_along`'s `not_done: -1` before the bridge is asked, as `1`: only `unbuilt` reads
 # `facts`, and only where the bridge gave no shape. The bridge gives none in one place, just

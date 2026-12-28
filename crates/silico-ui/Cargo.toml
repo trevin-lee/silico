@@ -1,6 +1,6 @@
 [package]
 name = "silico-ui"
-description = "What Silico's two apps share while the GPUI port runs: the theme's values as plain sRGB, the words, the timeline's steps, an element's read, and the viewport's camera, none of it either toolkit's (docs/design/gpui-port.md, section 5)"
+description = "What Silico's two apps share while the GPUI port runs: the theme's values as plain sRGB, the words, the timeline's steps, an element's read, the icons, and the viewport's camera, ViewCube, and triad, none of it either toolkit's (docs/design/gpui-port.md, section 5)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

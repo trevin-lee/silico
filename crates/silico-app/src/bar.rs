@@ -20,7 +20,7 @@ use eframe::egui::{
     ViewportCommand, WidgetInfo, WidgetType, text::LayoutJob, text::TextWrapping,
 };
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::shortcuts::Chord;
 use crate::theme;
 

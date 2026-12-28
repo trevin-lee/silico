@@ -32,7 +32,7 @@ use silico_ui::timeline::{Step, step_of_each};
 use silico_ui::words::kind_words;
 
 use crate::feature_menu;
-use crate::icons::{Icon, IconSize};
+use crate::icons::{Icon, IconImage as _, IconSize};
 use crate::panes::{self, MarkLook};
 use crate::tab::Tab;
 use crate::theme;
