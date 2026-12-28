@@ -37,9 +37,11 @@ use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::recompute::Key;
 use silico_core::views::{NAMED_VIEWS, NamedView, half_pixel_at, meshing_depth};
-use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh, Projection};
-use silico_ui::navigate::{self, HOME, NO_BOX};
-use silico_ui::transition::{Motion, Step, Transition};
+use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
+use silico_ui::navigate::{self, HOME};
+use silico_ui::transition::{Motion, Transition};
+pub use silico_ui::view_camera::ViewAsk;
+use silico_ui::view_camera::{ViewCamera, extent};
 
 use crate::bar;
 use crate::icons::Icon;
@@ -461,12 +463,11 @@ struct DrawnBoxes {
 
 /// A tab's viewport: its camera, its meshes, and its read.
 pub struct View {
-    camera: Camera,
-    /// Whether the view is perspective: kept through Home, the ViewCube, and fits.
-    perspective: bool,
-    /// Whether the camera was chosen: by the person, or by the first read's Home fit. Until
-    /// then, a read asks for Home's view of the bodies, and the tab takes its camera.
-    placed: bool,
+    /// The camera, and what's asked and under way of it ([`silico_ui::view_camera`]). Until
+    /// it's placed, a read asks for Home's view of the bodies, and the tab takes its camera. A
+    /// view a shortcut asked for (F6, Home, Ctrl+1 to Ctrl+7: `crate::shortcuts`), or a camera
+    /// to go back to, is given at the pane's next navigation, which knows the canvas's size.
+    looking: ViewCamera,
     /// The bodies by number, as the newest answer gave them, the revision it read, and
     /// what it was asked under; and one more each time the table is made again, which a
     /// pick asked of an older table isn't taken for.
@@ -567,14 +568,6 @@ pub struct View {
     /// frame after it is to a pick asked since.
     last_asked: Option<u64>,
     frame: Option<ViewFrame>,
-    /// The pane's height in pixels, as its last frame had it: an orthographic view's least
-    /// is the renderer's at that height (`views::least_view_height`). 1 before the first
-    /// frame, so a camera clamped then takes the 1-row floor until that frame re-clamps it.
-    rows: u32,
-    /// A view a shortcut asked for (F6, Home, Ctrl+1 to Ctrl+7: `crate::shortcuts`), or a
-    /// camera to go back to, given at the pane's next navigation, which knows the canvas's
-    /// size.
-    asked: Option<Wanted>,
     /// The tab's count of published models, as the tab last told it, and as it was when the
     /// bodies held were asked for: a model published again at the same revision (a fresh
     /// check's, Ctrl+Shift+B) makes them stale, as a new revision does.
@@ -585,11 +578,6 @@ pub struct View {
     /// from the frame after the menu opens (the tab's overlay comes after the pane's
     /// navigation), and let go as it closes.
     pub(crate) wheel_held: bool,
-    /// What sketch mode adds to a fit, as the tab last set it.
-    framing: navigate::Framing,
-    /// A view transition under way (`silico_ui::transition`): Home, Fit, a named view, a
-    /// ViewCube click, or Look At easing to its view, `camera` the camera drawn this frame.
-    transition: Option<Transition>,
 }
 
 /// The views the registry's view commands give, by their keys (F6, Home, Ctrl+1 to Ctrl+7)
@@ -607,36 +595,10 @@ pub const VIEW_COMMANDS: [(Command, ViewAsk); 9] = [
     (Command::Isometric, ViewAsk::Named(navigate::ISOMETRIC)),
 ];
 
-/// What the view is asked to go to at its next navigation: a view a shortcut asks
-/// ([`View::ask`]), or a camera it had before ([`View::return_to`]).
-#[derive(Debug, Clone, PartialEq)]
-enum Wanted {
-    Ask(ViewAsk),
-    Camera(Camera),
-}
-
-/// A view a shortcut asks of the tab's viewport. Each fits the bodies and the shown
-/// sketches (`View::fit_bounds`) with what the view's [`navigate::Framing`] adds in sketch
-/// mode.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ViewAsk {
-    /// The bodies and the shown sketches fitted, looking as it looks (F6, the navigation
-    /// bar's Fit).
-    Fit,
-    /// A named view of the bodies and the shown sketches, as the ViewCube gives it (Home, a
-    /// face, an edge, a corner).
-    Named(NamedView),
-    /// Look At (Ctrl+8): the view square to a plane, looking from `toward`, its unit
-    /// normal toward the eye, with `up` up the image ([`navigate::look_at`]).
-    LookAt { toward: [f64; 3], up: [f64; 3] },
-}
-
 impl Default for View {
     fn default() -> Self {
         View {
-            camera: HOME.camera(NO_BOX, 1, 1),
-            perspective: false,
-            placed: false,
+            looking: ViewCamera::default(),
             bodies: BTreeMap::new(),
             model: None,
             answered: None,
@@ -672,13 +634,9 @@ impl Default for View {
             picked: None,
             last_asked: None,
             frame: None,
-            rows: 1,
-            asked: None,
             published: 0,
             read_published: 0,
             wheel_held: false,
-            framing: navigate::Framing::default(),
-            transition: None,
         }
     }
 }
@@ -749,7 +707,7 @@ pub(crate) fn retry_after(tries: u32) -> Duration {
 impl View {
     /// The camera.
     pub fn camera(&self) -> &Camera {
-        &self.camera
+        self.looking.camera()
     }
 
     /// The tab's count of the models it has seen published (`Tab::published_models`):
@@ -761,7 +719,7 @@ impl View {
     /// `ask`ed of the view by a shortcut: given at the pane's next navigation, in place of
     /// any asked before it that hasn't been.
     pub fn ask(&mut self, ask: ViewAsk) {
-        self.asked = Some(Wanted::Ask(ask));
+        self.looking.ask(ask);
     }
 
     /// Back to `camera`, a camera the view had (the one before sketch mode turned it to its
@@ -769,76 +727,54 @@ impl View {
     /// and raised to the least the bodies allow, in the projection the view has then, in
     /// place of any view asked before it that hasn't been given.
     pub fn return_to(&mut self, camera: Camera) {
-        self.asked = Some(Wanted::Camera(camera));
+        self.looking.return_to(camera);
     }
 
     /// The camera the view is heading for: the view a transition under way eases to, or the
     /// camera, with none under way. A view asked and not yet given (at the pane's next
     /// navigation) isn't in it.
     pub fn heading(&self) -> &Camera {
-        self.transition
-            .as_ref()
-            .map_or(&self.camera, Transition::to)
+        self.looking.heading()
     }
 
     /// Whether the camera has been chosen: by the person, a view asked, or the first read's
     /// Home. Until it is, the camera is a stand-in, fitted to nothing.
     pub fn placed(&self) -> bool {
-        self.placed
+        self.looking.placed()
     }
 
     /// What sketch mode adds to a fit from now on ([`navigate::Framing`]): the tab's, each
     /// frame.
     pub fn frame_with(&mut self, framing: navigate::Framing) {
-        self.framing = framing;
+        self.looking.frame_with(framing);
     }
 
     /// Looks through `camera`, as a control of the person's does: at once, ending any
     /// transition under way.
     pub fn set_camera(&mut self, camera: Camera) {
-        self.transition = None;
-        self.camera = camera;
-        self.placed = true;
+        self.looking.set(camera);
     }
 
     /// The view transition under way, if one is: [`camera`](Self::camera) is the camera it
     /// has reached, the one drawn.
     pub fn transition(&self) -> Option<&Transition> {
-        self.transition.as_ref()
+        self.looking.transition()
     }
 
     /// The camera the view label names: the one drawn, but while a transition is under way
     /// the one it named before it began, as the prototype's label is written again only once
     /// its transition ends (interact.js's `onView`, called from `stepAnim` at its end).
     pub fn labelled_camera(&self) -> &Camera {
-        self.transition
-            .as_ref()
-            .map_or(&self.camera, Transition::labelled)
+        self.looking.labelled()
     }
 
-    /// The transition under way moved on to `now`, egui's clock: the camera where it has
-    /// reached, or, once its time is up, the view it was asked for, exactly, and it ends. A
-    /// press on the canvas this frame (`pressed`) ends it while it's still moving, the camera
-    /// left where it was drawn last frame, what the person pressed on; once its time is up,
-    /// the press is on the view asked for. Each camera raised to the least the bodies allow,
-    /// as every camera a control makes is (`navigate::clamped`), which leaves the view asked
-    /// for, already raised, as it was unless the bodies changed meanwhile.
+    /// The transition under way moved on to `now`, egui's clock, a press on the canvas this
+    /// frame (`pressed`) ending it where it was drawn last frame ([`ViewCamera::advance`]).
     fn advance(&mut self, now: f64, pressed: bool) {
-        let Some(transition) = &self.transition else {
-            return;
-        };
-        let camera = match transition.at(now) {
-            Step::Moving(_) if pressed => {
-                self.transition = None;
-                return;
-            }
-            Step::Moving(camera) => camera,
-            Step::Ended(camera) => {
-                self.transition = None;
-                camera
-            }
-        };
-        self.camera = navigate::clamped(camera, self.rows, self.drawn_boxes());
+        if self.transition().is_some() {
+            let drawn = self.drawn_boxes();
+            self.looking.advance(now, pressed, &drawn);
+        }
     }
 
     /// The bodies whose meshes the tab holds, by number.
@@ -915,7 +851,7 @@ impl View {
 
     /// Whether the view is perspective.
     pub fn perspective(&self) -> bool {
-        self.perspective
+        self.looking.perspective()
     }
 
     /// What the viewport was last frame (M5.7), its `left` and `secondary` empty: the
@@ -1083,10 +1019,7 @@ impl View {
     fn took(&mut self, asked: Asked, named: bool, response: Response<MeshesRead>, now: Instant) {
         match response.result {
             Ok(read) => {
-                if named && !self.placed {
-                    self.camera = read.camera.camera();
-                }
-                self.placed = true;
+                self.looking.place(named.then(|| read.camera.camera()));
                 self.refused = None;
                 self.retry = None;
                 self.said_for = None;
@@ -1113,7 +1046,7 @@ impl View {
                         .iter()
                         .any(|error| error.parameter() == Some("view")) =>
             {
-                self.placed = true;
+                self.looking.place(None);
             }
             Err(problems) => {
                 let said = format!(
@@ -1201,7 +1134,13 @@ impl View {
         self.generation = self.generation.wrapping_add(1);
         // A view zoomed in before these bodies came (or as close as smaller ones allowed)
         // raised to the least they allow, so every control can move it on.
-        self.camera = navigate::clamped(self.camera.clone(), self.rows, self.drawn_boxes());
+        self.clamp();
+    }
+
+    /// The view raised to the least that what the frame draws allows, if it's under it.
+    fn clamp(&mut self) {
+        let drawn = self.drawn_boxes();
+        self.looking.clamp(&drawn);
     }
 
     /// The boxes of what the frame draws besides the bodies: if they changed, the view raised
@@ -1210,7 +1149,7 @@ impl View {
     fn take_drawn_boxes(&mut self, drawn: DrawnBoxes) {
         if drawn != self.drawn {
             self.drawn = drawn;
-            self.camera = navigate::clamped(self.camera.clone(), self.rows, self.drawn_boxes());
+            self.clamp();
         }
     }
 
@@ -1223,13 +1162,14 @@ impl View {
     /// takes their reach: a body's tight box, or, for one that couldn't be measured, its
     /// mesh's own extent; and the shown sketches' lines' boxes and the planes', which it
     /// takes too.
-    fn drawn_boxes(&self) -> impl Iterator<Item = [[f64; 3]; 2]> + '_ {
+    fn drawn_boxes(&self) -> Vec<[[f64; 3]; 2]> {
         self.bodies
             .values()
             .filter(|body| !self.hidden.contains(&body.feature))
             .filter_map(|body| body.bounds.or_else(|| extent(&body.mesh)))
             .chain(self.drawn.sketch_lines.iter().copied())
             .chain(self.drawn.planes.iter().copied())
+            .collect()
     }
 
     /// The read to start at `now`, if one is wanted (section 3, *When the app reads*): none
@@ -1251,7 +1191,7 @@ impl View {
         let asked = Asked {
             revision: published?,
             model: self.published,
-            camera: self.camera.clone(),
+            camera: self.camera().clone(),
             size,
         };
         // A retry waiting holds back every read of its revision, settled or not (a wheel's
@@ -1273,7 +1213,7 @@ impl View {
             return None;
         }
         let stale = self.model != Some(asked.revision) || self.read_published != asked.model;
-        let outside = settled && outside_serves(&self.camera, size[1], self.bodies.values());
+        let outside = settled && outside_serves(self.camera(), size[1], self.bodies.values());
         (stale || outside).then_some(asked)
     }
 
@@ -1301,7 +1241,7 @@ impl View {
     /// The request for the read `asked`: of Home's view until the camera is placed, else
     /// of the camera; listing every mesh held, unless a held one went missing, once.
     fn request(&mut self, asked: &Asked) -> Meshes {
-        let named = !self.placed;
+        let named = !self.placed();
         let held: Vec<Held> = if std::mem::take(&mut self.hold_none) {
             Vec::new()
         } else {
@@ -1339,63 +1279,18 @@ impl View {
         });
     }
 
-    /// The camera moved to `camera`, if a control made one, its view raised to the least the
-    /// bodies allow if it's under it (`navigate::clamped`), at once, ending any transition
-    /// under way where it had reached. Whether it was taken.
+    /// The camera moved to `camera`, if a control made one, at once ([`ViewCamera::moved`]).
+    /// Whether it was taken.
     fn moved(&mut self, camera: Option<Camera>) -> bool {
-        let Some(camera) = camera else {
-            return false;
-        };
-        self.transition = None;
-        self.camera = navigate::clamped(camera, self.rows, self.drawn_boxes());
-        self.placed = true;
-        true
+        let drawn = self.drawn_boxes();
+        self.looking.moved(camera, &drawn)
     }
 
-    /// The view worked out whole as `camera` (Home's, a fit's, a named view's, Look At's), if
-    /// one was, raised to the least the bodies allow as [`moved`](Self::moved) raises it, and
-    /// moved to as `motion` says: eased to from the camera as it is, from where any transition
-    /// under way has reached (its label kept), or, for a jump or a camera already there,
-    /// taken at once.
-    fn go_to(&mut self, camera: Option<Camera>, motion: Motion) {
-        let Some(camera) = camera else {
-            return;
-        };
-        let to = navigate::clamped(camera, self.rows, self.drawn_boxes());
-        self.placed = true;
-        let labelled = self.transition.take().map_or_else(
-            || self.camera.clone(),
-            |under_way| under_way.labelled().clone(),
-        );
-        if motion.seconds > 0.0 && to != self.camera {
-            self.transition = Some(Transition::new(self.camera.clone(), to, labelled, motion));
-        } else {
-            self.camera = to;
-        }
-    }
-
-    /// Zooms by `scroll` points toward `cursor`, in a view `height` points high: an
-    /// orthographic zoom in stops at the least view the bodies allow, the point under the
-    /// cursor kept.
+    /// Zooms by `scroll` points toward `cursor`, in a view `height` points high
+    /// ([`ViewCamera::zoom`]).
     fn zoom(&mut self, scroll: f64, cursor: [f64; 2], height: f64) {
-        let mut scroll = scroll;
-        if let Projection::Orthographic { view_height } = self.camera.projection {
-            // The last frame's rows, not `height` (points): for the one frame after a resize
-            // the floor is the old pane's, and the next frame's clamp raises it.
-            let least = silico_core::views::least_view_height(
-                self.rows,
-                silico_core::views::reach(self.camera.target, self.drawn_boxes()),
-            );
-            // The most it may zoom in: to the least, at 200 points an octave.
-            let most = -navigate::ZOOM_POINTS_PER_OCTAVE * libm::log2(least / view_height);
-            if scroll > 0.0 && least > 0.0 {
-                scroll = scroll.min(most.max(0.0));
-            }
-        }
-        if scroll != 0.0 {
-            let camera = navigate::zoom(&self.camera, scroll, cursor, height);
-            self.moved(camera);
-        }
+        let drawn = self.drawn_boxes();
+        self.looking.zoom(scroll, cursor, height, &drawn);
     }
 
     /// Every box the tab holds, joined.
@@ -1403,92 +1298,38 @@ impl View {
         silico_core::views::joined(self.boxes())
     }
 
-    /// The bodies' boxes, the shown sketches' (each its read's whole, the same at every
-    /// scale), and the open sketch's (its framing's), joined: what a fit, Home, a named view,
-    /// and Look At take, as Fusion's Fit takes every object shown. The origin planes aren't
+    /// The bodies' boxes and the shown sketches' (each its read's whole, the same at every
+    /// scale), joined: what a fit, Home, a named view, and Look At take, with the open sketch's
+    /// (the view's framing's), as Fusion's Fit takes every object shown. The origin planes aren't
     /// in it: they're the prototype's fixed 50 mm whatever the part's size (DESIGN.md), so a
     /// part smaller than them would be fitted to them.
     fn fit_bounds(&self) -> Option<[[f64; 3]; 2]> {
         silico_core::views::joined(
             self.bounds()
                 .into_iter()
-                .chain(self.drawn.sketch_fits.iter().copied())
-                .chain(self.framing.sketch_box),
+                .chain(self.drawn.sketch_fits.iter().copied()),
         )
     }
 
-    /// The named view `view` of [`fit_bounds`](Self::fit_bounds) (a cube's, with none, or
-    /// with a box that has no extent to fit), clear of sketch mode's bands, in the view's
-    /// projection.
-    fn look_from(&mut self, view: NamedView, size_px: [u32; 2], motion: Motion) {
-        let named =
-            |bounds| navigate::named_in(view, bounds, size_px[0], size_px[1], self.framing.inset);
-        let camera = named(self.fit_bounds().unwrap_or(NO_BOX))
-            .or_else(|| named(NO_BOX))
-            .and_then(|camera| navigate::projected(&camera, self.perspective));
-        self.go_to(camera, motion);
-    }
-
-    /// Look At: the view square to a plane from `toward`, `up` up the image, fitted to the
-    /// boxes a named view fits (a cube's, with none, or with a box that has no extent to
-    /// fit), in the view's projection.
-    fn look_at(&mut self, toward: [f64; 3], up: [f64; 3], size_px: [u32; 2], motion: Motion) {
-        let square = |bounds| {
-            navigate::look_at(
-                toward,
-                up,
-                bounds,
-                size_px[0],
-                size_px[1],
-                self.framing.inset,
-            )
-        };
-        let camera = square(self.fit_bounds().unwrap_or(NO_BOX))
-            .or_else(|| square(NO_BOX))
-            .and_then(|camera| navigate::projected(&camera, self.perspective));
-        self.go_to(camera, motion);
-    }
-
-    /// Fits the view to [`fit_bounds`](Self::fit_bounds) (F6), looking as it looks, clear of
-    /// sketch mode's bands; with nothing to fit, or a box that has no extent, it stays.
-    fn fit(&mut self, size_px: [u32; 2], motion: Motion) {
-        if let Some(bounds) = self.fit_bounds() {
-            let camera = navigate::fit_in(
-                &self.camera,
-                bounds,
-                size_px[0],
-                size_px[1],
-                self.framing.inset,
-            );
-            self.go_to(camera, motion);
-        }
-    }
-
     /// The view `ask` asks for, given now, in a pane `size_px` pixels in size, moved to as
-    /// `motion` says.
+    /// `motion` says ([`ViewCamera::give`]).
     fn give(&mut self, ask: ViewAsk, size_px: [u32; 2], motion: Motion) {
-        match ask {
-            ViewAsk::Named(named) => self.look_from(named, size_px, motion),
-            ViewAsk::Fit => self.fit(size_px, motion),
-            ViewAsk::LookAt { toward, up } => self.look_at(toward, up, size_px, motion),
-        }
+        let (fitted, drawn) = (self.fit_bounds(), self.drawn_boxes());
+        self.looking.give(ask, fitted, &drawn, size_px, motion);
     }
 
-    /// The view made perspective, or orthographic: at once, and if a transition is under way,
-    /// its view, which it ends, so the view is the one asked for, in the projection asked.
+    /// The view made perspective, or orthographic ([`ViewCamera::project`]).
     fn project(&mut self, perspective: bool) {
-        let camera = navigate::projected(self.heading(), perspective);
-        if self.moved(camera) {
-            self.perspective = perspective;
-        }
+        let drawn = self.drawn_boxes();
+        self.looking.project(perspective, &drawn);
     }
 
     /// A drag of `delta` points, in a view `height` points high, as `navigation` takes it.
     fn navigated(&mut self, navigation: Navigation, delta: Vec2, height: f64) {
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
         let camera = match navigation {
-            Navigation::Orbit => navigate::orbit(&self.camera, dx, dy),
-            Navigation::Pan => navigate::pan(&self.camera, dx, dy, height),
+            Navigation::Orbit => navigate::orbit(self.camera(), dx, dy),
+            Navigation::Pan => navigate::pan(self.camera(), dx, dy, height),
             // A drag up zooms in, about the view's centre.
             Navigation::Zoom => {
                 self.zoom(-dy, [0.0, 0.0], height);
@@ -1798,13 +1639,11 @@ impl View {
         // before; its clicks counted every frame, a view asked for or not.
         let middle_double = crate::clicks::double_clicked_by(response, PointerButton::Middle);
         let motion = motion_of(ui.ctx());
-        match self.asked.take() {
-            Some(Wanted::Ask(ask)) => self.give(ask, size_px, motion),
-            Some(Wanted::Camera(camera)) => {
-                self.go_to(navigate::projected(&camera, self.perspective), motion);
-            }
-            None if middle_double => self.fit(size_px, motion),
-            None => {}
+        if self.looking.asked() {
+            let (fitted, drawn) = (self.fit_bounds(), self.drawn_boxes());
+            self.looking.give_asked(fitted, &drawn, size_px, motion);
+        } else if middle_double {
+            self.give(ViewAsk::Fit, size_px, motion);
         }
     }
 }
@@ -2042,16 +1881,6 @@ fn motion_of(ctx: &egui::Context) -> Motion {
     }
 }
 
-/// The box of a mesh's positions and edge points, if it has any.
-fn extent(mesh: &Mesh) -> Option<[[f64; 3]; 2]> {
-    silico_core::views::joined(
-        mesh.positions
-            .iter()
-            .chain(&mesh.edge_points)
-            .map(|point| [*point, *point]),
-    )
-}
-
 /// A side in physical pixels, from a length in them.
 fn pixels(length: f32) -> u32 {
     // A pane's side is a few thousand pixels at most; the cast saturates past u32 anyway.
@@ -2147,7 +1976,7 @@ pub fn show<P: Clients + 'static>(
             .collect();
         let lines = tab.sketch_lines.frame(
             shown_sketches.iter().map(|(id, read)| (id, read)),
-            &tab.view.camera,
+            tab.view.camera(),
             rect.height(),
         );
         if tab.sketch_lines.pending() {
@@ -2182,12 +2011,12 @@ pub fn show<P: Clients + 'static>(
     if now_hidden != view.hidden {
         view.hidden = now_hidden;
         // A body shown again may reach farther than the view's least allowed.
-        view.camera = navigate::clamped(view.camera.clone(), view.rows, view.drawn_boxes());
+        view.clamp();
     }
-    if size_px[1].max(1) != view.rows {
+    if size_px[1].max(1) != view.looking.rows() {
         // A taller pane's least is more: the view raised to it.
-        view.rows = size_px[1].max(1);
-        view.camera = navigate::clamped(view.camera.clone(), view.rows, view.drawn_boxes());
+        let drawn = view.drawn_boxes();
+        view.looking.sized(size_px[1], &drawn);
     }
     view.begin_frame();
     view.poll(now);
@@ -2240,7 +2069,7 @@ pub fn show<P: Clients + 'static>(
     );
     let (left, secondary) = sequenced(left, secondary);
     let size = read_size(size_px);
-    let settled = view.drag.is_none() && view.last.as_ref() == Some(&(view.camera.clone(), size));
+    let settled = view.drag.is_none() && view.last.as_ref() == Some(&(view.camera().clone(), size));
     if !settled {
         // A frame after this one, to see the view settled.
         ui.ctx().request_repaint();
@@ -2258,7 +2087,7 @@ pub fn show<P: Clients + 'static>(
         // A frame when the read refused for the moment may be asked again; none once due.
         ui.ctx().request_repaint_after(wait);
     }
-    view.last = Some((view.camera.clone(), size));
+    view.last = Some((view.camera().clone(), size));
     let changes = drawing.changes(Some(tab.id), &view.bodies);
     let pointer_px = ui
         .input(|input| input.pointer.latest_pos())
@@ -2274,7 +2103,7 @@ pub fn show<P: Clients + 'static>(
     view.frame = Some(ViewFrame {
         session: tab.id,
         rect,
-        camera: view.camera.clone(),
+        camera: view.camera().clone(),
         size_px,
         pixels_per_point: ppp,
         pointer_px,
@@ -2332,8 +2161,8 @@ pub fn show<P: Clients + 'static>(
             drawn.shown
                 || plane_box(&drawn.plane).is_some_and(|its| {
                     navigate::drawable(
-                        &view.camera,
-                        view.rows,
+                        view.camera(),
+                        view.looking.rows(),
                         view.drawn_boxes().chain(std::iter::once(its)),
                     )
                 })
@@ -2345,7 +2174,7 @@ pub fn show<P: Clients + 'static>(
         planes.into_iter().map(|(_, plane)| plane).collect();
     let frame = FrameData {
         serial,
-        camera: view.camera.clone(),
+        camera: view.camera().clone(),
         size_px,
         pixels_per_point: ppp,
         bodies,
@@ -2367,14 +2196,14 @@ pub fn show<P: Clients + 'static>(
         },
     };
     if view.grid && !sketching {
-        let shapes = crate::grid::shapes(&view.camera, size_px, ppp, rect);
+        let shapes = crate::grid::shapes(view.camera(), size_px, ppp, rect);
         ui.painter().set(grid, egui::Shape::Vec(shapes));
     }
     drawing.present(ui.painter(), rect, changes, Some(frame));
     paint_vertex_dots(
         &ui.painter_at(rect),
         rect,
-        &view.camera,
+        view.camera(),
         size_px,
         ppp,
         &dots,
@@ -2387,7 +2216,7 @@ pub fn show<P: Clients + 'static>(
     // draws, and the view label beside it over that (the prototype's triad is its overlay's
     // first, its label HTML above the overlay), both of the camera this frame draws.
     let painter = ui.painter_at(rect);
-    if let Some(triad) = crate::triad::triad(&view.camera, rect) {
+    if let Some(triad) = crate::triad::triad(view.camera(), rect) {
         painter.extend(triad.shapes(&painter));
     }
     let label = crate::triad::view_label(view.labelled_camera(), rect);
@@ -2419,7 +2248,7 @@ pub fn show<P: Clients + 'static>(
     }
     // A transition under way, or begun this frame (by an ask, the ViewCube, or the bar's
     // Fit): the next frame moves it on.
-    if tab.view.transition.is_some() {
+    if tab.view.transition().is_some() {
         ui.ctx().request_repaint();
     }
     // An empty part's hint, above the bar: Create Sketch, as the toolbar's. And Create
@@ -3126,7 +2955,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
     let side = theme::VIEW_CUBE_SIDE;
     let rect = view_cube_rect(viewport);
     let [home, options] = view_cube_buttons(rect);
-    let Ok(frame) = view.camera.frame() else {
+    let Ok(frame) = view.camera().frame() else {
         return;
     };
     ui.scope_builder(UiBuilder::new().id_salt("viewcube"), |ui| {
@@ -3142,7 +2971,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             // Not settled while it's held, even where the pointer pauses.
             view.drag = Some(Drag::Cube);
             let delta = cube.drag_delta();
-            let camera = navigate::orbit(&view.camera, f64::from(delta.x), f64::from(delta.y));
+            let camera = navigate::orbit(view.camera(), f64::from(delta.x), f64::from(delta.y));
             view.moved(camera);
         } else if view.drag == Some(Drag::Cube) {
             view.drag = None;
@@ -3269,7 +3098,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             .filter(|_| egui::Popup::is_id_open(&ctx, menu_id));
         if let Some(at) = anchor {
             let popup = egui::Popup::new(menu_id, ctx.clone(), at, ui.layer_id()).open_memory(None);
-            let perspective = view.perspective;
+            let perspective = view.perspective();
             let asked = bar::as_menu(popup)
                 .show(|ui| cube_menu(ui, perspective))
                 .and_then(|shown| shown.inner);
@@ -3388,7 +3217,7 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
                 });
                 let said = Some("Visual style, camera, grid");
                 let display = bar::tooltip(display, DISPLAY_SETTINGS, None, said);
-                let (perspective, grid) = (view.perspective, view.grid);
+                let (perspective, grid) = (view.perspective(), view.grid);
                 let popup = egui::Popup::menu(&display)
                     .align(egui::RectAlign::TOP_START)
                     .gap(theme::NAVIGATION_BAR_MENU_GAP);
@@ -3422,6 +3251,9 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
 
 #[cfg(test)]
 mod tests {
+    use silico_protocol::Projection;
+    use silico_ui::navigate::NO_BOX;
+
     use super::*;
 
     /// From −y onto (20, 10, 5), `view_height` high.
@@ -3542,14 +3374,21 @@ mod tests {
     }
 
     fn view_with(bodies: &[(u32, ViewBody)], model: u64) -> View {
+        let mut looking = high(400);
+        looking.set(front(80.0));
         View {
-            camera: front(80.0),
-            placed: true,
+            looking,
             bodies: bodies.iter().cloned().collect(),
             model: Revision::from_number(model),
-            rows: 400,
             ..View::default()
         }
+    }
+
+    /// The camera of a pane `rows` pixels high, not placed yet.
+    fn high(rows: u32) -> ViewCamera {
+        let mut looking = ViewCamera::default();
+        looking.sized(rows, &[]);
+        looking
     }
 
     fn now() -> Instant {
@@ -3575,14 +3414,14 @@ mod tests {
                 .is_some()
         );
         // Zoomed in to 40 mm: 0.02 leaves serves, but only a settled view reads.
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         assert_eq!(view.wanted(revision(3), [1000, 1000], false, now()), None);
         let asked = view.wanted(revision(3), [1000, 1000], true, now()).unwrap();
         assert_eq!(asked.camera, front(40.0));
         assert_eq!(asked.size, [1000, 1000]);
         // A narrower window changes nothing orthographic but its height: 2,000 pixels high
         // at 80 mm halves the half pixel, out of serves too.
-        view.camera = front(80.0);
+        view.set_camera(front(80.0));
         assert_eq!(view.wanted(revision(3), [500, 1000], true, now()), None);
         assert!(
             view.wanted(revision(3), [1000, 2000], true, now())
@@ -3631,7 +3470,7 @@ mod tests {
         view.refused = Some(asked);
         assert_eq!(view.wanted(revision(4), [1000, 1000], true, now()), None);
         // Moving, not settled: still none (a drag would read each frame).
-        view.camera = front(81.0);
+        view.set_camera(front(81.0));
         assert_eq!(view.wanted(revision(4), [1000, 1000], false, now()), None);
         // Settled elsewhere: once more; and a newer revision at once.
         assert!(
@@ -3907,9 +3746,9 @@ mod tests {
         let level = 1.0 / 8192.0;
         let held = [(1, body(level, [level, 2.0 * level], CUT))];
         let mut view = view_with(&held, 3);
-        view.camera = front(0.244_140_62);
+        view.set_camera(front(0.244_140_62));
         assert_eq!(view.wanted(revision(3), [1000, 1000], true, now()), None);
-        assert!(!outside_serves(&view.camera, 1000, view.bodies.values()));
+        assert!(!outside_serves(view.camera(), 1000, view.bodies.values()));
     }
 
     #[test]
@@ -3942,7 +3781,7 @@ mod tests {
         Asked {
             revision: Revision::from_number(published).unwrap(),
             model: view.published,
-            camera: view.camera.clone(),
+            camera: view.camera().clone(),
             size: [1000, 1000],
         }
     }
@@ -3993,7 +3832,7 @@ mod tests {
             assert!(view.retry.is_none(), "{parameter}");
             let later = now() + Duration::from_secs(3600);
             assert_eq!(view.wanted(revision(4), [1000, 1000], true, later), None);
-            view.camera = front(81.0);
+            view.set_camera(front(81.0));
             assert!(
                 view.wanted(revision(4), [1000, 1000], true, later)
                     .is_some()
@@ -4020,7 +3859,7 @@ mod tests {
         assert_eq!(again.held[0].deflection, 0.03125);
         // Placed: of the camera, not Home's view.
         assert_eq!((again.view, again.camera.is_some()), (None, true));
-        view.placed = false;
+        view.looking = ViewCamera::default();
         let first = view.request(&request);
         assert_eq!((first.view, first.camera), (Some(HOME), None));
     }
@@ -4099,7 +3938,7 @@ mod tests {
         let mut view = view_with(&[(1, body(0.03125, [0.03125, 0.0625], CUT))], 3);
         let settled = asked(&view, 3);
         view.answered = Some(settled);
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         let request = asked(&view, 3);
         view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), at);
         assert_eq!(view.wake_in(at), Some(Duration::from_millis(250)));
@@ -4107,13 +3946,13 @@ mod tests {
             view.wake_in(at + Duration::from_millis(100)),
             Some(Duration::from_millis(150))
         );
-        view.camera = front(80.0);
+        view.set_camera(front(80.0));
         let due = at + Duration::from_millis(250);
         assert_eq!(view.wanted(revision(3), [1000, 1000], true, due), None);
         assert_eq!(view.wake_in(due), None);
         assert_eq!(view.wake_in(due + Duration::from_secs(1)), None);
         // A refusal of what was asked lets the retry go.
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         let request = asked(&view, 3);
         view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), due);
         assert!(view.retry.is_some());
@@ -4145,7 +3984,7 @@ mod tests {
             view.wanted(revision(5), [1000, 1000], false, soon)
                 .is_some()
         );
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         assert_eq!(view.wanted(revision(4), [1000, 1000], true, soon), None);
         let due = at + Duration::from_secs(8);
         let asked = view.wanted(revision(4), [1000, 1000], true, due).unwrap();
@@ -4177,25 +4016,25 @@ mod tests {
         // view at 0.01 is raised to it when the lines' boxes come, and a zoom in from there
         // stays; their boxes gone, a zoom in goes on.
         let mut view = View {
-            rows: 1600,
+            looking: high(1600),
             ..View::default()
         };
         view.set_camera(front(0.01));
         view.take_drawn_boxes(lines_only(&[[[320.0, 10.0, 5.0], [320.0, 10.0, 5.0]]]));
         let least = 1600.0 * 300.0 / 524_288.0 * 1.01;
-        let Projection::Orthographic { view_height } = view.camera.projection else {
+        let Projection::Orthographic { view_height } = view.camera().projection else {
             panic!("orthographic")
         };
         assert!((view_height - least).abs() < 1e-12, "{view_height}");
         view.zoom(200.0, [0.0, 0.0], 800.0);
         assert_eq!(
-            view.camera.projection,
+            view.camera().projection,
             Projection::Orthographic { view_height }
         );
         view.take_drawn_boxes(DrawnBoxes::default());
         view.zoom(200.0, [0.0, 0.0], 800.0);
         assert_eq!(
-            view.camera.projection,
+            view.camera().projection,
             Projection::Orthographic {
                 view_height: view_height / 2.0
             }
@@ -4237,7 +4076,7 @@ mod tests {
         // (157.5, 0, 10). Home centres the same box from its own direction, and Look At
         // square to XZ from −y, z up, the same as Fit from the front.
         let mut view = View {
-            rows: 800,
+            looking: high(800),
             ..View::default()
         };
         view.set_camera(front(100.0));
@@ -4246,19 +4085,23 @@ mod tests {
         view.take_drawn_boxes(drawn);
         view.give(ViewAsk::Fit, [800, 800], Motion::JUMP);
         assert!(
-            near(view.camera.target, [320.0, 0.0, 10.0]),
+            near(view.camera().target, [320.0, 0.0, 10.0]),
             "{:?}",
-            view.camera
+            view.camera()
         );
-        assert!((view_height(&view.camera) - 44.0).abs() < 1e-9);
+        assert!((view_height(view.camera()) - 44.0).abs() < 1e-9);
         // Looking as it looked: along y, z up.
-        assert!(near(view.camera.up, [0.0, 0.0, 1.0]), "{:?}", view.camera);
+        assert!(
+            near(view.camera().up, [0.0, 0.0, 1.0]),
+            "{:?}",
+            view.camera()
+        );
         view.set_camera(front(100.0));
         view.give(ViewAsk::Named(HOME), [800, 800], Motion::JUMP);
         assert!(
-            near(view.camera.target, [320.0, 0.0, 10.0]),
+            near(view.camera().target, [320.0, 0.0, 10.0]),
             "{:?}",
-            view.camera
+            view.camera()
         );
         view.set_camera(front(100.0));
         let look = ViewAsk::LookAt {
@@ -4267,11 +4110,11 @@ mod tests {
         };
         view.give(look, [800, 800], Motion::JUMP);
         assert!(
-            near(view.camera.target, [320.0, 0.0, 10.0]),
+            near(view.camera().target, [320.0, 0.0, 10.0]),
             "{:?}",
-            view.camera
+            view.camera()
         );
-        assert!((view_height(&view.camera) - 44.0).abs() < 1e-9);
+        assert!((view_height(view.camera()) - 44.0).abs() < 1e-9);
         // A fit takes a sketch by its whole, not its lines as drawn (a circle's chords fall
         // inside it, and move with the scale): lines inside FAR, FAR whole, centre FAR's.
         view.take_drawn_boxes(DrawnBoxes {
@@ -4281,7 +4124,7 @@ mod tests {
         });
         view.set_camera(front(100.0));
         view.give(ViewAsk::Fit, [800, 800], Motion::JUMP);
-        assert!((view_height(&view.camera) - 44.0).abs() < 1e-9);
+        assert!((view_height(view.camera()) - 44.0).abs() < 1e-9);
         // With no sketch shown, nothing to fit: the view stays.
         view.take_drawn_boxes(DrawnBoxes {
             planes: vec![PLANE],
@@ -4289,7 +4132,7 @@ mod tests {
         });
         view.set_camera(front(100.0));
         view.give(ViewAsk::Fit, [800, 800], Motion::JUMP);
-        assert_eq!(view.camera, front(100.0));
+        assert_eq!(view.camera(), &front(100.0));
     }
 
     #[test]
@@ -4301,16 +4144,16 @@ mod tests {
         // front: no extent across or up, so its view is the least the renderer draws its
         // 20 mm half length at, 800 · 20 / 2^19 · 1.01, onto its middle.
         let mut view = View {
-            rows: 800,
+            looking: high(800),
             ..View::default()
         };
         view.set_camera(front(100.0));
         view.take_drawn_boxes(lines_only(&[[[5.0, 5.0, 5.0], [5.0, 5.0, 5.0]]]));
         view.give(ViewAsk::Fit, [800, 800], Motion::JUMP);
-        assert_eq!(view.camera, front(100.0));
+        assert_eq!(view.camera(), &front(100.0));
         view.give(ViewAsk::Named(HOME), [800, 800], Motion::JUMP);
         let cube = navigate::named_in(HOME, NO_BOX, 800, 800, navigate::Inset::default());
-        assert_eq!(Some(view.camera.clone()), cube);
+        assert_eq!(Some(view.camera().clone()), cube);
         view.set_camera(front(100.0));
         let look = ViewAsk::LookAt {
             toward: [0.0, -1.0, 0.0],
@@ -4318,17 +4161,17 @@ mod tests {
         };
         view.give(look, [800, 800], Motion::JUMP);
         // The 100 mm cube about the origin, square from −y, z up: 1.1 · 100 high.
-        assert!(near(view.camera.target, [0.0; 3]), "{:?}", view.camera);
-        assert!(near(view_direction(&view.camera), [0.0, -1.0, 0.0]));
-        assert!(near(view.camera.up, [0.0, 0.0, 1.0]));
-        assert!((view_height(&view.camera) - 110.0).abs() < 1e-9);
+        assert!(near(view.camera().target, [0.0; 3]), "{:?}", view.camera());
+        assert!(near(view_direction(view.camera()), [0.0, -1.0, 0.0]));
+        assert!(near(view.camera().up, [0.0, 0.0, 1.0]));
+        assert!((view_height(view.camera()) - 110.0).abs() < 1e-9);
         view.take_drawn_boxes(lines_only(&[[[20.0, 0.0, 5.0], [20.0, 40.0, 5.0]]]));
         view.give(ViewAsk::Fit, [800, 800], Motion::JUMP);
-        assert_eq!(view.camera.target, [20.0, 20.0, 5.0]);
+        assert_eq!(view.camera().target, [20.0, 20.0, 5.0]);
         let least = 800.0 * 20.0 / 524_288.0 * 1.01;
-        let height = view_height(&view.camera);
+        let height = view_height(view.camera());
         assert!((height - least).abs() < 1e-12, "{height} for {least}");
-        assert!(view.camera.check(800, 800).is_ok());
+        assert!(view.camera().check(800, 800).is_ok());
     }
 
     /// The unit vector from `camera`'s target to its eye.
@@ -4345,7 +4188,7 @@ mod tests {
         // from there, so the least is 400 · 23.152 / 2^19 · 1.01 = 0.017838 mm, which the
         // view is raised to.
         let mut view = View {
-            rows: 400,
+            looking: high(400),
             ..View::default()
         };
         view.set_camera(front(1e-5));
@@ -4356,22 +4199,22 @@ mod tests {
             Some(Arc::clone(&body(0.03125, [0.03125, 0.0625], CUT).mesh)),
         )]);
         let least = 536f64.sqrt() * 400.0 / 524_288.0 * 1.01;
-        let Projection::Orthographic { view_height } = view.camera.projection else {
+        let Projection::Orthographic { view_height } = view.camera().projection else {
             panic!("orthographic")
         };
         assert!((view_height - least).abs() < 1e-18, "{view_height}");
         // From there, a zoom in stays, wherever the cursor is: the point under it, and so
         // the target, unmoved; out, it doubles.
-        let target = view.camera.target;
+        let target = view.camera().target;
         view.zoom(200.0, [100.0, -50.0], 400.0);
         assert_eq!(
-            view.camera.projection,
+            view.camera().projection,
             Projection::Orthographic { view_height }
         );
-        assert_eq!(view.camera.target, target);
+        assert_eq!(view.camera().target, target);
         view.zoom(-200.0, [0.0, 0.0], 400.0);
         assert_eq!(
-            view.camera.projection,
+            view.camera().projection,
             Projection::Orthographic {
                 view_height: view_height * 2.0
             }
@@ -4926,7 +4769,7 @@ mod tests {
         };
         assert!(view.moved(Some(far)));
         let least = (1020.0f64 * 1020.0 + 100.0 + 36.0).sqrt() * 400.0 / 524_288.0 * 1.01;
-        let Projection::Orthographic { view_height } = view.camera.projection else {
+        let Projection::Orthographic { view_height } = view.camera().projection else {
             panic!("orthographic")
         };
         assert!((view_height - least).abs() < 1e-15, "{view_height}");
@@ -4938,13 +4781,13 @@ mod tests {
         // 1e12 mm high: in perspective at 30° its eye would be 1.87e12 mm back, past what a
         // camera may be, so the view stays orthographic.
         let mut view = view_with(&[], 3);
-        view.camera = front(1e12);
+        view.set_camera(front(1e12));
         view.project(true);
-        assert!(!view.perspective);
-        assert_eq!(view.camera, front(1e12));
-        view.camera = front(80.0);
+        assert!(!view.perspective());
+        assert_eq!(view.camera(), &front(1e12));
+        view.set_camera(front(80.0));
         view.project(true);
-        assert!(view.perspective);
+        assert!(view.perspective());
     }
 
     #[test]
@@ -4957,7 +4800,7 @@ mod tests {
         let request = asked(&view, 4);
         view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), at);
         for height in [81.0, 82.0, 83.0] {
-            view.camera = front(height);
+            view.set_camera(front(height));
             assert_eq!(view.wanted(revision(4), [1000, 1000], false, at), None);
             assert_eq!(view.wanted(revision(4), [1000, 1000], true, at), None);
         }
@@ -5126,7 +4969,7 @@ mod tests {
             projection: Projection::Orthographic { view_height: 1e-6 },
             ..front(80.0)
         };
-        let height = |view: &View| match view.camera.projection {
+        let height = |view: &View| match view.camera().projection {
             Projection::Orthographic { view_height } => view_height,
             Projection::Perspective { .. } => panic!("orthographic"),
         };
@@ -5160,14 +5003,14 @@ mod tests {
         // The cut, and a body 10 m off that the browser hides: the least from (20, 10, 5) is
         // the cut's alone, √536 · 1e-5 · 1.01, both as a table comes and as a zoom stops.
         let least = 536f64.sqrt() * 400.0 / 524_288.0 * 1.01;
-        let height = |view: &View| match view.camera.projection {
+        let height = |view: &View| match view.camera().projection {
             Projection::Orthographic { view_height } => view_height,
             Projection::Perspective { .. } => panic!("orthographic"),
         };
         let (far, id) = hidden_far();
         let mut view = View {
             hidden: [id.clone()].into_iter().collect(),
-            rows: 400,
+            looking: high(400),
             ..View::default()
         };
         view.set_camera(front(1e-6));
@@ -5183,7 +5026,7 @@ mod tests {
         assert!((height(&view) - least).abs() < 1e-15, "{}", height(&view));
         // From four times the least, two octaves in reach it, the far body hidden; with it
         // counted, the zoom would stop far above.
-        view.camera = front(4.0 * least);
+        view.set_camera(front(4.0 * least));
         view.zoom(400.0, [0.0, 0.0], 400.0);
         assert!((height(&view) - least).abs() < 1e-15, "{}", height(&view));
     }
@@ -5195,18 +5038,18 @@ mod tests {
         let at = now();
         let mut view = view_with(&[(1, body(0.03125, [0.03125, 0.0625], CUT))], 3);
         view.answered = Some(asked(&view, 3));
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         for _ in 0..3 {
             let request = asked(&view, 3);
             view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), at);
         }
         assert_eq!(view.wake_in(at), Some(Duration::from_secs(1)));
-        view.camera = front(80.0);
+        view.set_camera(front(80.0));
         let due = at + Duration::from_secs(1);
         assert_eq!(view.wanted(revision(3), [1000, 1000], true, due), None);
         view.ended_if_due(true, due);
         assert!(view.retry.is_none());
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         let request = asked(&view, 3);
         view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), due);
         assert_eq!(view.wake_in(due), Some(Duration::from_millis(250)));
@@ -5219,11 +5062,11 @@ mod tests {
         // on; settled there, it's read and refused, and the next waits 500 ms, not 250.
         let at = now();
         let mut view = view_with(&[(1, body(0.03125, [0.03125, 0.0625], CUT))], 3);
-        view.camera = front(40.0);
+        view.set_camera(front(40.0));
         let request = asked(&view, 3);
         view.took(request, false, refusal(ErrorCode::WorkerCrashed, None), at);
         let due = at + Duration::from_millis(250);
-        view.camera = front(30.0);
+        view.set_camera(front(30.0));
         assert_eq!(view.wanted(revision(3), [1000, 1000], false, due), None);
         view.ended_if_due(false, due);
         assert!(view.retry.is_some());

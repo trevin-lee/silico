@@ -36,6 +36,7 @@
 //! commands), as the prototype's does.
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Ui};
+use silico_ui::words;
 
 use crate::icons::Icon;
 use crate::start;
@@ -502,15 +503,15 @@ const MEASURE: Entry = entry(
 .with_icon(Icon::Measure);
 const FIT: Entry = entry(
     Command::Fit,
-    "Fit",
+    words::FIT,
     Group::View,
     &[bare(Key::F6)],
-    Some("The whole model in view"),
+    Some(words::FIT_DOES),
 )
 .with_icon(Icon::Fit);
 const HOME: Entry = entry(
     Command::Home,
-    "Home view",
+    words::HOME_VIEW,
     Group::View,
     &[bare(Key::Home)],
     None,
@@ -560,7 +561,7 @@ const BOTTOM: Entry = entry(
 );
 const ISOMETRIC: Entry = entry(
     Command::Isometric,
-    "Isometric",
+    words::ISOMETRIC,
     Group::View,
     &[command(Key::Num7)],
     None,
@@ -569,10 +570,10 @@ const ISOMETRIC: Entry = entry(
 /// the selected face, or in sketch mode to the sketch (`Tab::look_at`).
 const LOOK_AT: Entry = entry(
     Command::LookAt,
-    "Look At",
+    words::LOOK_AT,
     Group::View,
     &[command(Key::Num8)],
-    Some("Turns the view square to the selected face or the sketch"),
+    Some(words::LOOK_AT_DOES),
 )
 .with_icon(Icon::LookAt);
 const ORBIT: Entry = entry(

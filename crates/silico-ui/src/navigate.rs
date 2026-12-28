@@ -248,7 +248,7 @@ pub struct Inset {
 
 /// What sketch mode adds to a view's fit (the M5.12 slice's finding, docs/walkthrough/m5.md):
 /// the open sketch's geometry, taken into the bounds with the bodies'
-/// (`silico_app::sketch::bounds`), and the bands its bar and palette cover, which a fitted view
+/// ([`crate::sketch::bounds`]), and the bands its bar and palette cover, which a fitted view
 /// keeps its box out of. The tab sets it on its view each frame; the default, outside sketch
 /// mode, adds nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

@@ -22,15 +22,14 @@
 
 use std::sync::Arc;
 
-use silico_core::command::elements::{Cursor, ENTRIES_AT_MOST, Entry, Listed};
+use silico_core::command::elements::{ENTRIES_AT_MOST, Entry};
 use silico_core::command::measure::{AngleAnswer, DistanceAnswer};
-use silico_core::command::{
-    ModelChoice, Problems, Response, Revision, Running, SessionId, Sessions,
-};
+use silico_core::command::{ModelChoice, Problems, Revision, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::naming::Name;
-use silico_core::{Error, ErrorCode};
+pub(crate) use silico_ui::element::taken;
+use silico_ui::element::{ElementRead, Polled, Sought};
 
 use crate::selection::{Selection, State};
 
@@ -96,19 +95,12 @@ pub struct Answers {
     pub angle: Option<Result<AngleAnswer, Problems>>,
 }
 
-/// A page of the body's listing out, for the element named `name`.
-struct Page {
-    running: Running<Listed>,
-    body: FeatureId,
-    name: Arc<Name>,
-}
-
 /// A tab's measures of its selection: what they're of, the answers held, and the reads out.
 pub struct Measures {
     of: Option<Of>,
     measured: Option<Measured>,
     answers: Answers,
-    page: Option<Page>,
+    element: Option<ElementRead>,
     distance: Option<Running<DistanceAnswer>>,
     angle: Option<Running<AngleAnswer>>,
     /// The most entries a page of the listing asks for: [`ENTRIES_AT_MOST`], or fewer in a
@@ -124,7 +116,7 @@ impl Default for Measures {
             of: None,
             measured: None,
             answers: Answers::default(),
-            page: None,
+            element: None,
             distance: None,
             angle: None,
             limit: ENTRIES_AT_MOST,
@@ -172,7 +164,7 @@ impl Measures {
 
     /// Whether a read is out.
     pub fn reading(&self) -> bool {
-        self.page.is_some() || self.distance.is_some() || self.angle.is_some()
+        self.element.is_some() || self.distance.is_some() || self.angle.is_some()
     }
 
     /// `measured`, of `of`, read through `sessions` of `session`'s published model, unless
@@ -193,12 +185,21 @@ impl Measures {
         self.of = of;
         self.measured = measured.clone();
         self.answers = Answers::default();
-        if of.is_none() {
+        let Some(of) = of else {
             return;
-        }
+        };
         match measured {
             None => {}
-            Some(Measured::One { body, name }) => self.list(sessions, session, body, name, None),
+            Some(Measured::One { body, name }) => {
+                let sought = Sought {
+                    model: ModelChoice::Published,
+                    revision: of.model.1,
+                    body,
+                    name,
+                };
+                self.reads += 1;
+                self.element = Some(ElementRead::paged(sessions, session, sought, self.limit));
+            }
             Some(Measured::Two(names)) => {
                 let names = names.map(|name| name.to_string());
                 self.reads += 2;
@@ -227,65 +228,24 @@ impl Measures {
                 Err(running) => self.angle = Some(running),
             }
         }
-        let Some(page) = self.page.take() else {
+        let Some(element) = self.element.take() else {
             return;
         };
-        let response = match page.running.try_take() {
-            Ok(response) => response,
-            Err(running) => {
-                self.page = Some(Page { running, ..page });
-                return;
+        let pages = element.pages();
+        match element.poll(sessions, session) {
+            Polled::Reading(element) => {
+                self.reads += element.pages() - pages;
+                self.element = Some(element);
             }
-        };
-        let listed = match taken(of.model.1, response) {
-            None => return,
-            Some(Err(problems)) => {
-                self.answers.element = Some(Err(problems));
-                return;
-            }
-            Some(Ok(listed)) => listed,
-        };
-        let named = |entry: &&Entry| {
-            *entry.name == *page.name || entry.aliases.iter().any(|alias| *alias.name == *page.name)
-        };
-        if let Some(entry) = listed.entries.iter().find(named) {
-            self.answers.element = Some(Ok(entry.clone()));
-            return;
+            Polled::Answered(answer) => self.answers.element = Some(*answer),
+            Polled::Dropped => {}
         }
-        match listed.next {
-            Some(next) => self.list(sessions, session, page.body, page.name, Some(next)),
-            None => self.answers.element = Some(Err(unlisted(&page.name, &page.body))),
-        }
-    }
-
-    /// A page of `body`'s elements asked, after `after`, to find the one named `name` in.
-    fn list<P: Clients + 'static>(
-        &mut self,
-        sessions: &Arc<Sessions<P>>,
-        session: &SessionId,
-        body: FeatureId,
-        name: Arc<Name>,
-        after: Option<Cursor>,
-    ) {
-        self.reads += 1;
-        let running = sessions.elements(
-            session,
-            ModelChoice::Published,
-            Some(body.clone()),
-            after,
-            self.limit,
-        );
-        self.page = Some(Page {
-            running,
-            body,
-            name,
-        });
     }
 
     /// Every read out cancelled and let go: its answer, if it comes, goes nowhere.
     fn cancel(&mut self) {
-        if let Some(page) = self.page.take() {
-            page.running.cancel();
+        if let Some(element) = self.element.take() {
+            element.cancel();
         }
         if let Some(running) = self.distance.take() {
             running.cancel();
@@ -296,40 +256,11 @@ impl Measures {
     }
 }
 
-/// `response`'s result, if it's of the model of `revision` it was asked of: none for one read
-/// from another revision (a model published after it was asked), which the rebuild that
-/// published it asks again. The selection's measures' rule, and the document's
-/// (`crate::model_measures`).
-pub(crate) fn taken<T>(revision: Revision, response: Response<T>) -> Option<Result<T, Problems>> {
-    match &response.model {
-        Some(model) if model.revision != revision => {
-            tracing::debug!(
-                asked = revision.number(),
-                read = model.revision.number(),
-                "a measure read of another model: dropped"
-            );
-            None
-        }
-        _ => Some(response.result),
-    }
-}
-
-/// Why an element the selection found in `body` isn't in its listing: the selection and the
-/// listing read one model, so it's a bug, said as one.
-fn unlisted(name: &Name, body: &FeatureId) -> Problems {
-    Error::new(
-        ErrorCode::Internal,
-        format!("{name} was found in {body}'s solid, but its listing doesn't hold it"),
-    )
-    .with_element(name.to_string())
-    .with_suggestion("select it again; if it's still not measured, report it")
-    .into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::selection::How;
+    use silico_core::ErrorCode;
     use silico_core::document::Length;
     use silico_core::fake::FakeKernel;
     use silico_core::kernel::Op;
