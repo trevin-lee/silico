@@ -9,11 +9,14 @@
 //!   put them ([`super::places`]);
 //! - **shown** ([`Fate::Shown`]): only a drawing or a style makes it, or it says something else
 //!   of two parts, or ties a shape to what isn't one, and it puts nothing anywhere;
-//! - **bare** ([`Fate::Bare`]): nothing under it is a solid that OCCT knows;
+//! - **bare** ([`Fate::Bare`]): nothing that OCCT goes through under it is a solid;
 //! - **left out** ([`Fate::Left`]), and named in [`StepRead::left_out`](silico_protocol::StepRead):
 //!   OCCT passes it by, or it isn't written as its kind is, so that what it says isn't known.
 //!
-//! None is passed by, or stood at a default, in silence.
+//! None is passed by, or stood at a default, in silence. **And every place that refers to a solid
+//! brought one in or is named,** a use or what a shape lists: what refers to a solid OCCT knows,
+//! however far, and is of no kind OCCT goes through is found by a walk up from the solids
+//! ([`Stated::over`]), and named where a shape lists it or a use is of it.
 //!
 //! **And every solid a file states comes in, is counted among the triangles, or is named**, be it
 //! under a use or not, whatever holds it. A statement states one if it writes the kind of one
@@ -320,9 +323,42 @@ pub(super) struct Stated<'a> {
     pub(super) owed: BTreeSet<u32>,
     /// How many write one of [`TRIANGLES`].
     pub(super) triangulated: u32,
+    /// What its shapes list.
+    listed: BTreeSet<u32>,
+    /// What each refers to, and that one, in order; but none of one that's counted among the
+    /// triangles, which may name the solid they're of.
+    references: Vec<(u32, u32)>,
 }
 
 impl Stated<'_> {
+    /// What refers to one of `solids`, however far: a walk up from those, on which each statement
+    /// is gone through once.
+    pub(super) fn over(&self, solids: &BTreeSet<u32>) -> BTreeSet<u32> {
+        let mut over = BTreeSet::new();
+        let mut next: Vec<u32> = solids.iter().copied().collect();
+        while let Some(one) = next.pop() {
+            let first = self.references.partition_point(|&(to, _)| to < one);
+            let by = self.references.get(first..).unwrap_or_default().iter();
+            for &(_, by) in by.take_while(|&&(to, _)| to == one) {
+                if over.insert(by) {
+                    next.push(by);
+                }
+            }
+        }
+        over
+    }
+
+    /// What a shape lists that's `over` a solid and that OCCT doesn't go through: neither one of
+    /// the `solids` nor a use, whose account says what became of it.
+    pub(super) fn passed_by(
+        &self,
+        over: &BTreeSet<u32>,
+        solids: &BTreeSet<u32>,
+    ) -> impl Iterator<Item = u32> {
+        let listed = self.listed.intersection(over).copied();
+        listed.filter(|one| !solids.contains(one) && !self.uses.contains(one))
+    }
+
     /// Where the statements OCCT `read`, in the file's order, aren't these: one that it passed
     /// by, ran into another, or made of what isn't one. Whatever in the file led it to, the two
     /// counts of uses would be of two files.
@@ -409,10 +445,17 @@ pub(super) fn stated(file: &[u8]) -> Stated<'_> {
         if one.writes(&SOLIDS) || (is_a_shell && listed.contains(&one.number)) {
             all.owed.insert(one.number);
         }
-        all.triangulated += u32::from(one.writes(&TRIANGLES));
+        if one.writes(&TRIANGLES) {
+            all.triangulated += 1;
+        } else {
+            let to = one.refers_to.iter().chain(&one.lists);
+            all.references.extend(to.map(|&to| (to, one.number)));
+        }
     });
+    all.references.sort_unstable();
     all.uses.extend(maps.difference(&gone_by));
     all.owed.extend(defined.difference(&shapes));
+    all.listed = listed;
     all
 }
 
@@ -1040,6 +1083,61 @@ mod tests {
             let file = format!("#1={open};#2=SHAPE_REPRESENTATION('',(#1),#9);");
             assert_eq!(owed(&file), [0; 0], "{open}");
         }
+    }
+
+    #[test]
+    fn what_refers_to_a_solid_however_far_is_found_and_each_gone_through_once() {
+        let over = |file: &str, solids: &[u32]| -> Vec<u32> {
+            let solids = solids.iter().copied().collect();
+            stated(file.as_bytes()).over(&solids).into_iter().collect()
+        };
+        let two = "#1=S();#2=S();#3=X(#1);#4=X(#2,#1);#5=X(#6);#6=X();";
+        for (file, solids, all) in [
+            // By itself, in a list, in a value, and among several kinds; and what refers to those.
+            (
+                "#1=S();#2=X(#1);#3=X((#9,#1));#4=X('',Y((#1)));#5=(A()B(#1));#6=X(#3);#7=X(#8);",
+                &[1][..],
+                &[2, 3, 4, 5, 6][..],
+            ),
+            // In no order of their numbers, and round to where it began.
+            ("#9=X(#3);#3=X(#9,#5);#5=S(#9);", &[5], &[3, 5, 9]),
+            (two, &[1, 2], &[3, 4]),
+            (two, &[2], &[4]),
+            (two, &[], &[]),
+            (two, &[7], &[]),
+            // Not past triangles, which are counted, and may name the solid they're of.
+            (
+                "#1=S();#2=TESSELLATED_SOLID('',(#9),#1);#3=X((#2));#4=X(#1);",
+                &[1],
+                &[4],
+            ),
+        ] {
+            assert_eq!(over(file, solids), all, "{file}, {solids:?}");
+        }
+        // As deep as a file may have it.
+        let deep = 200_000;
+        let mut file = "#1=S();".to_owned();
+        for n in 2..=deep {
+            file.push_str(&format!("#{n}=X(#{});", n - 1));
+        }
+        assert_eq!(over(&file, &[1]), (2..=deep).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn what_a_shape_lists_that_refers_to_a_solid_is_passed_by_unless_its_a_solid_or_a_use() {
+        // The solid 1, in the shape 2; and in the shape 3, an item that maps that, a frame, a
+        // style of the solid, and one of the frame. A drawing's own style is none of a shape's.
+        let file = "#1=MANIFOLD_SOLID_BREP('',#90);#2=SHAPE_REPRESENTATION('',(#8,#1),#91);\
+                    #3=SHAPE_REPRESENTATION('',(#4,#8,#6,#7),#91);#4=MAPPED_ITEM('',#5,#8);\
+                    #5=REPRESENTATION_MAP(#8,#2);#6=STYLED_ITEM('',(#92),#1);\
+                    #7=STYLED_ITEM('',(#92),#8);#8=AXIS2_PLACEMENT_3D('',#93,$,$);\
+                    #9=DRAUGHTING_MODEL('',(#10),#91);#10=STYLED_ITEM('',(#92),#1);";
+        let stated = stated(file.as_bytes());
+        let solids = BTreeSet::from([1]);
+        let over = stated.over(&solids);
+        assert_eq!(over, BTreeSet::from([2, 3, 4, 5, 6, 9, 10]));
+        let passed_by: Vec<u32> = stated.passed_by(&over, &solids).collect();
+        assert_eq!(passed_by, [6]);
     }
 
     #[test]

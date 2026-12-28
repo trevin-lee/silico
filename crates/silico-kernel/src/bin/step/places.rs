@@ -53,6 +53,9 @@ pub(super) struct Facts {
     pub(super) frames: BTreeMap<u32, Vec<StepFrame>>,
     /// The uses of a shape that none of the assembly's links gives, and what became of each.
     pub(super) uses: Vec<StepUse>,
+    /// Of what those are of or between, that which refers to a solid, however far
+    /// ([`super::uses::Stated::over`]).
+    pub(super) over: BTreeSet<u32>,
 }
 
 impl Facts {
@@ -329,22 +332,23 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
         uses.say(link.used, Fate::Bare);
         uses.say(link.by, Fate::Bare);
     }
-    say_the_rest(&facts.uses, assembly, &mut uses);
+    say_the_rest(facts, assembly, &mut uses);
     Ok(Stands { places: all, uses })
 }
 
-/// What became of each of `rest`, the uses that no link gives, added to `uses`, what the links
-/// say. One whose item says nothing is left with no account.
-fn say_the_rest(rest: &[StepUse], assembly: &Assembly, uses: &mut Uses) {
-    for one in rest {
+/// What became of each of the uses that no link gives, added to `uses`, what the links say. One
+/// whose item says nothing is left with no account.
+fn say_the_rest(facts: &Facts, assembly: &Assembly, uses: &mut Uses) {
+    for one in &facts.uses {
         let ends = [one.first, one.second];
-        let over = ends.into_iter().any(|end| assembly.is_over_a_solid(end));
+        let over = ends.iter().any(|&end| assembly.is_over_a_solid(end));
+        // No link goes into what isn't a shape.
+        let refers = ends.iter().any(|end| facts.over.contains(end));
         let fate = match one.fate {
             StepFate::Shown => Some(Fate::Shown),
             StepFate::Left => Some(Fate::Left),
-            StepFate::Bare => Some(Fate::Bare),
             StepFate::Tied if over => Some(Fate::Placed),
-            StepFate::Passed if over || ends.contains(&0) => Some(Fate::Left),
+            StepFate::Passed if over || refers || ends.contains(&0) => Some(Fate::Left),
             StepFate::Tied | StepFate::Passed => Some(Fate::Bare),
             StepFate::By => uses.of(one.first),
             _ => None,
@@ -755,6 +759,7 @@ mod tests {
                 placements,
                 frames: self.frames.clone(),
                 uses: self.uses.clone(),
+                over: BTreeSet::from([78]),
             };
             stands(&assembly, &facts)
         }
@@ -880,18 +885,21 @@ mod tests {
     fn what_became_of_a_use_no_link_gives_is_by_the_solids_at_either_end() {
         use StepFate as As;
         // The part 2 and the shape 13 each have a solid; the shape 11 and 77 have none, and 0
-        // isn't there. 60 is placed, and 61 has no account.
+        // isn't there; and 78, which is no shape, refers to one. 60 is placed, and 61 has no
+        // account.
         for (fate, ends, became) in [
             (As::Shown, [2, 13], Some(Fate::Shown)),
             (As::Left, [77, 77], Some(Fate::Left)),
-            (As::Bare, [2, 13], Some(Fate::Bare)),
             (As::Tied, [2, 77], Some(Fate::Placed)),
             (As::Tied, [77, 13], Some(Fate::Placed)),
             (As::Tied, [11, 77], Some(Fate::Bare)),
+            (As::Tied, [11, 78], Some(Fate::Bare)),
             (As::Passed, [2, 77], Some(Fate::Left)),
             (As::Passed, [77, 13], Some(Fate::Left)),
             (As::Passed, [77, 0], Some(Fate::Left)),
             (As::Passed, [11, 77], Some(Fate::Bare)),
+            (As::Passed, [11, 78], Some(Fate::Left)),
+            (As::Passed, [78, 78], Some(Fate::Left)),
             (As::By, [USE, 0], Some(Fate::Placed)),
             (As::By, [61, 0], None),
         ] {

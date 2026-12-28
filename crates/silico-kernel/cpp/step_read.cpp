@@ -80,8 +80,6 @@ StepFate fate_of(silico_step::Fate fate) {
     return StepFate::Shown;
   case silico_step::Fate::Left:
     return StepFate::Left;
-  case silico_step::Fate::Bare:
-    return StepFate::Bare;
   case silico_step::Fate::Tied:
     return StepFate::Tied;
   case silico_step::Fate::Passed:

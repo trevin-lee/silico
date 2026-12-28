@@ -55,11 +55,20 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     if !reading.parsed() {
         return Err(not_read(StepFault::NotStep));
     }
-    let stands = match before(&stated, reading.as_mut())? {
+    let solids = reading.stated().map_err(thrown)?.into_iter();
+    let solids = solids
+        .map(|entity| reading.number(entity).map_err(thrown))
+        .collect::<Result<BTreeSet<u32>, Failure>>()?;
+    let over = stated.over(&solids);
+    let stands = match before(&stated, &over, reading.as_mut())? {
         Ok(stands) => stands,
         Err(fault) => return Err(refused(&reading, fault)),
     };
     let (uses, mut left_out) = account(&stated, reading.as_mut(), &stands)?;
+    // And each solid it states that OCCT doesn't know, and what refers to one it does and is gone
+    // by.
+    left_out.extend(stated.owed.difference(&solids));
+    left_out.extend(stated.passed_by(&over, &solids));
     let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
     let left = match after(&reading, numbered, &stands)? {
         Ok(left) => left,
@@ -90,6 +99,7 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
 /// transferred at all.
 fn before(
     stated: &Stated,
+    over: &BTreeSet<u32>,
     mut reading: Pin<&mut ffi::StepReading>,
 ) -> Result<Result<Stands, StepFault>, Failure> {
     for &kind in stated.kinds.keys() {
@@ -129,7 +139,7 @@ fn before(
     if let Some(fault) = fault {
         return Ok(Err(fault));
     }
-    let facts = facts(reading, &assembly, reached, &units)?;
+    let facts = facts(over, reading, &assembly, reached, &units)?;
     Ok(places::stands(&assembly, &facts).and_then(|stands| {
         let solids = stands.solids();
         if solids > u64::from(MAX_STEP_SOLIDS) {
@@ -150,8 +160,10 @@ fn unknown(stated: &Stated) -> Result<StepUnknown, Failure> {
     Ok(StepUnknown::of(&all))
 }
 
-/// What the file says of where `assembly`'s solids stand.
+/// What the file, of whose statements those `over` a solid refer to one, says of where
+/// `assembly`'s solids stand.
 fn facts(
+    over: &BTreeSet<u32>,
     mut reading: Pin<&mut ffi::StepReading>,
     assembly: &Assembly,
     reached: Reached,
@@ -170,6 +182,13 @@ fn facts(
         let of_it = reading.as_mut().frames_in(shape).map_err(thrown)?;
         frames.insert(shape, of_it);
     }
+    let uses = reading.uses().map_err(thrown)?;
+    let mut refer = BTreeSet::new();
+    for end in uses.iter().flat_map(|one| [one.first, one.second]) {
+        if end != 0 && over.contains(&reading.number(end).map_err(thrown)?) {
+            refer.insert(end);
+        }
+    }
     Ok(Facts {
         reached,
         units: units
@@ -178,14 +197,14 @@ fn facts(
             .collect(),
         placements,
         frames,
-        uses: reading.uses().map_err(thrown)?,
+        uses,
+        over: refer,
     })
 }
 
 /// What became of the uses of a shape that are `stated`, counted, and the numbers of those left
-/// out, one that isn't written as its kind is among them, and of what's owed ([`Stated::owed`])
-/// and isn't a solid OCCT knows; refused if the text states a use that `stands` has no account
-/// of, or it goes by one that the text doesn't state ([`uses`], the rule).
+/// out, one that isn't written as its kind is among them; refused if the text states a use that
+/// `stands` has no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
 fn account(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
@@ -206,17 +225,11 @@ fn account(
             Ok((number, if is_lost { Fate::Left } else { fate }))
         })
         .collect::<Result<BTreeMap<u32, Fate>, Failure>>()?;
-    let (uses, mut left) = uses::account(&stated.uses, &accounted).map_err(|entity| {
+    uses::account(&stated.uses, &accounted).map_err(|entity| {
         Failure::new(Refusal::StepNotRead {
             fault: StepFault::Unaccounted { entity },
         })
-    })?;
-    let solids = reading.stated().map_err(thrown)?.into_iter();
-    let solids = solids
-        .map(|entity| reading.number(entity).map_err(thrown))
-        .collect::<Result<BTreeSet<u32>, Failure>>()?;
-    left.extend(stated.owed.difference(&solids));
-    Ok((uses, left))
+    })
 }
 
 /// The solids that came to not every place the file gives them; or what keeps those transferred

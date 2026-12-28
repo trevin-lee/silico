@@ -2040,6 +2040,95 @@ fn a_solid_in_what_isnt_a_shape_is_named_where_an_item_maps_that() {
     }
 }
 
+/// The ways an item [`refers`] to another that OCCT doesn't go through.
+const REFERS: [&str; 3] = ["a style", "an item made of it", "several deep"];
+
+/// An item that refers to `one` in the way `how`, one of [`REFERS`].
+fn refers(file: &mut StepText, how: &str, one: Id) -> Id {
+    let style = |file: &mut StepText| {
+        let looks = file.add("PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)))");
+        file.add(format!("STYLED_ITEM('',(#{looks}),#{one})"))
+    };
+    let made_of = |file: &mut StepText, one: Id| {
+        file.add(format!(
+            "COMPOUND_REPRESENTATION_ITEM('',SET_REPRESENTATION_ITEM((#{one})))"
+        ))
+    };
+    match how {
+        "a style" => style(file),
+        "an item made of it" => made_of(file, one),
+        _ => {
+            let styled = style(file);
+            (0..5).fold(styled, |one, _| made_of(file, one))
+        }
+    }
+}
+
+#[test]
+fn a_cube_in_a_drawing_that_an_assemblys_item_maps_is_never_lost_in_silence() {
+    // A cube in its own part, and an assembly's item that maps what isn't a shape 100 along x,
+    // where an item refers to the cube, or to a frame, which loses nothing.
+    for holder in [
+        "DRAUGHTING_MODEL",
+        "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+        "REPRESENTATION",
+    ] {
+        for how in REFERS {
+            for is_the_cube in [true, false] {
+                let what = format!("{holder}, {how}, {is_the_cube}");
+                let (mut file, cube) = cube();
+                let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+                let one = refers(&mut file, how, if is_the_cube { cube } else { to });
+                let held = file.representation(holder, &[one]);
+                let item = file.mapped(held, to);
+                file.part("Root", &[item]);
+                let read = try_read(&file.bytes());
+                let read = read.unwrap_or_else(|error| panic!("{what}: {error}"));
+                let left = if is_the_cube { &[item][..] } else { &[] };
+                stand_at(&read, &[[5.0; 3]], left);
+                let uses = StepUses {
+                    left: u32::from(is_the_cube),
+                    bare: u32::from(!is_the_cube),
+                    ..StepUses::default()
+                };
+                assert_eq!(read.uses, uses, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cube_that_a_shape_holds_by_another_item_is_never_lost_in_silence() {
+    // A cube in its own part, and another part used 100 along x, whose shape lists an item that
+    // refers to the cube, or to a frame, which loses nothing; with a cube of its own, or none.
+    for how in REFERS {
+        for (is_the_cube, has_its_own) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let what = format!("{how}, {is_the_cube}, {has_its_own}");
+            let (mut file, cube) = cube();
+            let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+            let one = refers(&mut file, how, if is_the_cube { cube } else { to });
+            let own = has_its_own.then(|| file.block([0.0; 3], [10.0; 3]));
+            let other = file.part("Other", &[&[one][..], own.as_slice()].concat());
+            let root = file.part("Root", &[]);
+            file.place(root, other, to);
+            let read = try_read(&file.bytes());
+            let read = read.unwrap_or_else(|error| panic!("{what}: {error}"));
+            let there = [[5.0; 3], [105.0, 5.0, 5.0]];
+            let there = if has_its_own { &there[..] } else { &there[..1] };
+            stand_at(&read, there, if is_the_cube { &[one] } else { &[] });
+            // The use, the relationship that places it, and its transformation.
+            let uses = StepUses {
+                placed: if has_its_own { 3 } else { 0 },
+                bare: if has_its_own { 0 } else { 3 },
+                ..StepUses::default()
+            };
+            assert_eq!(read.uses, uses, "{what}");
+        }
+    }
+}
+
 #[test]
 fn a_solid_whose_statement_is_a_mapped_item_too_is_named() {
     // Beside a cube: a block that's an item too, one that maps a shape with nothing in it, held by
@@ -3524,6 +3613,12 @@ fn a_placement_no_use_goes_by_is_named() {
             ["SHAPE_REPRESENTATION", kind].map(|kind| file.representation(kind, &[]));
         unstated(&mut file, held, bare, false);
     }
+    // But a drawing that shows the cube has one.
+    let (mut file, block) = cube();
+    let styled = refers(&mut file, "a style", block);
+    let drawing = file.representation("DRAUGHTING_MODEL", &[styled]);
+    let bare = file.representation("SHAPE_REPRESENTATION", &[]);
+    unstated(&mut file, drawing, bare, true);
 
     // The second of two uses placed by the first's, so that both are where the first is, and
     // nothing goes by its own.

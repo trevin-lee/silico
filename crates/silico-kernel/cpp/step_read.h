@@ -292,12 +292,10 @@ enum class Fate {
   Shown,
   // OCCT makes nothing of it, and it may be of a solid.
   Left,
-  // There's no solid that OCCT knows in what it's of.
-  Bare,
   // OCCT goes by it, wherever it comes to either of what it's between.
   Tied,
   // OCCT goes by nothing it says, so it's left out where either of what it's between is over a
-  // solid, or isn't there.
+  // solid, or refers to one, or isn't there.
   Passed,
   // What became of `first` became of it: the item that puts what it's of where it goes, or what
   // goes by it, a transformation.
@@ -1356,9 +1354,8 @@ private:
       link({at(one), at(shape), Way::Nowhere, 0, 0, 0, false, {}, at(one)});
     } else {
       // What isn't a shape, or isn't there.
-      const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
-                        !holds_solids(map->MappedRepresentation());
-      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
+      const int of = map.IsNull() ? 0 : at(map->MappedRepresentation());
+      uses_.push_back({at(one), Fate::Passed, of, of});
     }
   }
 
@@ -1432,9 +1429,8 @@ private:
 
   // A relationship of two representations, once what OCCT goes by is known: one with a
   // transformation, or a plain one of two shapes, is a use of the one in the other. One of
-  // another kind is a drawing's, or ties to a shape what isn't one, and whose solids, if it has any,
-  // are named themselves. (One that names no two representations was noted, and is left out for
-  // that: `noted_uses`.)
+  // another kind is a drawing's, or ties to a shape what isn't one, and puts nothing anywhere.
+  // (One that names no two representations was noted, and is left out for that: `noted_uses`.)
   void say_of(const Handle(StepRepr_RepresentationRelationship) & tie) {
     const int i = at(tie);
     if (gone_by_.count(i) != 0) {
