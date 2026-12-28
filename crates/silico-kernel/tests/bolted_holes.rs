@@ -1499,8 +1499,8 @@ fn a_ledge_or_a_rib_partway_down_a_hole_closes_it() {
 fn a_ledge_with_rounded_roots_closes_a_hole_as_a_plain_one_does() {
     // The half-moons of the test above, in a hole 11 across through 40 and in one tapped 6.8
     // across and 30 deep: each 19 to 21 down with its straight side 2 off the axis, so it
-    // reaches 3.5 and 1.4 from the wall. Its roots are rounded by less than that, and by more,
-    // which leaves its flat faces nowhere near the wall.
+    // reaches 3.5 and 1.4 from the wall. Its roots are rounded by 0.5, which OCCT makes rings;
+    // one of half the hole's radius or more it makes another kind of face, which isn't seen.
     let rounded_under = |part: &Part, level: f64| {
         part.face(|face| matches!(face.surface, Surface::Torus { .. }) && face.centroid[2] < level)
     };
@@ -1510,26 +1510,22 @@ fn a_ledge_with_rounded_roots_closes_a_hole_as_a_plain_one_does() {
         face,
     };
     let base = bar(-12.0, 0.0, 5.5);
-    let half_moon = |low: f64, radius: f64, by: f64| {
-        ledge([10.0, 10.0, low], [8.0, 20.0, 2.0], radius, by).unwrap()
+    let half_moon = |low: f64, radius: f64| {
+        ledge([10.0, 10.0, low], [8.0, 20.0, 2.0], radius, 0.5).unwrap()
     };
-    for by in [0.5, 4.0] {
-        let ledged = bar(0.0, 40.0, 5.5).and(&half_moon(19.0, 5.5, by));
-        let its = wall(0, ledged.rounds(AT, 5.5)[0]);
-        let walls = [vec![its], vec![wall(1, base.round(AT, 5.5))]];
-        let found = read(&[&ledged, &base], &walls, 10.0, false).unwrap_err();
-        let under = rounded_under(&ledged, 20.0);
-        assert_eq!(found.faults, [closed(its, under)], "{by}");
-    }
+    let ledged = bar(0.0, 40.0, 5.5).and(&half_moon(19.0, 5.5));
+    let its = wall(0, ledged.rounds(AT, 5.5)[0]);
+    let walls = [vec![its], vec![wall(1, base.round(AT, 5.5))]];
+    let found = read(&[&ledged, &base], &walls, 10.0, false).unwrap_err();
+    let under = rounded_under(&ledged, 20.0);
+    assert_eq!(found.faults, [closed(its, under)]);
     let lid = lid();
-    for by in [0.5, 2.5] {
-        let ledged = blind(40.0, 30.0).and(&half_moon(-31.0, 3.4, by));
-        let its = lengths(&ledged)[0];
-        let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![its]];
-        let found = read(&[&lid, &ledged], &walls, 8.0, true).unwrap_err();
-        let under = rounded_under(&ledged, -30.0);
-        assert_eq!(found.faults, [closed(its, under)], "{by}");
-    }
+    let ledged = blind(40.0, 30.0).and(&half_moon(-31.0, 3.4));
+    let its = lengths(&ledged)[0];
+    let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![its]];
+    let found = read(&[&lid, &ledged], &walls, 8.0, true).unwrap_err();
+    let under = rounded_under(&ledged, -30.0);
+    assert_eq!(found.faults, [closed(its, under)]);
     // One 2 high over half of a flat bottom 16 down closes it where its root starts.
     let over = ledge([10.0, 10.0, -26.0], [10.0, 20.0, 2.0], 3.4, 0.5).unwrap();
     let (to, end) = ends(&blind(30.0, 16.0).and(&over));
@@ -1606,6 +1602,14 @@ fn a_bottom_that_rises_into_its_hole_refuses_it_and_no_other_does() {
         }
     }
 
+    // One that rises by a hundredth, all round, to a flat 6 across is none: it's still what the
+    // hole ends at, 16 down. By 0.0102 it refuses the hole.
+    let risen = |by: f64| flat().and(&cone(AT, (-26.0, 3.4), (-26.0 + by, 3.0)));
+    assert_eq!(ends(&risen(0.01)).0, mm(16.0));
+    let found = screw(&risen(0.0102), true).unwrap_err().faults;
+    let is_it = matches!(found[..], [Fault::Closed { side, .. }] if side == Side::Head);
+    assert!(is_it, "{found:?}");
+
     // What bottoms are drilled and turned with: flat, a drill's point, a corner rounded by 1, a
     // ball's end, and a pilot 5 across that goes on by a chamfer. Each closes it 16 down, with
     // the mouth chamfered to 8.2 across or not.
@@ -1677,6 +1681,41 @@ fn what_stands_in_a_counterbore_keeps_a_nut_off_its_floor() {
             assert!((low + 1.999..low + 2.001 + by).contains(&up), "{up}");
         }
     }
+    // Level with the mouth and a hundredth thick, they're the end of the counterbore, 10 across:
+    // that lets the narrower nut in to the floor, and not the wider. At 0.0102 they stand in it.
+    let tabbed = |thick: f64| {
+        let tab = |x: f64| Part::block([x, 16.0, -40.0], [7.0, 8.0, thick]).shape;
+        plain.and(&tab(25.0)).and(&tab(8.0))
+    };
+    let thin = tabbed(0.01);
+    let stacks = screw(&thin, 9.5).unwrap();
+    let Foot::Nut(nut) = &stacks[0].foot else {
+        panic!("{:?}", stacks[0].foot)
+    };
+    assert_eq!((nut.face, nut.inner), (thin.flat(2, -25.0), mm(9.0)));
+    let found = screw(&thin, 14.4).unwrap_err().faults;
+    let is_it = matches!(found[..], [Fault::TooWide { side, floor, .. }]
+        if (side, floor) == (Side::Nut, mm(10.0)));
+    assert!(is_it, "{found:?}");
+    let found = screw(&tabbed(0.0102), 9.5).unwrap_err().faults;
+    let is_it = matches!(found[..], [Fault::Closed { side, .. }] if side == Side::Nut);
+    assert!(is_it, "{found:?}");
+}
+
+#[test]
+fn a_ball_a_hole_is_drilled_into_isnt_in_its_way() {
+    // A ball 20 across, drilled 6.8 across from its top to its middle and 4 across from there
+    // on: its one face goes on down past the wall, outside the hole, and comes as near the axis
+    // as the narrower hole's mouth. What ends the wall is the step between them.
+    let body = make(&Primitive::Sphere { radius: 10.0 }).unwrap();
+    let body = Part::of(translate(&body, [20.0, 20.0, -30.0]).unwrap());
+    let part = body
+        .bored(AT, 3.4, -30.0, -10.0)
+        .bored(AT, 2.0, -50.0, -30.0);
+    let (its, step) = (part.round(AT, 3.4), part.flat(2, -30.0));
+    let mut own = vec![its, step];
+    own.sort_unstable();
+    assert_eq!(hole(&[&part], 0, its).own, own);
 }
 
 #[test]
@@ -2243,21 +2282,24 @@ fn a_length_a_port_leaves_beside_another_is_the_same_hole() {
 }
 
 #[test]
-fn a_cone_that_narrows_closes_a_clamped_hole_however_it_ends() {
-    // 6.8 across to 10 down, then relieved 14 across to 16, where it narrows by 45°: what's cut
-    // through that takes all of its circle 6.8 across, 19.6 down, or it doesn't. A port level
-    // with 23.6 takes it from √(3.4² + 4²) = 5.2498; the slope the plate ends in, falling 1 in
-    // 5, from 0.68 over it. How narrow a cone is where nothing round is left of its end isn't
-    // worked out, so it's in the way each time; and nothing goes on out by either end.
+fn a_face_closes_a_clamped_hole_where_it_comes_nearer_than_the_wall_and_nowhere_else() {
+    // 6.8 across to 10 down, then relieved 14 across to 16, where it narrows by 45° to 2 across.
+    // A port from the axis out leaves half of that. The slope a plate ends in, falling 1 in 5,
+    // cuts all round it: through 18.94 down on the axis, it leaves the cone (33 − 28.94) / 1.2 =
+    // 3.383 off at its nearest, and through 18.9, 3.417. A port 10.52 across right through takes
+    // all that's nearer than 3.407. Past those the hole opens in the slope, or the port.
     let lid = lid();
+    let over = wall(0, lid.round(AT, 4.5));
+    let bored = |base: &Part| base.bored(AT, 3.4, -21.0, -9.0);
     let relieve = |base: &Part| {
-        base.bored(AT, 3.4, -21.0, -9.0)
-            .bored(AT, 7.0, -26.0, -20.0)
-            .less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)))
+        let relieved = bored(base).bored(AT, 7.0, -26.0, -20.0);
+        relieved.less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)))
     };
-    let block = relieve(&Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0]));
-    let port = |radius: f64| block.less(&rod([-1.0, 20.0, -33.6], [61.0, 20.0, -33.6], radius));
-    let slope = |level: f64| {
+    let whole = || Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0]);
+    let port = |from: f64, level: f64, radius: f64| {
+        rod([from, 20.0, level], [61.0, 20.0, level], radius)
+    };
+    let leaning = |level: f64| {
         relieve(&across(&[
             [0.0, level - 4.0],
             [60.0, level + 8.0],
@@ -2265,22 +2307,61 @@ fn a_cone_that_narrows_closes_a_clamped_hole_however_it_ends() {
             [0.0, -10.0],
         ]))
     };
-    for (what, base) in [
-        ("left by a port", port(5.24)),
-        ("taken by a port", port(5.26)),
-        ("left by a slope", slope(-28.94)),
-        ("taken by a slope", slope(-28.9)),
+    // Relieved to 20 down, with half a ball 14 across under that. A port 12 across, 24 down,
+    // leaves of the ball what's 5.988 off and farther: 3.625 under its middle, √(7² − 3.625²).
+    let ended = bored(&whole())
+        .bored(AT, 7.0, -30.0, -20.0)
+        .less(&ball([20.0, 20.0, -30.0], 7.0));
+    // Straight, with a groove round it 1.5 deep, which only widens it. A port 4 across from the
+    // axis out takes the seam of the groove's face, so nothing says which side of its ring that is.
+    let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+    let half_round = Curve::Arc {
+        center: [3.4, -35.0],
+        start: [3.4, -36.5],
+        end: [3.4, -33.5],
+        radius: 1.5,
+        start_angle: -0.5 * PI,
+        end_angle: 0.5 * PI,
+    };
+    let groove = turned(vec![
+        line([0.0, -36.5], [3.4, -36.5]),
+        half_round,
+        line([3.4, -33.5], [0.0, -33.5]),
+        line([0.0, -33.5], [0.0, -36.5]),
+    ]);
+    let grooved = whole().bored(AT, 3.4, -61.0, -9.0).less(&groove);
+    let drilled = relieve(&whole());
+    let half = drilled.less(&port(20.0, -33.6, 5.26));
+    let ported = drilled.less(&port(-1.0, -33.6, 5.26));
+    let ended = ended.less(&port(-1.0, -34.0, 6.0));
+    let grooved = grooved.less(&port(20.0, -35.0, 2.0));
+    let (left, taken) = (leaning(-28.94), leaning(-28.9));
+    let is_cone = |face: &FaceDescription| matches!(face.surface, Surface::Cone { .. });
+    let port_of = |part: &Part, its: f64| {
+        part.face(|face| {
+            matches!(&face.surface, Surface::Cylinder { radius, .. }
+                if (radius - its).abs() < 1e-9)
+        })
+    };
+    for (what, base, is_closed, face) in [
+        ("half a cone", &half, true, half.face(is_cone)),
+        ("a slope leaves", &left, true, left.face(is_cone)),
+        ("a slope takes", &taken, false, slope(&taken)),
+        ("a port takes", &ported, false, port_of(&ported, 5.26)),
+        ("a ball's end", &ended, false, port_of(&ended, 6.0)),
+        ("a groove", &grooved, false, port_of(&grooved, 2.0)),
     ] {
-        let its = wall(1, base.round(AT, 3.4));
-        let closed = Fault::Closed {
-            wall: its,
-            side: Side::Nut,
-            face: base.face(|face| matches!(face.surface, Surface::Cone { .. })),
+        // The nearest the lid, of the two the groove leaves.
+        let (wall, side) = (lengths(base)[0], Side::Nut);
+        let fault = if is_closed {
+            Fault::Closed { wall, side, face }
+        } else {
+            Fault::NotFlat { wall, side, face }
         };
-        let listed = [wall(0, lid.round(AT, 4.5)), its].map(|wall| Entry::Walls(vec![wall]));
+        let listed = [over, wall].map(|wall| Entry::Walls(vec![wall]));
         // The nut would sit in the relief, if it went in.
-        let found = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(13.0));
-        assert_eq!(found.unwrap_err().faults, [closed], "{what}");
+        let found = read_across(&[&lid, base], &listed, 6.0, 12.0, Some(13.0));
+        assert_eq!(found.unwrap_err().faults, [fault], "{what}");
     }
 }
 
