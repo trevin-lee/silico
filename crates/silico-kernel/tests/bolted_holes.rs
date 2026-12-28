@@ -1510,9 +1510,8 @@ fn a_ledge_with_rounded_roots_closes_a_hole_as_a_plain_one_does() {
         face,
     };
     let base = bar(-12.0, 0.0, 5.5);
-    let half_moon = |low: f64, radius: f64| {
-        ledge([10.0, 10.0, low], [8.0, 20.0, 2.0], radius, 0.5).unwrap()
-    };
+    let half_moon =
+        |low: f64, radius: f64| ledge([10.0, 10.0, low], [8.0, 20.0, 2.0], radius, 0.5).unwrap();
     let ledged = bar(0.0, 40.0, 5.5).and(&half_moon(19.0, 5.5));
     let its = wall(0, ledged.rounds(AT, 5.5)[0]);
     let walls = [vec![its], vec![wall(1, base.round(AT, 5.5))]];
@@ -2296,9 +2295,8 @@ fn a_face_closes_a_clamped_hole_where_it_comes_nearer_than_the_wall_and_nowhere_
         relieved.less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)))
     };
     let whole = || Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0]);
-    let port = |from: f64, level: f64, radius: f64| {
-        rod([from, 20.0, level], [61.0, 20.0, level], radius)
-    };
+    let port =
+        |from: f64, level: f64, radius: f64| rod([from, 20.0, level], [61.0, 20.0, level], radius);
     let leaning = |level: f64| {
         relieve(&across(&[
             [0.0, level - 4.0],

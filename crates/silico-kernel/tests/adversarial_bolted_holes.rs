@@ -401,7 +401,12 @@ impl Made {
         let is_at = |off: f64, level: f64| {
             let wide = self.ledge.map_or(R, |ledge| {
                 let past = (level - ledge.top).max(ledge.top - LEDGE - level);
-                if past <= ledge.root { ledge.wide } else { R }
+                // A face's level is right to a rounding, which is past a plain ledge's own.
+                if past <= ledge.root + 1e-6 {
+                    ledge.wide
+                } else {
+                    R
+                }
             });
             let (is_out, by) = match side {
                 Side::Nut => (level < levels[first], -1e-5),
@@ -414,8 +419,9 @@ impl Made {
             off < wide && is_out && (0..720).any(is_met)
         };
         let widest = self.ledge.map_or(R, |ledge| ledge.wide.max(R));
-        let spaced = (1..=100).map(|part| widest * f64::from(part) / 100.0);
-        let mut offs = spaced.chain([R, widest]).map(|off| off - 1e-6);
+        // From the outside in: what stands in a hole goes out to its side, all but always.
+        let spaced = (1..=100).rev().map(|part| widest * f64::from(part) / 100.0);
+        let mut offs = [widest, R].into_iter().chain(spaced).map(|off| off - 1e-6);
         offs.any(|off| {
             let mut met = levels_on(surface, off).into_iter();
             met.any(|level| is_at(off, level))
@@ -1289,7 +1295,8 @@ fn a_reading_that_no_hole_has_is_caught() {
         ..made.clone()
     };
     assert!(!stands(&relieved, -20.5, Side::Nut));
-    assert!(stands(&relieved, -12.0, Side::Nut));
+    // Its level as a face has it, too, a rounding over.
+    assert!(stands(&relieved, -12.0, Side::Nut) && stands(&relieved, -12.0 + 1e-12, Side::Nut));
     let ledged = Made {
         ledge: ledge(1.0, R),
         ..made
