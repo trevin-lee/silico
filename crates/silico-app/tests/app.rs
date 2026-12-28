@@ -24687,13 +24687,9 @@ fn property_button<'a>(h: &'a AppHarness, label: &'a str) -> Option<egui_kittest
 
 /// The property panel's node of `role` labelled `label` scrolled into view, as a person
 /// scrolls the panel to it (the feature's cards can push it below the panel's foot), then
-/// clicked.
+/// clicked. What's read meanwhile (its parameters, its card) can push it down again after a
+/// scroll: whenever it's still with its middle outside the panel, it's scrolled to again.
 fn click_in_properties(h: &mut AppHarness, role: Role, label: &str) {
-    let find = |h: &AppHarness| {
-        h.get_by_role_and_label(Role::Pane, "Properties")
-            .get_by_role_and_label(role, label)
-            .rect()
-    };
     h.get_by_role_and_label(Role::Pane, "Properties")
         .get_by_role_and_label(role, label)
         .scroll_to_me();
@@ -24702,10 +24698,15 @@ fn click_in_properties(h: &mut AppHarness, role: Role, label: &str) {
     let last = std::cell::Cell::new(None);
     let what = format!("{label} scrolled into the panel, and stopped");
     step_until(h, &what, |h| {
-        let pane = h.get_by_role_and_label(Role::Pane, "Properties").rect();
-        let now = find(h);
+        let pane = h.get_by_role_and_label(Role::Pane, "Properties");
+        let target = pane.get_by_role_and_label(role, label);
+        let now = target.rect();
         let still = last.replace(Some(now)) == Some(now);
-        still && pane.contains(now.center())
+        let within = pane.rect().contains(now.center());
+        if still && !within {
+            target.scroll_to_me();
+        }
+        still && within
     });
     h.get_by_role_and_label(Role::Pane, "Properties")
         .get_by_role_and_label(role, label)
