@@ -656,7 +656,7 @@ fn is_clear(made: &Made) -> bool {
             }) && made.spare(port, n).abs() > 0.05
         });
         // Nor a sliver of a wall, a hundredth high, between it and an edge: OCCT has made a body
-        // of one with the wall still standing in the port, its edges between three faces.
+        // of one with the wall still standing in the port, its edges between three faces or four.
         let slivers = made.lengths.iter().enumerate().any(|(n, length)| {
             let ends = [(levels[n], length.from), (levels[n + 1], length.to)];
             ends.into_iter().any(|(level, radius)| {
@@ -690,6 +690,41 @@ fn is_clear(made: &Made) -> bool {
         _ => true,
     };
     apart && made.ports.iter().all(is_clear)
+}
+
+#[test]
+fn a_blind_port_that_ends_at_a_drills_point_leaves_its_hole_as_deep_as_it_was() {
+    // Found at random. 10.5 down an edge of the hole is broken, so what's past there is found by
+    // where it is. The second port starts at the hole's axis, by a flat face, which cuts the
+    // drill's point in two straight edges from its very tip. Its foot is 12.4 down, all round.
+    let turned = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    let made = Made {
+        lengths: vec![
+            turned(7.4, 3.4, 3.4),
+            turned(3.1, 4.5, 3.4),
+            turned(1.9, 6.0, 3.4),
+        ],
+        bottom: Bottom::Point,
+        ports: vec![
+            Port {
+                level: -10.794_775_411_156_875,
+                radius: 0.568_711_643_890_952_9,
+                aside: 0.959_549_428_147_062_5,
+                way: std::f64::consts::PI,
+                through: true,
+            },
+            Port {
+                level: -14.032_736_762_803_232,
+                radius: 1.475_190_342_518_781_3,
+                aside: -0.645_026_257_989_837,
+                way: 5.443_100_263_575_581,
+                through: false,
+            },
+        ],
+        ledge: None,
+    };
+    assert_eq!(made.closed(), Some(-12.4));
+    judge(&made, &made.build().unwrap(), 10.5).unwrap();
 }
 
 proptest! {

@@ -1191,11 +1191,11 @@ impl<'a> Read<'a> {
         let ruled = Ruled::of(self.surface(face)?, axis)?;
         let edges = self.edges(face).iter().copied();
         let loose = edges.filter(|&edge| self.circle(edge, axis).is_none());
-        let least = loose.map(|edge| {
+        let mut least = loose.map(|edge| {
             let by = self.surface(self.past(edge, face)?)?;
             self.least_on(edge, &ruled, by, axis, way)
         });
-        least.fold(Some(f64::INFINITY), |least, its| Some(least?.min(its?)))
+        least.try_fold(f64::INFINITY, |least, its| Some(least.min(its?)))
     }
 
     /// How near `face`, which is in the way of a hole of `radius` about `axis`, is along `out`:
@@ -1266,12 +1266,9 @@ impl<'a> Read<'a> {
         let near = near.fold(f64::INFINITY, f64::min);
         let short = |by: f64| (by + PI).rem_euclid(TAU) - PI;
         let is_whole = self.close(&[edge]);
-        if !is_whole
-            && places
-                .iter()
-                .all(|(turn, _)| short(turn - first).abs() < NONE)
-        {
-            // Straight up one of them.
+        let mut turns = places.iter().map(|(turn, _)| short(turn - first).abs());
+        // Straight up one of them, if it's to a cone's point, which is at no turn.
+        if about.curve.is_straight() || !is_whole && turns.all(|turn| turn < NONE) {
             return Some(near);
         }
         let is_far = |(turn, up): (f64, f64)| {
@@ -1586,7 +1583,11 @@ impl<'a> Read<'a> {
             let along = |at: &[f64; 3]| dot(sub(*at, axis.origin), out);
             let first = self.places(self.edges(face));
             let first = first.min_by(|a, b| along(a).total_cmp(&along(b)))?;
-            let begins = || self.begins(face, axis, radius, out).unwrap_or(from).max(from);
+            let begins = || {
+                self.begins(face, axis, radius, out)
+                    .unwrap_or(from)
+                    .max(from)
+            };
             self.blocks(face, axis, radius, out, first).then(begins)
         });
         starts.min_by(f64::total_cmp)
