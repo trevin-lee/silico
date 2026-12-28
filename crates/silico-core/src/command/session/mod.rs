@@ -241,6 +241,10 @@ struct Session<C: Kernel + 'static> {
     /// this crate's tests only.
     #[cfg(test)]
     watching: Gate,
+    /// Where a published read waits once it has read what the session holds, before it takes
+    /// its model, in this crate's tests only.
+    #[cfg(test)]
+    taking: Gate,
     /// Where `drag_begin` waits once its drag has begun and the begin has settled, before
     /// the session holds the drag, in this crate's tests only.
     #[cfg(test)]

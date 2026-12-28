@@ -688,21 +688,28 @@ impl<C: Kernel + 'static> Session<C> {
     /// are `check`'s); with none, the gate's (or the reader's) problems for a document it
     /// refused, starting nothing. With the model, the session as a check of it finds it
     /// ([`Checking`]): the session's revision, its document, and whether a transaction is
-    /// open, as the lock that gave `revision` held them, before the model was taken (never
-    /// newer).
+    /// open, all as one lock held them, and the model the newest published then: the session
+    /// and its model are of one moment (#857).
     pub(super) fn published_now(
         self: &Arc<Self>,
     ) -> (Option<SessionInfo>, Result<(Published, Checking), Unbuilt>) {
-        let (info, revision, open, gated, reaching) = {
-            let held = self.held.read();
-            (
-                self.info_of(&held, false),
-                held.revision,
-                held.transaction.is_some(),
-                Arc::clone(&held.gated),
-                held.reaching(),
-            )
-        };
+        let held = self.held.read();
+        let info = self.info_of(&held, false);
+        let revision = held.revision;
+        let open = held.transaction.is_some();
+        let gated = Arc::clone(&held.gated);
+        let reaching = held.reaching();
+        // Taken before the held state's lock is let go (the order both are taken in), so
+        // nothing comes between the session and its model. With a gap there, an edit and its
+        // rebuild, or a rollback, could publish a newer revision's model in it, and the read,
+        // which takes none newer than its own, would be refused as if none had ever been
+        // published (#857); or a newer revision's rebuild could be stopped in it, and the
+        // start of this one's would lose the stop. The held state's is let go before a
+        // rebuild starts, so nothing that reads what's held waits on a start.
+        #[cfg(test)]
+        self.taking.pass();
+        let mut rebuilds = lock(&self.rebuilds);
+        drop(held);
         // Of a session not open, as every refusal of one is: no session.
         if self.closed() {
             return (
@@ -712,9 +719,9 @@ impl<C: Kernel + 'static> Session<C> {
         }
         let read = match &*gated {
             Gated::Checked(checked) => self
-                .published_read(revision, checked, reaching)
+                .published_read(&mut rebuilds, revision, checked, reaching)
                 .map_err(Unbuilt::Unavailable),
-            _ => lock(&self.rebuilds)
+            _ => rebuilds
                 .published
                 .clone()
                 .filter(|published| published.revision <= revision)
@@ -739,14 +746,15 @@ impl<C: Kernel + 'static> Session<C> {
     /// recompute hasn't failed (a failure isn't started again each frame, but left for
     /// `check` to say once and rebuild), and it wasn't cancelled (a stop isn't undone by the
     /// app's next frame, but by the next queued command that needs the model). Refused with
-    /// that failure, or, with nothing published, naming `model`.
+    /// that failure, or, with nothing published, naming `model`. Takes the lock's guard, had
+    /// while `revision` was still the session's ([`published_now`](Self::published_now)).
     pub(super) fn published_read(
         self: &Arc<Self>,
+        rebuilds: &mut Rebuilds<C>,
         revision: Revision,
         checked: &Arc<Checked>,
         reaching: Reaching,
     ) -> Result<Published, Problems> {
-        let mut rebuilds = lock(&self.rebuilds);
         let failed = rebuilds
             .ended
             .as_ref()
@@ -764,7 +772,7 @@ impl<C: Kernel + 'static> Session<C> {
                 .as_ref()
                 .is_none_or(|published| published.revision < revision)
         {
-            self.start_unless_newer(&mut rebuilds, revision, checked, &Reached::of(reaching))?;
+            self.start_unless_newer(rebuilds, revision, checked, &Reached::of(reaching))?;
         }
         match rebuilds
             .published

@@ -99,6 +99,7 @@ fn session(kernel: &FakeKernel) -> (Arc<Session<FakeClient>>, Receiver<Job<FakeC
         writing: Gate::default(),
         reloading: Gate::default(),
         watching: Gate::default(),
+        taking: Gate::default(),
         dragged: Gate::default(),
     });
     (session, jobs)
@@ -540,11 +541,13 @@ fn a_published_read_starts_its_revisions_rebuild_only_while_an_older_is_publishe
         )
         .unwrap();
     // At revision 1, with revision 1 published: that model, and nothing started.
+    let reaching = session.held.read().reaching();
     let read = session
         .published_read(
+            &mut lock(&session.rebuilds),
             Revision::OPENED,
             &checked(BOX),
-            session.held.read().reaching(),
+            reaching,
         )
         .unwrap();
     assert_eq!(read.revision, Revision::OPENED);
@@ -553,11 +556,13 @@ fn a_published_read_starts_its_revisions_rebuild_only_while_an_older_is_publishe
     // At revision 2, with only revision 1 published: revision 1's model, at once, and
     // revision 2's rebuild started (held, so it's seen running).
     let _hold = kernel.hold(|op| matches!(op, Op::MakePrimitive(Primitive::Sphere { .. })));
+    let reaching = session.held.read().reaching();
     let read = session
         .published_read(
+            &mut lock(&session.rebuilds),
             Revision::OPENED.next().unwrap(),
             &checked(SPHERE),
-            session.held.read().reaching(),
+            reaching,
         )
         .unwrap();
     assert_eq!(read.revision, Revision::OPENED);
@@ -638,6 +643,129 @@ fn a_published_read_never_gives_a_model_newer_than_the_sessions_revision() {
     assert_eq!(read.result.unwrap_err().errors()[0], nothing_published(id));
     // Nor does it start revision 1's rebuild, whose model would be older than one there.
     assert_eq!(lock(&session.rebuilds).running(), None);
+}
+
+/// The published read the app makes each frame, stopped once it has read what the session
+/// holds and before it has its model, and the session moved on by `moves_on`: there and
+/// then if anything can change what's held, as it could before #857's fix; and if nothing
+/// can (the read still has its lock), once the read has answered. The read's answer.
+/// `moves_on` makes no published read, which would stop where this one does.
+fn read_as_the_session_moves_on(f: &Fixture, moves_on: impl Fn()) -> Response<Published> {
+    let session = f.session();
+    let (started, was_started) = mpsc::channel();
+    let (through, wait) = mpsc::channel();
+    session.taking.shut(started, wait);
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| f.sessions.published(&f.id));
+        was_started.recv_timeout(WAIT).unwrap();
+        let free = session.held.is_free();
+        if free {
+            moves_on();
+        }
+        // This read let through, and every one after it.
+        drop(through);
+        let answer = read.join().unwrap();
+        if !free {
+            moves_on();
+        }
+        answer
+    })
+}
+
+/// The session's current revision checked, its file read again first and its model, if the
+/// gate takes its document, published: that revision.
+fn check_current(f: &Fixture) -> Revision {
+    let check = f
+        .sessions
+        .check(&f.id, CheckModel::Current { fresh: false })
+        .wait();
+    check.result.unwrap();
+    check.session.unwrap().revision
+}
+
+/// What a published read answered: the session's revision, the model's, and the one feature
+/// the model was built from. Refused, the test fails, saying the refusal.
+#[track_caller]
+fn read_of(answer: Response<Published>) -> (Revision, Revision, String) {
+    let published = answer.result.unwrap();
+    (
+        answer.session.unwrap().revision,
+        published.revision,
+        built_from(&published.model),
+    )
+}
+
+#[test]
+fn a_published_read_that_meets_an_edits_rebuild_is_answered_never_refused_as_unpublished() {
+    // #857: the read had the session at revision 2; an edit's rebuild published revision 3's
+    // model; and the read, which takes none newer than its own revision, was refused with
+    // "session s1 has published no model yet", its box and its sphere published before. It
+    // gives the session and its newest model as they were at one moment: revision 2's box.
+    let f = opened(SPHERE);
+    assert_eq!(check_current(&f), Revision::OPENED);
+    f.begin();
+    f.edit(BOX);
+    assert_eq!(check_current(&f), Revision(2));
+    let answer = read_as_the_session_moves_on(&f, || {
+        f.edit(SPHERE);
+        assert_eq!(check_current(&f), Revision(3));
+    });
+    assert_eq!(
+        read_of(answer),
+        (Revision(2), Revision(2), "k7f2qx3m".to_owned())
+    );
+    // And the next, the edit's sphere.
+    assert_eq!(
+        read_of(f.sessions.published(&f.id)),
+        (Revision(3), Revision(3), "a91cw0de".to_owned())
+    );
+}
+
+#[test]
+fn a_published_read_of_a_refused_document_that_meets_its_mends_rebuild_gives_the_older_model() {
+    // The file saved by an editor as one the gate refuses, revision 2, so a published read
+    // gives revision 1's model, the newest. Mended there, and revision 3 published between
+    // the read's look at the session, still at 2, and its look at the models, the read was
+    // refused with revision 2's problems, which the session no longer had, though a model
+    // had been there to read throughout.
+    let f = opened(BOX);
+    assert_eq!(check_current(&f), Revision::OPENED);
+    std::fs::write(&f.path, FLAT).unwrap();
+    assert_eq!(check_current(&f), Revision(2));
+    let answer = read_as_the_session_moves_on(&f, || {
+        std::fs::write(&f.path, SPHERE).unwrap();
+        assert_eq!(check_current(&f), Revision(3));
+    });
+    assert_eq!(
+        read_of(answer),
+        (Revision(2), Revision::OPENED, "k7f2qx3m".to_owned())
+    );
+    assert_eq!(
+        read_of(f.sessions.published(&f.id)),
+        (Revision(3), Revision(3), "a91cw0de".to_owned())
+    );
+}
+
+#[test]
+fn a_published_read_that_meets_a_rollback_is_answered_never_refused_as_unpublished() {
+    // A rollback publishes the model `begin` saw as the restored revision's, 3, with no
+    // rebuild: newer too than the revision a read had, 2, whose own model it replaces.
+    let f = opened(BOX);
+    assert_eq!(check_current(&f), Revision::OPENED);
+    f.begin();
+    f.edit(SPHERE);
+    assert_eq!(check_current(&f), Revision(2));
+    let answer = read_as_the_session_moves_on(&f, || {
+        f.sessions.rollback(&f.id).wait().result.unwrap();
+    });
+    assert_eq!(
+        read_of(answer),
+        (Revision(2), Revision(2), "a91cw0de".to_owned())
+    );
+    assert_eq!(
+        read_of(f.sessions.published(&f.id)),
+        (Revision(3), Revision(3), "k7f2qx3m".to_owned())
+    );
 }
 
 #[test]

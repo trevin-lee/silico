@@ -37,6 +37,13 @@ impl Holding {
     pub(super) fn session_changing(&self) -> Changing<'_> {
         Changing(lock(&self.held))
     }
+
+    /// Whether what's held can be read or changed now, its lock held by nobody, in this
+    /// crate's tests only.
+    #[cfg(test)]
+    pub(super) fn is_free(&self) -> bool {
+        self.held.try_lock().is_ok()
+    }
 }
 
 /// What a session holds, read under its lock.
