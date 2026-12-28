@@ -582,12 +582,16 @@ fn nothing_is_lost_unsaid(was: &Document, is: &Document, edit: &Edit, said: &Sai
 fn no_edit_takes_a_material_or_changes_a_bodys_without_saying_so() {
     let f = Fixture::new();
     let seen = Seen::default();
+    // Three in four a pad (`generated`'s kinds 1, alone, and 2, on a body), and the rest of any
+    // kind: a body's start is taken from under it, or moved past what it carries, only where
+    // that is a feature that can do without a base.
+    let kind = prop_oneof![any::<u8>(), Just(1_u8), Just(2), Just(2)];
     let documents = (
-        proptest::collection::vec((any::<u8>(), any::<u8>(), any::<u8>()), 1..8),
+        proptest::collection::vec((kind, any::<u8>(), any::<u8>()), 3..8),
         proptest::collection::vec(any::<u8>(), 1..6),
         any::<u8>(),
     );
-    let runner = &mut TestRunner::new(config(32));
+    let runner = &mut TestRunner::new(config(40));
     let held = runner.run(&documents, |(choices, picks, suppress)| {
         let made = made_of(generated(&choices), &picks);
         let text = document::write(&made).unwrap();
@@ -614,13 +618,12 @@ fn no_edit_takes_a_material_or_changes_a_bodys_without_saying_so() {
             let holds = std::panic::AssertUnwindSafe(|| {
                 nothing_is_lost_unsaid(&was, &is, &edit, &said, &seen);
             });
-            if let Err(why) = std::panic::catch_unwind(holds) {
-                eprintln!(
-                    "{edit:?} on\n{}answered {said:?}",
-                    document::write(&was).unwrap()
-                );
-                std::panic::resume_unwind(why);
-            }
+            // What didn't hold is said by its own panic; this says of what.
+            assert!(
+                std::panic::catch_unwind(holds).is_ok(),
+                "{edit:?} on\n{}answered {said:?}",
+                document::write(&was).unwrap()
+            );
             if said.changed {
                 f.undo();
             }

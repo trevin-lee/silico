@@ -1158,10 +1158,11 @@ fn pad_alone(part: Option<&str>, held: &str) -> String {
     )
 }
 
-/// The box as the document holds it in [`padded`], holding the steel.
+/// The box as the document holds it in [`padded`], holding the steel, on one line.
 fn held_box() -> String {
     let held = document::read(padded(None, r#", "material": "s355j216""#).as_bytes()).unwrap();
-    document::write_feature(&held.features[0]).unwrap()
+    let held = command::wire::Json::feature(&held.features[0]);
+    write(&held, Layout::OneLine).unwrap()
 }
 
 #[test]
@@ -1171,7 +1172,7 @@ fn a_material_goes_to_the_feature_its_body_starts_at_once_its_start_is_removed()
         let steel = r#", "material": "s355j216""#;
         let f = opened(&padded(part, steel));
         let base = f.begin();
-        let before = f.text();
+        let before = canonical(&padded(part, steel));
         let removed = f.remove("k7f2qx3m").result.unwrap();
         assert_eq!(
             wired(&removed),
@@ -1315,7 +1316,6 @@ fn a_material_goes_to_the_feature_its_body_starts_at_after_a_move_and_comes_back
     ] {
         let f = opened(&chain);
         f.begin();
-        let text = f.text();
         let moved = f.shift(moving, before).result.unwrap();
         let goes = |from: &str, to: &str| {
             Some(MaterialMoved {
@@ -1330,7 +1330,7 @@ fn a_material_goes_to_the_feature_its_body_starts_at_after_a_move_and_comes_back
         assert_eq!(f.text(), canonical(&want));
         let moved = f.shift(moving, back).result.unwrap();
         assert_eq!(moved.material_moved, goes(start, "h0000001"));
-        assert_eq!(f.text(), text);
+        assert_eq!(f.text(), canonical(&chain));
     }
     // On the wire, after what was rewired.
     let f = opened(&pads(&[
@@ -1604,7 +1604,7 @@ fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
     f.begin();
     let union = |base: &str, tool: &str| {
         format!(
-            r#"{{"id": "u0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#
+            r#"{{"id": "w0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#
         )
     };
     let added = f
@@ -1613,7 +1613,7 @@ fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
         .unwrap();
     assert_eq!(
         wired(&added),
-        r#"{"feature": {"id": "u0000001", "type": "fuse", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}, "index": 3, "rewired": [{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "u0000001"}], "materials": [{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}], "changed": true, "commit": null}"#
+        r#"{"feature": {"id": "w0000001", "type": "fuse", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}, "index": 3, "rewired": [{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "w0000001"}], "materials": [{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}], "changed": true, "commit": null}"#
     );
     let schema = snapshot_value("add_feature").unwrap();
     let validator = jsonschema::validator_for(&schema["result"]).unwrap();
@@ -1634,6 +1634,6 @@ fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
     let added = f.add(&union("k7f2qx3m", "p0000001")).result.unwrap();
     assert!(added.rewired.is_empty() && added.materials.is_empty());
     // Its base set to the body it already takes as its tool is refused, as ever.
-    let set = f.set("u0000001", "base", r#""p0000001""#);
+    let set = f.set("w0000001", "base", r#""p0000001""#);
     assert_eq!(refused(&set).parameter(), Some("tool"));
 }
