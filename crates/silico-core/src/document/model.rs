@@ -116,10 +116,47 @@ impl Document {
     /// the gate, which asks it of every feature, keeps an index of its own.
     pub(crate) fn holder_of(&self, id: &str) -> Option<(&'static str, &str)> {
         let feature = self.features.iter().find(|f| f.id.as_str() == id);
-        let material = self.materials.iter().find(|m| m.id.as_str() == id);
         feature
             .map(|feature| ("feature", feature.name.as_str()))
-            .or_else(|| material.map(|material| ("material", material.name.as_str())))
+            .or_else(|| {
+                self.material_of(id)
+                    .map(|material| ("material", material.name.as_str()))
+            })
+    }
+
+    /// The material whose ID is `id`, if there's one. A scan, as [`holder_of`](Self::holder_of)
+    /// is.
+    pub(crate) fn material_of(&self, id: &str) -> Option<&Material> {
+        self.materials.iter().find(|m| m.id.as_str() == id)
+    }
+
+    /// Why an edit of the timeline that named `id`, an ID no feature has, can't be made: what
+    /// the ID is, where it's a material's (docs/design/quantities-and-materials.md, section
+    /// 5), or else that the document has no such feature, then `purpose`, what the edit wanted
+    /// of it (` to add this one before`, or nothing).
+    pub(crate) fn no_place(&self, id: &FeatureId, purpose: &str) -> String {
+        if self.material_of(id.as_str()).is_some() {
+            format!("{id} is a material, which has no place in the timeline")
+        } else {
+            format!("the document has no feature {id}{purpose}")
+        }
+    }
+
+    /// The refusal of an edit of the timeline whose `feature` is `id`, which no feature has:
+    /// as a read's ([`no_feature`]), but it says what a material's ID is, which an edit may be
+    /// given ([`no_place`](Self::no_place)).
+    pub(crate) fn no_feature_to_edit(&self, id: &FeatureId) -> crate::Error {
+        feature_refused(
+            self.no_place(id, ""),
+            "name a feature by its ID, as the document holds it",
+        )
+    }
+
+    /// The material `id` as a message names it ([`Material::named`]), or its ID alone where
+    /// the document hasn't it. A scan, as [`holder_of`](Self::holder_of) is.
+    pub(crate) fn material_named(&self, id: &MaterialId) -> String {
+        self.material_of(id.as_str())
+            .map_or_else(|| id.to_string(), Material::named)
     }
 }
 
@@ -211,7 +248,8 @@ impl JsonSchema for Units {
     }
 }
 
-/// The refusal of a request whose `feature` names no feature of the document.
+/// The refusal of a read whose `feature` names no feature of the document. An edit of the
+/// timeline's is [`Document::no_feature_to_edit`].
 pub(crate) fn no_feature(id: &FeatureId) -> crate::Error {
     feature_refused(
         format!("the document has no feature {id}"),
@@ -355,6 +393,49 @@ impl JsonSchema for FeatureId {
             "type": "string",
             "pattern": id_pattern()
         })
+    }
+}
+
+/// The ID of a feature or a material, as an edit that takes either is given one: a document
+/// spells the two alike and gives no ID to both, so which it is of is the document's to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemId(String);
+
+impl ItemId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<FeatureId> for ItemId {
+    fn from(id: FeatureId) -> Self {
+        ItemId(id.0)
+    }
+}
+
+impl From<MaterialId> for ItemId {
+    fn from(id: MaterialId) -> Self {
+        ItemId(id.as_str().to_owned())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<FeatureId> for Option<ItemId> {
+    fn from(id: FeatureId) -> Self {
+        Some(id.into())
+    }
+}
+
+/// For an edit whose item may be none.
+impl From<MaterialId> for Option<ItemId> {
+    fn from(id: MaterialId) -> Self {
+        Some(id.into())
+    }
+}
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 

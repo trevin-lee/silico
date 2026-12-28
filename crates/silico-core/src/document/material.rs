@@ -287,6 +287,11 @@ impl Held<'_> {
 }
 
 impl Material {
+    /// It as a message names it: its ID, and its name beside it, `s355j216 "S355J2"`.
+    pub(crate) fn named(&self) -> String {
+        format!("{} {}", self.id, super::json::shown(&self.name))
+    }
+
     /// What it holds at each key but its ID that it has, in the order the document writes
     /// them ([`MATERIAL_KEYS`]): what the writer, the gate, the outline, and the diff read a
     /// material by.

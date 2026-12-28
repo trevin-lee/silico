@@ -7,6 +7,7 @@
     {"feature": "h0000001", "field": "base", "from": "p0000001", "to": "h0000002"},
     {"feature": "f0000001", "field": "base", "from": "h0000002", "to": "h0000001"}
   ],
+  "material_moved": null,
   "changed": true,
   "commit": null
 }

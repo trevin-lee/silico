@@ -527,8 +527,8 @@ fn every_example_holds_to_its_tools_schemas() {
     // M7.5's 19: parameters' request and its two results (a document taken, and one
     // refused), add_parameter's 3, set_parameter's 4, rename_parameter's 4, and
     // remove_parameter's 5; and #517's, commit's result where it writes nothing and finds
-    // the file changed.
-    assert_eq!(seen, 237);
+    // the file changed; and QM.2's warning, `tool_material_dropped`.
+    assert_eq!(seen, 238);
 }
 
 #[test]
@@ -607,7 +607,8 @@ fn no_tools_schema_gives_a_format() {
 /// kept as facts in the tools' own descriptions: 171,076, and 171,170 with #790's 94 on
 /// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29;
 /// 171,320 with #835's 16 on `cancel` and #783's 15 on `sketch_join`; and 171,743 with QM.1's
-/// materials, `add_feature` 335 more, `set_field` 61, `outline` 21, and `set_parameter` 6.
+/// materials, `add_feature` 335 more, `set_field` 61, `outline` 21, and `set_parameter` 6;
+/// and 171,940 with QM.2's edits of them, `set_field` 184 more and `remove_feature` 13.
 ///
 /// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
 /// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes

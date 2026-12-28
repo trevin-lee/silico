@@ -932,7 +932,7 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
         // the materials, said too of one misplaced, since the ID goes where the material does.
         if let Some(material) = &feature.material {
             if let Some((message, suggestion)) =
-                misplaced_material(index, features, &roots, &holder, &label)
+                misplaced_material(index, features, &materials, &roots, &holder, &label)
             {
                 problems.add(|| refuse("material", message, suggestion));
             }
@@ -1201,24 +1201,26 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
 
 /// Why the feature at `index` can't have a `material`, and what to do instead, if it can't:
 /// it makes no solid, or it has a `base`, so its body starts at another feature, its chain's
-/// root (`roots`, each feature's), which is named where the chain reaches one.
+/// root (`roots`, each feature's), which is named where the chain reaches one, with the
+/// material it holds.
 fn misplaced_material(
     index: usize,
     features: &[Feature],
+    materials: &super::material_gate::Known<'_>,
     roots: &[usize],
     holder: &dyn Fn(&FeatureId) -> Option<usize>,
     label: &dyn Fn(usize) -> String,
 ) -> Option<(String, String)> {
     let operation = &features.get(index)?.operation;
     let this = label(index);
-    let out = format!("take {this}'s material out (set_field, null), and set it on");
+    let out = format!("take {this}'s material out (set_field, null)");
     if !operation.makes_solid() {
         return Some((
             format!(
                 "{this} is {}, which has no body to give a material",
                 crate::error::article(operation.type_name())
             ),
-            format!("{out} the feature a body starts at"),
+            format!("{out}, and set it on the feature a body starts at"),
         ));
     }
     let base = operation.base()?;
@@ -1232,7 +1234,7 @@ fn misplaced_material(
     let Some(start) = start else {
         return Some((
             format!("{this} builds on {base}, and a body's material is set where the body starts"),
-            format!("{out} the feature its body starts at"),
+            format!("{out}, and set it on the feature its body starts at"),
         ));
     };
     let message = if holder(base) == Some(start) {
@@ -1245,7 +1247,20 @@ fn misplaced_material(
             label(start)
         )
     };
-    Some((message, format!("{out} {}", label(start))))
+    // Where the body's material is and what it is there, never to set this one there: a
+    // `base` set on a feature that holds a material is refused here too, and the body it
+    // would join keeps its own.
+    let there = features
+        .get(start)
+        .and_then(|start| start.material.as_ref())
+        .map_or_else(|| "none".to_owned(), |id| materials.named(id));
+    Some((
+        message,
+        format!(
+            "{out}; the body's material is set on {}, which holds {there}",
+            label(start)
+        ),
+    ))
 }
 
 /// Where `text` names a sketch's edge whole (`s.sketch.Edge.<id>`, which the parser
