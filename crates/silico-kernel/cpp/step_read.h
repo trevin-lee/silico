@@ -1481,7 +1481,8 @@ private:
   // A relationship of two representations, once what OCCT goes by is known: one with a
   // transformation, or a plain one of two shapes, is a use of the one in the other. One of
   // another kind is a drawing's, or ties to a shape what isn't one, and whose solids, if it has any,
-  // are named themselves.
+  // are named themselves. (One that names no two representations was noted, and is left out for
+  // that: `noted_uses`.)
   void say_of(const Handle(StepRepr_RepresentationRelationship) & tie) {
     const int i = at(tie);
     if (gone_by_.count(i) != 0) {
@@ -1489,10 +1490,11 @@ private:
     }
     const Use one{i, Fate::Passed, of_part(at(tie->Rep1())), of_part(at(tie->Rep2()))};
     const bool of_shapes = is_shape(tie->Rep1()) && is_shape(tie->Rep2());
-    const bool is_whole = !tie->Rep1().IsNull() && !tie->Rep2().IsNull();
     const bool is_use =
-        is_moving(tie) || (is_plain_tie(tie) && (of_shapes || !is_whole)) ||
-        (of_shapes && tie->DynamicType() == STANDARD_TYPE(StepRepr_RepresentationRelationship));
+        is_moving(tie) ||
+        (of_shapes &&
+         (is_plain_tie(tie) ||
+          tie->DynamicType() == STANDARD_TYPE(StepRepr_RepresentationRelationship)));
     uses_.push_back(one);
     if (tied_by_.count(i) != 0) {
       uses_.back().fate = Fate::Tied;

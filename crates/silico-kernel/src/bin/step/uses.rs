@@ -802,6 +802,12 @@ mod tests {
         for (kind, is_named) in [
             ("SHAPE_REPRESENTATION('',(),#9)", false),
             ("( REPRESENTATION('',(),#9) SHAPE_REPRESENTATION() )", false),
+            // Two of AP242's special kinds of one, whose names don't end as its does.
+            ("SHAPE_REPRESENTATION_WITH_PARAMETERS('',(),#9)", false),
+            (
+                "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('',(),#9,(1.))",
+                false,
+            ),
             ("REPRESENTATION('',(),#9)", true),
             ("DRAUGHTING_MODEL('',(),#9)", true),
             (

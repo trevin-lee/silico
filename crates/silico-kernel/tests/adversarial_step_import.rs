@@ -1746,8 +1746,9 @@ fn unclear(shape: Id) -> String {
 
 #[test]
 fn a_unit_that_says_two_things_is_refused_and_one_nothing_is_measured_in_isnt() {
-    // Millimetres and inches at once, of which OCCT takes the last, and an inch of 25.4 radians,
-    // which it takes for 25.4 metres.
+    // Millimetres and inches at once, of which OCCT takes the last, an inch of 25.4 radians,
+    // which it takes for 25.4 metres, and one of 25.4 of a unit that's an angle by its kind and
+    // a millimetre by its name, which it takes for 25.4 mm.
     let inch = |file: &mut StepText, of: Id| {
         let by = file.add(format!(
             "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#{of})"
@@ -1769,8 +1770,9 @@ fn a_unit_that_says_two_things_is_refused_and_one_nothing_is_measured_in_isnt() 
         ("one length twice", true, 1),
         ("a length of radians", true, 2),
         ("a radian said to be a length", true, 3),
-        ("two angles", false, 4),
-        ("an angle of metres", false, 5),
+        ("a length of a metre said to be an angle", true, 4),
+        ("two angles", false, 5),
+        ("an angle of metres", false, 6),
     ] {
         for of_the_cone in [true, false] {
             let mut file = StepText::new();
@@ -1785,15 +1787,20 @@ fn a_unit_that_says_two_things_is_refused_and_one_nothing_is_measured_in_isnt() 
                     let length = file.add("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.RADIAN.) )");
                     format!("#{length},#{radian}")
                 }
+                4 => {
+                    let said = "( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT(.MILLI.,.METRE.) )";
+                    let angle = file.add(said);
+                    format!("#{},#{radian}", inch(&mut file, angle))
+                }
                 more => {
-                    let of = if more == 4 { radian } else { mm };
+                    let of = if more == 5 { radian } else { mm };
                     let by = file.add(format!(
                         "PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925),#{of})"
                     ));
                     let degree = file.add(format!(
                         "( CONVERSION_BASED_UNIT('DEGREE',#{by}) NAMED_UNIT(*) PLANE_ANGLE_UNIT() )"
                     ));
-                    let first = if more == 4 {
+                    let first = if more == 5 {
                         format!("#{radian},")
                     } else {
                         String::new()
@@ -2576,7 +2583,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
         panic!("the part and its assembly alone");
     };
     let context = good.context();
-    let additions: [(&str, &[&str], &[usize]); 26] = [
+    let additions: [(&str, &[&str], &[usize]); 27] = [
         (
             "a pressure and a count",
             &[
@@ -2728,6 +2735,14 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
                 "DRAUGHTING_MODEL('',(@2),@context)",
             ],
             &[0],
+        ),
+        (
+            "a tie of the part's shape to nothing, and one cut short",
+            &[
+                "SHAPE_REPRESENTATION_RELATIONSHIP('','',@shape,$)",
+                "SHAPE_REPRESENTATION_RELATIONSHIP('','',@shape)",
+            ],
+            &[0, 1],
         ),
         (
             "a drawing's tie cut short",
@@ -3050,6 +3065,15 @@ fn a_use_in_an_assembly_with_no_shape_is_placed_where_it_says() {
     };
     file.replace(root, "CARTESIAN_POINT('',(0.,0.,0.))");
     stand_at(&try_read(&file.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], &[]);
+    // But where that shape is another part's, the place is in that part, and the assembly has
+    // none for the cube. OCCT moves it by it all the same.
+    let shape = *file
+        .of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")
+        .last()
+        .unwrap();
+    file.product("Other", shape);
+    let block = file.of_kind("MANIFOLD_SOLID_BREP")[0];
+    assert_eq!(refused(&file.bytes()), nowhere(block, [100, 0, 0]));
 }
 
 #[test]
@@ -3596,9 +3620,14 @@ fn a_solid_misspelt_or_lost_from_a_part_by_itself_is_named() {
     let block = blocks[1];
     let misspelt = format!("X{}", file.entity(block));
     let gone = file.entity(second.shape).replace(&format!("#{block}"), "$");
-    for (id, instead) in [(block, misspelt), (second.shape, gone)] {
+    let [misspelt, gone] = [(block, misspelt), (second.shape, gone)];
+    // With both, no shape lists it, and only the shell in it says it's a solid.
+    let both = [misspelt.clone(), gone.clone()];
+    for changes in [&[misspelt][..], &[gone], &both] {
         let mut file = file.clone();
-        file.replace(id, instead.clone());
+        for (id, instead) in changes {
+            file.replace(*id, instead.clone());
+        }
         stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], &[block]);
     }
     // And a part's shape that maps another's: its kind, its item's, or what states it to be the
